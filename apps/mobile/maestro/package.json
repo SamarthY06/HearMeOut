@@ -1,0 +1,9 @@
+{
+  "name": "hmo-maestro-tools",
+  "private": true,
+  "type": "module",
+  "description": "Headless test bots for the matching/call e2e (not part of the app build).",
+  "dependencies": {
+    "@livekit/rtc-node": "^0.13.29"
+  }
+}

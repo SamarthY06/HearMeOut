@@ -1,0 +1,27 @@
+# Android-emulator LiveKit config. The emulator reaches the host at 10.0.2.2,
+# so LiveKit must advertise that IP in its ICE candidates (node_ip) and the
+# media ports must be published to the host. Direct (non-relay) media — pair
+# with the server's "all" ICE policy (no TURN_HOST set).
+port: 7880
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 50020
+  use_external_ip: false
+  node_ip: "10.0.2.2"
+keys:
+  devkey: devsecret0000000000000000000000000000
+webhook:
+  api_key: devkey
+  urls:
+    - http://analysis:8090/webhooks/livekit
+redis:
+  address: redis:6379
+room:
+  auto_create: true
+  empty_timeout: 60
+  max_participants: 2
+turn:
+  enabled: false
+logging:
+  level: info

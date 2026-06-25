@@ -1,0 +1,114 @@
+appId: com.hearmeout.app
+tags:
+  - matching
+  - e2e
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+
+# ======================================================================
+# Matching end-to-end: a (pre-onboarded) seeker logs in, then goes through
+# the new request -> intake -> searching -> (listener bot accepts) ->
+# session -> end -> feedback flow. A headless listener bot (listener_bot.mjs),
+# started by matching_test.sh, plays the listener who accepts the offer.
+#
+# Onboarding + selfie verification is intentionally NOT exercised here (it is
+# covered by full_flow.yaml). matching_test.sh pre-creates the seeker as an
+# onboarded, verified account so login lands straight on home.
+# ======================================================================
+
+# -- 1. Phone screen --------------------------------------------------
+
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- assertVisible: "Send code"
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+
+# -- 2. OTP verify ----------------------------------------------------
+
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+
+# -- 3. Home (seeker) - pre-onboarded, lands directly -----------------
+
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+- assertVisible: "Quick match - chat"
+- takeScreenshot: m01-home
+
+# -- 5. Intake sheet --------------------------------------------------
+
+- tapOn: "Quick match - chat"
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- assertVisible: "Anyone"
+- takeScreenshot: m02-intake
+# "Anyone" is selected by default (unbiased). Pick a topic the bot covers.
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+
+# -- 6. Searching -> matched (bot accepts) ---------------------------
+
+# Searching is transient (a fast accept skips straight to the session), so this
+# is optional. The real checkpoint is "Talking with".
+- assertVisible:
+    text: "Finding someone for you"
+    optional: true
+- takeScreenshot: m03-searching
+# The bot accepts the offer; the seeker is pushed into the session via realtime.
+- extendedWaitUntil:
+    visible: "Talking with"
+    timeout: 40000
+- takeScreenshot: m04-session
+
+# -- 7. Chat: send + receive the bot's inbound (realtime) reply ------
+
+- tapOn: "Type a message"
+- inputText: "Hello, I could use someone to talk to."
+- hideKeyboard
+- tapOn: "Send"
+- extendedWaitUntil:
+    visible: "Hello, I could use someone to talk to."
+    timeout: 8000
+# Inbound realtime: the bot's reply must arrive over Centrifugo.
+- extendedWaitUntil:
+    visible: ".*I hear you.*"
+    timeout: 20000
+- takeScreenshot: m05-realtime-reply
+
+# -- 8. End -> feedback ----------------------------------------------
+
+- tapOn: "End"
+- extendedWaitUntil:
+    visible: "How did that feel?"
+    timeout: 10000
+- takeScreenshot: m06-feedback
+- tapOn: ".*It helped.*"
+- tapOn: "I'd talk to .* again"
+- tapOn: "Submit"
+
+# -- 9. Back home ----------------------------------------------------
+
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 10000
+- takeScreenshot: m07-done

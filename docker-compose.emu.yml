@@ -1,0 +1,20 @@
+# Android-emulator override for testing voice calls against the self-hosted
+# LiveKit (free, no signup). The emulator reaches the host at 10.0.2.2, so the
+# call-token hands out that URL and LiveKit advertises it. No TURN_HOST is set,
+# so the server returns ICE policy "all" (direct media, no coturn relay).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.emu.yml up -d --build livekit server
+services:
+  livekit:
+    volumes:
+      - "./infra/livekit/livekit.emu.yaml:/livekit.yaml:ro"
+    ports:
+      - "7880:7880"
+      - "7881:7881"
+      - "50000-50020:50000-50020/udp"
+
+  server:
+    environment:
+      LIVEKIT_URL: ws://10.0.2.2:7880
+      LIVEKIT_API_KEY: devkey
+      LIVEKIT_API_SECRET: devsecret0000000000000000000000000000

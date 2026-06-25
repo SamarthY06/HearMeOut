@@ -1,0 +1,322 @@
+package session
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/hearmeout/hearmeout/services/server/internal/auth"
+)
+
+// ListenerCap reports whether an account is a verified listener (capability to
+// go available). Implemented by profile.Repo.
+type ListenerCap interface {
+	IsVerifiedListener(ctx context.Context, id uuid.UUID) (bool, error)
+}
+
+// Handler exposes session HTTP endpoints. All routes require authentication.
+type Handler struct {
+	svc    *Service
+	authMW func(http.Handler) http.Handler
+	gate   func(http.Handler) http.Handler
+	cap    ListenerCap
+}
+
+// NewHandler builds the session handler. authMW protects every route; gate
+// (e.g. verification.RequireVerified, may be nil) further restricts connecting
+// and going available to identity-verified accounts; cap gates listener-only
+// actions by capability rather than a locked role.
+func NewHandler(svc *Service, authMW, gate func(http.Handler) http.Handler, cap ListenerCap) *Handler {
+	if gate == nil {
+		gate = func(next http.Handler) http.Handler { return next }
+	}
+	return &Handler{svc: svc, authMW: authMW, gate: gate, cap: cap}
+}
+
+// RegisterRoutes mounts authenticated session routes. Connecting and going
+// available are additionally verification-gated.
+func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
+	mux.Handle("POST /v1/listener/availability", h.authMW(h.gate(http.HandlerFunc(h.setAvailability))))
+	mux.Handle("GET /v1/listener/offer", h.authMW(http.HandlerFunc(h.pendingOffer)))
+	mux.Handle("POST /v1/sessions", h.authMW(h.gate(http.HandlerFunc(h.request))))
+	mux.Handle("GET /v1/requests/{id}", h.authMW(http.HandlerFunc(h.getRequest)))
+	mux.Handle("POST /v1/requests/{id}/accept", h.authMW(http.HandlerFunc(h.accept)))
+	mux.Handle("POST /v1/requests/{id}/decline", h.authMW(http.HandlerFunc(h.decline)))
+	mux.Handle("POST /v1/requests/{id}/cancel", h.authMW(http.HandlerFunc(h.cancel)))
+	mux.Handle("GET /v1/sessions/{id}", h.authMW(http.HandlerFunc(h.get)))
+	mux.Handle("POST /v1/sessions/{id}/end", h.authMW(http.HandlerFunc(h.end)))
+	mux.Handle("POST /v1/sessions/{id}/call/start", h.authMW(http.HandlerFunc(h.startCall)))
+	mux.Handle("POST /v1/sessions/{id}/feedback", h.authMW(http.HandlerFunc(h.feedback)))
+	mux.Handle("GET /v1/connections", h.authMW(http.HandlerFunc(h.connections)))
+}
+
+type availabilityBody struct {
+	Available bool `json:"available"`
+}
+
+type requestBody struct {
+	Mode                string   `json:"mode"`
+	PreferredListenerID string   `json:"preferred_listener_id,omitempty"`
+	Intent              string   `json:"intent,omitempty"`
+	GenderPref          string   `json:"gender_pref,omitempty"`
+	Topics              []string `json:"topics,omitempty"`
+}
+
+// validGenderPref allows an empty/"any" preference (no bias) or a specific
+// gender that becomes a hard filter.
+var validGenderPref = map[string]bool{
+	"": true, "any": true, "female": true, "male": true, "nonbinary": true,
+}
+
+type feedbackBody struct {
+	Sentiment      string   `json:"sentiment"` // "up" | "down"
+	WouldReconnect bool     `json:"would_reconnect"`
+	Tags           []string `json:"tags,omitempty"`
+}
+
+func (h *Handler) setAvailability(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	if h.cap != nil {
+		ok, err := h.cap.IsVerifiedListener(r.Context(), p.AccountID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal", "could not check listener status")
+			return
+		}
+		if !ok {
+			writeErr(w, http.StatusForbidden, "not_a_listener", "become a verified listener first")
+			return
+		}
+	}
+	var body availabilityBody
+	if !decode(w, r, &body) {
+		return
+	}
+	if err := h.svc.SetAvailability(r.Context(), p.AccountID, body.Available); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not update availability")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"available": body.Available})
+}
+
+func (h *Handler) request(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	// Any authenticated account may seek (dual-mode identity).
+	var body requestBody
+	if !decode(w, r, &body) {
+		return
+	}
+	var preferred *uuid.UUID
+	if body.PreferredListenerID != "" {
+		id, err := uuid.Parse(body.PreferredListenerID)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid_input", "invalid preferred_listener_id")
+			return
+		}
+		preferred = &id
+	}
+	var intent *string
+	if t := trimIntent(body.Intent); t != "" {
+		intent = &t
+	}
+	if !validGenderPref[body.GenderPref] {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid gender_pref")
+		return
+	}
+	res, err := h.svc.Request(r.Context(), p.AccountID, body.Mode, body.GenderPref, body.Topics, intent, preferred)
+	if err != nil {
+		writeSvcErr(w, err)
+		return
+	}
+	// 202: the search has started; the seeker waits on their user channel for the
+	// match outcome (no session exists until a listener accepts).
+	writeJSON(w, http.StatusAccepted, res)
+}
+
+func (h *Handler) pendingOffer(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	ov, err := h.svc.PendingOffer(r.Context(), p.AccountID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not check offers")
+		return
+	}
+	if ov == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, http.StatusOK, ov)
+}
+
+func (h *Handler) getRequest(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	v, err := h.svc.GetRequest(r.Context(), p.AccountID, r.PathValue("id"))
+	if err != nil {
+		writeSvcErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (h *Handler) accept(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	res, err := h.svc.Accept(r.Context(), p.AccountID, r.PathValue("id"))
+	if err != nil {
+		writeSvcErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func (h *Handler) decline(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	if err := h.svc.Decline(r.Context(), p.AccountID, r.PathValue("id")); err != nil {
+		writeSvcErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	if err := h.svc.Cancel(r.Context(), p.AccountID, r.PathValue("id")); err != nil {
+		writeSvcErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) feedback(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid session id")
+		return
+	}
+	var body feedbackBody
+	if !decode(w, r, &body) {
+		return
+	}
+	sentiment := 1
+	switch body.Sentiment {
+	case "up":
+		sentiment = 1
+	case "down":
+		sentiment = -1
+	default:
+		writeErr(w, http.StatusBadRequest, "invalid_input", "sentiment must be up or down")
+		return
+	}
+	if err := h.svc.SubmitFeedback(r.Context(), id, p.AccountID, sentiment, body.WouldReconnect, body.Tags); err != nil {
+		writeSvcErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid session id")
+		return
+	}
+	res, err := h.svc.Get(r.Context(), p.AccountID, id)
+	if err != nil {
+		writeSvcErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *Handler) end(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid session id")
+		return
+	}
+	sess, err := h.svc.End(r.Context(), p.AccountID, id)
+	if err != nil {
+		writeSvcErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"session": sess})
+}
+
+func (h *Handler) startCall(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid session id")
+		return
+	}
+	if err := h.svc.StartCall(r.Context(), p.AccountID, id); err != nil {
+		writeSvcErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) connections(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	conns, err := h.svc.Connections(r.Context(), p.AccountID, 20)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not load connections")
+		return
+	}
+	if conns == nil {
+		conns = []Connection{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"connections": conns})
+}
+
+// --- helpers ---
+
+// trimIntent trims and caps the seeker's free-text intent.
+func trimIntent(s string) string {
+	s = strings.TrimSpace(s)
+	const max = 280
+	if len(s) > max {
+		s = s[:max]
+	}
+	return s
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(v); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": msg}})
+}
+
+func writeSvcErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrInvalidMode):
+		writeErr(w, http.StatusBadRequest, "invalid_mode", "mode must be chat or call")
+	case errors.Is(err, ErrNoListeners):
+		writeErr(w, http.StatusServiceUnavailable, "no_listeners", "no listeners available right now")
+	case errors.Is(err, ErrForbidden):
+		writeErr(w, http.StatusForbidden, "forbidden", "you are not part of this session")
+	case errors.Is(err, ErrSessionNotFound):
+		writeErr(w, http.StatusNotFound, "not_found", "session not found")
+	case errors.Is(err, ErrRequestNotFound):
+		writeErr(w, http.StatusNotFound, "not_found", "request not found or expired")
+	case errors.Is(err, ErrOfferGone):
+		writeErr(w, http.StatusConflict, "offer_gone", "this offer is no longer available")
+	default:
+		writeErr(w, http.StatusInternalServerError, "internal", "something went wrong")
+	}
+}

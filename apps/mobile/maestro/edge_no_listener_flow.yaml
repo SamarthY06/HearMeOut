@@ -1,0 +1,45 @@
+appId: com.hearmeout.app
+tags: [edge, e2e]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# EDGE: nobody online -> the seeker is told gracefully, not left hanging.
+# Run with: BOTS="" FLOW=edge_no_listener_flow.yaml bash matching_test.sh
+
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+
+- tapOn: "Quick match - chat"
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+# No listeners online -> graceful "No one is free right now".
+- extendedWaitUntil:
+    visible: "No one is free right now"
+    timeout: 20000
+- takeScreenshot: e-no-listener

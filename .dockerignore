@@ -1,0 +1,17 @@
+# Keep the build context small + fast. The Go server image only needs source.
+.git
+**/node_modules
+**/.venv
+**/dist
+**/build
+.tools
+services/server/.gohome
+**/.expo
+**/*.log
+apps/mobile
+apps/admin
+docs
+coverage.out
+*.apk
+*.aab
+terminals

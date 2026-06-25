@@ -1,0 +1,100 @@
+// Package push delivers high-priority "incoming call" notifications that wake a
+// listener's phone even when the app is backgrounded or killed. Real FCM/APNs
+// providers plug in behind Sender; a mock is used until credentials exist.
+package push
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+
+	"github.com/google/uuid"
+	"github.com/hearmeout/hearmeout/services/server/internal/devices"
+)
+
+const callRingTTLSec = 20
+
+// CallPush is the wake payload for an incoming call.
+type CallPush struct {
+	Type         string `json:"type"` // "incoming_call"
+	SessionID    string `json:"sessionId"`
+	CallerAlias  string `json:"callerAlias"`
+	ExpiresInSec int    `json:"expiresInSec"`
+}
+
+// Sender delivers a push to a single device. Implementations: mock (dev),
+// FCM (Android high-priority data), APNs VoIP (iOS PushKit).
+type Sender interface {
+	Send(ctx context.Context, device devices.Device, payload CallPush) error
+}
+
+// DeviceLister loads a user's registered devices (implemented by devices.Repo).
+type DeviceLister interface {
+	ListByAccount(ctx context.Context, accountID uuid.UUID) ([]devices.Device, error)
+}
+
+// Pusher wakes a callee's devices for an incoming call.
+type Pusher struct {
+	lister DeviceLister
+	sender Sender
+	logger *slog.Logger
+}
+
+// NewPusher wires the pusher.
+func NewPusher(lister DeviceLister, sender Sender, logger *slog.Logger) *Pusher {
+	return &Pusher{lister: lister, sender: sender, logger: logger}
+}
+
+// Wake sends an incoming-call push to every device the callee has registered.
+// It is best-effort: individual failures are logged, not propagated.
+func (p *Pusher) Wake(ctx context.Context, calleeID, sessionID uuid.UUID, callerAlias string) {
+	devs, err := p.lister.ListByAccount(ctx, calleeID)
+	if err != nil {
+		if p.logger != nil {
+			p.logger.Warn("push: list devices failed", "err", err, "callee", calleeID)
+		}
+		return
+	}
+	payload := CallPush{
+		Type:         "incoming_call",
+		SessionID:    sessionID.String(),
+		CallerAlias:  callerAlias,
+		ExpiresInSec: callRingTTLSec,
+	}
+	for _, d := range devs {
+		if err := p.sender.Send(ctx, d, payload); err != nil && p.logger != nil {
+			p.logger.Warn("push: send failed", "err", err, "platform", d.Platform)
+		}
+	}
+}
+
+// MockSender logs pushes and records them for assertions. Dev/test only.
+type MockSender struct {
+	logger *slog.Logger
+	mu     sync.Mutex
+	Sent   []SentPush
+}
+
+// SentPush captures a delivered mock push.
+type SentPush struct {
+	Device  devices.Device
+	Payload CallPush
+}
+
+// NewMockSender builds a mock sender.
+func NewMockSender(logger *slog.Logger) *MockSender { return &MockSender{logger: logger} }
+
+// Send records and logs the push.
+func (m *MockSender) Send(_ context.Context, device devices.Device, payload CallPush) error {
+	m.mu.Lock()
+	m.Sent = append(m.Sent, SentPush{Device: device, Payload: payload})
+	m.mu.Unlock()
+	if m.logger != nil {
+		m.logger.Info("mock push sent", "platform", device.Platform,
+			"session", payload.SessionID, "caller", payload.CallerAlias)
+	}
+	return nil
+}
+
+// Count returns how many pushes were sent (test helper).
+func (m *MockSender) Count() int { m.mu.Lock(); defer m.mu.Unlock(); return len(m.Sent) }

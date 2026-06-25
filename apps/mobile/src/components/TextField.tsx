@@ -1,0 +1,59 @@
+import { StyleSheet, Text, TextInput, View, type KeyboardTypeOptions } from 'react-native';
+import { colors, font, radius, spacing } from '@/theme';
+
+interface Props {
+  label?: string;
+  value: string;
+  onChangeText: (t: string) => void;
+  placeholder?: string;
+  keyboardType?: KeyboardTypeOptions;
+  maxLength?: number;
+  autoFocus?: boolean;
+  multiline?: boolean;
+}
+
+export function TextField({
+  label,
+  value,
+  onChangeText,
+  placeholder,
+  keyboardType,
+  maxLength,
+  autoFocus,
+  multiline,
+}: Props) {
+  return (
+    <View style={styles.wrap}>
+      {label ? <Text style={styles.label}>{label}</Text> : null}
+      <TextInput
+        style={[styles.input, multiline && styles.multiline]}
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={colors.textMuted}
+        keyboardType={keyboardType}
+        maxLength={maxLength}
+        autoFocus={autoFocus}
+        multiline={multiline}
+        textAlignVertical={multiline ? 'top' : 'center'}
+        selectionColor={colors.primary}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: { gap: spacing.sm },
+  label: { color: colors.textMuted, fontSize: font.small, fontWeight: '600' },
+  input: {
+    height: 54,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+    color: colors.text,
+    fontSize: font.body,
+  },
+  multiline: { height: 110, paddingTop: spacing.md, paddingBottom: spacing.md },
+});

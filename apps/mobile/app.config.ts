@@ -1,0 +1,90 @@
+import type { ExpoConfig, ConfigContext } from 'expo/config';
+
+// Hear Me Out - anonymous emotional support (Android-first).
+// Env is supplied at build time via EXPO_PUBLIC_* vars (see src/lib/config.ts).
+export default ({ config }: ConfigContext): ExpoConfig => ({
+  ...config,
+  name: 'Hear Me Out',
+  slug: 'hear-me-out',
+  owner: 'hearmeoutv1',
+  version: '1.0.0',
+  orientation: 'portrait',
+  icon: './assets/images/icon.png',
+  scheme: 'hearmeout',
+  userInterfaceStyle: 'automatic',
+  android: {
+    package: 'com.hearmeout.app',
+    versionCode: 1,
+    googleServicesFile: './google-services.json',
+    adaptiveIcon: {
+      backgroundColor: '#0B132B',
+      foregroundImage: './assets/images/android-icon-foreground.png',
+      backgroundImage: './assets/images/android-icon-background.png',
+      monochromeImage: './assets/images/android-icon-monochrome.png',
+    },
+    permissions: [
+      'android.permission.INTERNET',
+      'android.permission.CAMERA',
+      'android.permission.RECORD_AUDIO',
+      'android.permission.MODIFY_AUDIO_SETTINGS',
+      'android.permission.POST_NOTIFICATIONS',
+      'android.permission.FOREGROUND_SERVICE',
+      'android.permission.FOREGROUND_SERVICE_MICROPHONE',
+      'android.permission.WAKE_LOCK',
+    ],
+    predictiveBackGestureEnabled: false,
+  },
+  ios: {
+    bundleIdentifier: 'com.hearmeout.app',
+    supportsTablet: false,
+    infoPlist: {
+      NSMicrophoneUsageDescription:
+        'Hear Me Out uses your microphone for anonymous voice calls.',
+      NSCameraUsageDescription:
+        'Hear Me Out uses your camera once to take a verification selfie that keeps the community safe.',
+      UIBackgroundModes: ['audio', 'voip'],
+    },
+  },
+  plugins: [
+    'expo-router',
+    'expo-dev-client',
+    'expo-secure-store',
+    [
+      'expo-image-picker',
+      {
+        cameraPermission:
+          'Hear Me Out uses your camera once to take a verification selfie that keeps the community safe.',
+        photosPermission:
+          'Hear Me Out can use a photo to verify your identity and keep the community safe.',
+      },
+    ],
+    [
+      'expo-splash-screen',
+      {
+        backgroundColor: '#0B132B',
+        image: './assets/images/splash-icon.png',
+        imageWidth: 96,
+      },
+    ],
+    [
+      'expo-build-properties',
+      {
+        android: {
+          minSdkVersion: 24,
+          compileSdkVersion: 36,
+          targetSdkVersion: 36,
+          // Allow plain http/ws to the LAN backend during testing.
+          usesCleartextTraffic: true,
+        },
+      },
+    ],
+  ],
+  experiments: {
+    typedRoutes: true,
+  },
+  extra: {
+    eas: {
+      projectId: 'b0c5c789-0170-44d3-887e-c3facd02b044',
+    },
+  },
+});

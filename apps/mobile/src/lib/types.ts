@@ -1,0 +1,231 @@
+// Shared API types mirroring the Go backend contracts.
+
+// "Role" is now a UI mode, not a locked account type: every account can act as
+// both seeker and listener (dual-mode identity).
+export type Role = 'seeker' | 'listener';
+export type SessionMode = 'chat' | 'call';
+export type SessionStatus = 'active' | 'ended';
+export type Gender = 'female' | 'male' | 'nonbinary' | 'undisclosed';
+// What kind of listener a seeker wants this session. '' / 'any' = no preference
+// (unbiased); a specific value is honoured as a hard filter by the matcher.
+export type GenderPref = '' | 'any' | 'female' | 'male' | 'nonbinary';
+
+// Account-level identity verification. null = never submitted.
+export type VerificationStatus = 'pending' | 'verified' | 'rejected';
+
+export interface Tokens {
+  access_token: string;
+  refresh_token: string;
+}
+
+// A conversation-starter prompt answer on a profile.
+export interface Prompt {
+  q: string;
+  a: string;
+}
+
+export interface Account {
+  id: string;
+  role: Role;
+  alias: string;
+  gender?: Gender | null;
+  onboarded: boolean;
+  is_listener: boolean;
+  listener_verified: boolean;
+  verification_status: VerificationStatus | null;
+}
+
+export interface Profile {
+  alias: string;
+  gender?: Gender | null;
+  languages: string[];
+  topics: string[];
+  city?: string | null;
+  about?: string | null;
+  prompts: Prompt[];
+  bio?: string | null;
+  onboarded: boolean;
+  is_listener: boolean;
+  listener_verified: boolean;
+}
+
+export interface ProfileUpdate {
+  alias?: string;
+  gender?: Gender;
+  languages: string[];
+  topics: string[];
+  city?: string | null;
+  about?: string | null;
+  prompts?: Prompt[];
+  onboarded?: boolean;
+}
+
+export interface ListenerCard {
+  id: string;
+  alias: string;
+  gender?: Gender | null;
+  languages: string[];
+  topics: string[];
+  about?: string | null;
+  prompts: Prompt[];
+  bio?: string | null;
+  rating: number;
+  total_sessions: number;
+  verified: boolean;
+  available: boolean;
+}
+
+export interface Session {
+  id: string;
+  seeker_id: string;
+  listener_id: string;
+  mode: SessionMode;
+  status: SessionStatus;
+  started_at: string;
+  ended_at?: string | null;
+  duration_sec?: number | null;
+}
+
+export interface SessionResult {
+  session: Session;
+  listener_alias: string;
+}
+
+// Returned when a seeker starts a search. The seeker then waits on their user
+// channel for session.matched (a listener accepted) or match.failed.
+export interface MatchRequestResult {
+  request_id: string;
+  status: string; // 'searching'
+}
+
+// Poll-friendly snapshot of an in-flight search (reliable fallback to realtime).
+export interface RequestView {
+  status: string; // searching|offered|matched|failed|cancelled
+  mode: SessionMode;
+  session_id?: string;
+  listener_alias?: string;
+}
+
+export interface Connection {
+  listener_id: string;
+  listener_alias: string;
+  last_seen: string;
+  session_count: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  session_id: string;
+  sender_id: string;
+  sender_alias: string;
+  body: string;
+  sent_at: string;
+  client_msg_id?: string;
+}
+
+export interface IceServer {
+  urls: string[];
+  username: string;
+  credential: string;
+}
+
+export interface CallToken {
+  livekit_url: string;
+  room: string;
+  token: string;
+  ice_servers: IceServer[];
+  ice_transport_policy: string;
+}
+
+export interface ApiError {
+  error: { code: string; message: string };
+}
+
+// Realtime events published on the session: and user: channels.
+export interface SessionTerminatedEvent {
+  type: 'session.terminated';
+  sessionId: string;
+  reason: string; // 'terminate'
+  reportedId?: string; // the account whose message triggered it
+  categories?: string[];
+}
+
+export interface SafetyNoticeEvent {
+  type: 'safety.crisis' | 'safety.warning';
+  message: string;
+}
+
+export type SessionChannelEvent = ChatMessage | SessionTerminatedEvent;
+
+export function isSessionTerminated(e: unknown): e is SessionTerminatedEvent {
+  return typeof e === 'object' && e !== null && (e as { type?: string }).type === 'session.terminated';
+}
+
+export function isSafetyNotice(e: unknown): e is SafetyNoticeEvent {
+  const t = (e as { type?: string })?.type;
+  return t === 'safety.crisis' || t === 'safety.warning';
+}
+
+// --- matching dispatch events (on the user: channel) ---
+
+// Offered to a listener: a seeker wants to talk, with context so the listener
+// can accept knowing what they're walking into.
+export interface SessionOfferedEvent {
+  type: 'session.offered';
+  requestId: string;
+  mode: SessionMode;
+  seekerAlias: string;
+  topics?: string[];
+  genderPref?: string;
+  intent?: string;
+  expiresInSec: number;
+}
+
+// Sent to a seeker once a listener accepts.
+export interface SessionMatchedEvent {
+  type: 'session.matched';
+  sessionId: string;
+  mode: SessionMode;
+  listenerAlias: string;
+}
+
+// Sent to a seeker when no listener could be matched.
+export interface MatchFailedEvent {
+  type: 'match.failed';
+  requestId: string;
+}
+
+// Poll response for a listener's pending incoming offer (snake_case REST shape;
+// reliable fallback to the realtime session.offered push). Empty when none.
+export interface PendingOfferResponse {
+  request_id?: string;
+  mode?: SessionMode;
+  seeker_alias?: string;
+  topics?: string[];
+  intent?: string;
+  gender_pref?: string;
+  expires_in_sec?: number;
+}
+
+// Published on the session channel when a participant escalates chat -> call.
+export interface CallStartedEvent {
+  type: 'call.started';
+  sessionId: string;
+  mode: 'call';
+}
+
+export function isCallStarted(e: unknown): e is CallStartedEvent {
+  return (e as { type?: string })?.type === 'call.started';
+}
+
+export function isSessionOffered(e: unknown): e is SessionOfferedEvent {
+  return (e as { type?: string })?.type === 'session.offered';
+}
+
+export function isSessionMatched(e: unknown): e is SessionMatchedEvent {
+  return (e as { type?: string })?.type === 'session.matched';
+}
+
+export function isMatchFailed(e: unknown): e is MatchFailedEvent {
+  return (e as { type?: string })?.type === 'match.failed';
+}

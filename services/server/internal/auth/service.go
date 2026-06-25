@@ -1,0 +1,80 @@
+package auth
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+)
+
+// ErrInvalidInput is returned for malformed phone/role input.
+var ErrInvalidInput = errors.New("auth: invalid input")
+
+// Service is the auth application service.
+type Service struct {
+	repo       *Repo
+	otp        *OTPService
+	issuer     *TokenIssuer
+	hmacSecret string
+}
+
+// NewService wires the auth service.
+func NewService(repo *Repo, otp *OTPService, issuer *TokenIssuer, hmacSecret string) *Service {
+	return &Service{repo: repo, otp: otp, issuer: issuer, hmacSecret: hmacSecret}
+}
+
+// RequestOTP validates input and dispatches an OTP to the phone.
+func (s *Service) RequestOTP(ctx context.Context, phone string) error {
+	if !ValidPhone(phone) {
+		return ErrInvalidInput
+	}
+	h := HashPhoneHex(s.hmacSecret, phone)
+	return s.otp.Request(ctx, phone, h)
+}
+
+// VerifyOTP validates the code, provisions the account on first login, and
+// returns the account plus a fresh token pair. The `role` argument is accepted
+// for backward compatibility but ignored: every account is one identity that
+// can act as both seeker and listener. Listener capability is granted later via
+// BecomeListener, not at signup.
+func (s *Service) VerifyOTP(ctx context.Context, phone, role, code string) (Account, TokenPair, error) {
+	_ = role
+	if !ValidPhone(phone) {
+		return Account{}, TokenPair{}, ErrInvalidInput
+	}
+	h := HashPhoneHex(s.hmacSecret, phone)
+	if err := s.otp.Verify(ctx, h, code); err != nil {
+		return Account{}, TokenPair{}, err
+	}
+	acc, _, err := s.repo.FindOrCreateAccount(ctx, HashPhone(s.hmacSecret, phone), "seeker")
+	if err != nil {
+		return Account{}, TokenPair{}, err
+	}
+	tokens, err := s.issuer.Issue(acc.ID, acc.Role, acc.Alias)
+	if err != nil {
+		return Account{}, TokenPair{}, err
+	}
+	return acc, tokens, nil
+}
+
+// Refresh exchanges a valid refresh token for a new token pair.
+func (s *Service) Refresh(ctx context.Context, refresh string) (TokenPair, error) {
+	claims, err := s.issuer.Parse(refresh, RefreshToken)
+	if err != nil {
+		return TokenPair{}, err
+	}
+	id, err := uuid.Parse(claims.Subject)
+	if err != nil {
+		return TokenPair{}, ErrInvalidToken
+	}
+	acc, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return TokenPair{}, err
+	}
+	return s.issuer.Issue(acc.ID, acc.Role, acc.Alias)
+}
+
+// Me returns the account for an authenticated id.
+func (s *Service) Me(ctx context.Context, id uuid.UUID) (Account, error) {
+	return s.repo.GetByID(ctx, id)
+}

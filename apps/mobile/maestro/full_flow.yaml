@@ -1,0 +1,230 @@
+appId: com.hearmeout.app
+tags:
+  - smoke
+  - e2e
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+
+# ======================================================================
+# Full native-app user journey on a real Android emulator:
+# phone -> OTP -> identity onboarding (name, gender, languages, topics,
+# about/prompts, selfie) -> verification (dev auto-verify) -> home ->
+# browse -> listener profile detail -> connect (chat) -> listener mode.
+#
+# Precondition: full_test.sh pushes a selfie image into the emulator
+# gallery so the "Choose from library" step has something to pick.
+# ======================================================================
+
+# -- 1. Phone screen --------------------------------------------------
+
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- assertVisible: "Send code"
+- takeScreenshot: 01-phone-screen
+
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- takeScreenshot: 02-phone-entered
+
+- tapOn: "Send code"
+
+# -- 2. OTP verify screen ---------------------------------------------
+
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- assertVisible: "Verify & continue"
+- takeScreenshot: 03-verify-screen
+
+# Old broken APK showed role buttons here. Confirm they're GONE.
+- assertNotVisible: "I want to talk"
+- assertNotVisible: "I want to listen"
+
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+
+# -- 3. Identity onboarding wizard ------------------------------------
+
+# Step 1: Pick a name
+- extendedWaitUntil:
+    visible: "Pick a name"
+    timeout: 15000
+- takeScreenshot: 04-wizard-name
+
+- tapOn: "Display name"
+- eraseText: 50
+- inputText: "MaestroTester"
+- hideKeyboard
+- tapOn: "Continue"
+
+# Step 2: Gender
+- extendedWaitUntil:
+    visible: "How do you identify?"
+    timeout: 10000
+- assertVisible: "Woman"
+- assertVisible: "Man"
+- assertVisible: "Non-binary"
+- takeScreenshot: 05-wizard-gender
+
+- tapOn: "Woman"
+- tapOn: "Continue"
+
+# Step 3: Languages
+- extendedWaitUntil:
+    visible: "Which languages are you comfortable talking in?"
+    timeout: 10000
+- takeScreenshot: 06-wizard-languages
+
+- tapOn: "English"
+- tapOn: "Continue"
+
+# Step 4: Topics
+- extendedWaitUntil:
+    visible: "What's on your mind?"
+    timeout: 10000
+- takeScreenshot: 07-wizard-topics
+
+- tapOn: "Stress"
+- tapOn: "Continue"
+
+# Step 5: About me + conversation prompts
+- extendedWaitUntil:
+    visible: "Tell people about you"
+    timeout: 10000
+- tapOn: "About me"
+- inputText: "I'm a calm listener who enjoys quiet mornings and honest talk."
+- hideKeyboard
+- takeScreenshot: 08-wizard-about
+- tapOn: "Continue"
+
+# Step 6: Selfie verification
+- extendedWaitUntil:
+    visible: "Verify it's you"
+    timeout: 10000
+- assertVisible: "Take selfie"
+- takeScreenshot: 09-wizard-selfie
+
+# Pick the seeded image from the library (deterministic, no camera needed).
+- tapOn: "Choose from library instead"
+# Android system photo picker: select the first (seeded) image. It renders as
+# the top-left thumbnail under "Recent". Selectors vary across OS versions, so
+# tap its location directly and keep a few tolerant fallbacks.
+- tapOn:
+    point: "16%,34%"
+    optional: true
+- tapOn:
+    text: "Allow"
+    optional: true
+- tapOn:
+    id: ".*crop.*"
+    optional: true
+# If a crop/confirm screen appears, accept it.
+- tapOn:
+    text: "Done"
+    optional: true
+- tapOn:
+    id: ".*save.*|.*done.*|.*check.*"
+    optional: true
+
+- extendedWaitUntil:
+    visible: "Finish"
+    timeout: 10000
+- tapOn: "Finish"
+
+# -- 4. Home screen (dev auto-verifies the selfie) --------------------
+
+- tapOn:
+    text: "Allow"
+    optional: true
+
+- extendedWaitUntil:
+    visible: "Hear me, please."
+    timeout: 20000
+- assertVisible: "Hear me, please."
+- assertVisible: "I'm listening."
+- assertVisible: "Browse listeners"
+- takeScreenshot: 10-home-seeker
+
+# -- 5. Browse listeners ----------------------------------------------
+
+- tapOn: "Browse listeners"
+
+- extendedWaitUntil:
+    visible: "Browse listeners"
+    timeout: 10000
+
+# Wait for verified listener cards to load (first fetch can be slow on a
+# loaded CI host, so give it room). The badge renders as a single text node
+# "✓ Verified"; Maestro matches the selector as a regex against the *full*
+# node text, so a bare "Verified" never matches — use a regex with wildcards.
+- extendedWaitUntil:
+    visible:
+      text: ".*Verified.*"
+    timeout: 30000
+- takeScreenshot: 11-browse-listeners
+
+# -- 6. Tap a listener -> profile detail -> connect (chat) ------------
+
+- tapOn:
+    text: "Rahul"
+    optional: true
+
+- extendedWaitUntil:
+    visible: "About"
+    timeout: 8000
+- assertVisible: "Hear me, please."
+- takeScreenshot: 12-profile-detail
+
+- tapOn: "Hear me, please."
+
+# -- 7. Chat session --------------------------------------------------
+
+- extendedWaitUntil:
+    visible: "Talking with"
+    timeout: 15000
+- takeScreenshot: 13-chat-session
+
+- tapOn: "Type a message"
+- inputText: "Hello from Maestro!"
+- hideKeyboard
+- tapOn: "Send"
+
+- extendedWaitUntil:
+    visible: "Hello from Maestro!"
+    timeout: 8000
+- takeScreenshot: 14-message-sent
+
+- tapOn: "End"
+
+# -- 8. Back to home -> switch to listener mode -----------------------
+
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 10000
+
+- tapOn: "I'm listening."
+
+- extendedWaitUntil:
+    visible: "Become a listener"
+    timeout: 10000
+- takeScreenshot: 15-listener-setup
+
+# -- 9. Log out -------------------------------------------------------
+
+- tapOn: "Log out"
+
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 10000
+- takeScreenshot: 16-logged-out

@@ -1,0 +1,50 @@
+appId: com.hearmeout.app
+tags: [edge, e2e]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# EDGE: gender preference is a hard filter. With a female AND a male listener
+# online, a seeker who asks for "A man" must be matched to the male one.
+# Run with:
+#   BOTS="+918099900042|female|FemaleBot|accept|0|0;+918099900043|male|MaleBot|accept|0|0" \
+#   FLOW=edge_gender_flow.yaml bash matching_test.sh
+
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+
+- tapOn: "Quick match - chat"
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- tapOn: "A man"
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+- extendedWaitUntil:
+    visible: "Talking with"
+    timeout: 40000
+# Must be matched to the MALE listener (gender filter excluded the female one).
+- assertVisible: "MaleBot"
+- takeScreenshot: e-gender-male

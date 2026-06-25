@@ -1,0 +1,104 @@
+appId: com.hearmeout.app
+tags: [listener, e2e]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# LISTENER SIDE on-device (role reversal): the emulator user signs up, becomes a
+# listener, goes online, receives a real incoming OFFER from the headless seeker
+# bot, accepts, chats, escalates to a call, and ends with feedback.
+# Run with: FLOW=listener_flow.yaml bash listener_test.sh
+
+# -- Sign in (pre-onboarded; onboarding/selfie covered by scenario_flow) ------
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+
+# -- Become a listener ------------------------------------------------
+- tapOn: "I'm listening."
+- extendedWaitUntil:
+    visible: "Become a listener"
+    timeout: 8000
+- takeScreenshot: l01-become
+# Bio is optional and the button isn't gated on it; skip typing to avoid the
+# emulator's flaky keyboard dismissal.
+- tapOn: "Start listening"
+
+# -- Go online --------------------------------------------------------
+- extendedWaitUntil:
+    visible: "You are offline"
+    timeout: 10000
+- takeScreenshot: l02-offline
+- tapOn:
+    id: "online-toggle"
+- extendedWaitUntil:
+    visible: "You are available"
+    timeout: 10000
+- takeScreenshot: l03-online
+
+# -- Incoming offer (from the seeker bot) -> Accept -------------------
+- extendedWaitUntil:
+    visible: "Someone would like to talk"
+    timeout: 60000
+- takeScreenshot: l04-offer
+- tapOn: "Accept"
+
+# -- In session: see the seeker's inbound message --------------------
+- extendedWaitUntil:
+    visible: "Talking with"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: ".*needed someone to talk to.*"
+    timeout: 20000
+- takeScreenshot: l05-session
+# Listener replies.
+- tapOn: "Type a message"
+- inputText: "I'm here for you. Tell me what happened."
+- hideKeyboard
+- tapOn: "Send"
+- extendedWaitUntil:
+    visible: "I'm here for you. Tell me what happened."
+    timeout: 8000
+
+# -- Listener starts a call -> two-party "On call" -------------------
+- tapOn: "Call"
+- tapOn:
+    text: ".*While using the app.*|.*Allow.*|.*OK.*"
+    optional: true
+- extendedWaitUntil:
+    visible: "On call"
+    timeout: 60000
+- takeScreenshot: l06-on-call
+
+# -- End + feedback ---------------------------------------------------
+- tapOn: "End"
+- extendedWaitUntil:
+    visible: "How did that feel?"
+    timeout: 10000
+- tapOn: ".*It helped.*"
+- tapOn: "Submit"
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 10000
+- takeScreenshot: l07-done

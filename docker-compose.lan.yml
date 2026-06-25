@@ -1,0 +1,34 @@
+# LAN test override. Use together with the base file so the backend hands a
+# phone (on the same WiFi) reachable URLs and real FCM push:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.lan.yml up -d --build
+#
+# Update the 192.168.1.149 IP here and in infra/coturn/turnserver.lan.conf and
+# apps/mobile/eas.json if your laptop's WiFi address changes.
+services:
+  coturn:
+    volumes:
+      - "./infra/coturn/turnserver.lan.conf:/etc/coturn/turnserver.conf:ro"
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "49152-49172:49152-49172/udp"
+
+  server:
+    environment:
+      LIVEKIT_URL: ws://192.168.1.149:7880
+      LIVEKIT_API_KEY: devkey
+      LIVEKIT_API_SECRET: devsecret0000000000000000000000000000
+      TURN_SHARED_SECRET: devturnsecret
+      TURN_HOST: 192.168.1.149
+      SMS_PROVIDER: mock
+      PUSH_PROVIDER: fcm
+      FCM_PROJECT_ID: hear-me-out-80d46
+      FCM_CREDENTIALS_FILE: /run/secrets/fcm-service-account.json
+    volumes:
+      - "./secrets/fcm-service-account.json:/run/secrets/fcm-service-account.json:ro"
+    depends_on:
+      livekit:
+        condition: service_started
+      coturn:
+        condition: service_started

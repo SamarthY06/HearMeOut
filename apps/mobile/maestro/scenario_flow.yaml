@@ -1,0 +1,171 @@
+appId: com.hearmeout.app
+tags:
+  - scenario
+  - e2e
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+
+# ======================================================================
+# Real-user journey: a brand-new user signs up, fully onboards, gets
+# matched by a parallel listener (the bot), they CHAT a little, then the
+# seeker taps "Call" to escalate to a voice call, connects, and ends with
+# feedback. Run with:
+#   PRECREATE_SEEKER=0 FLOW=scenario_flow.yaml bash matching_test.sh
+# ======================================================================
+
+# -- 1. Phone --------------------------------------------------------
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- assertVisible: "Send code"
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+
+# -- 2. OTP ----------------------------------------------------------
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+
+# -- 3. Onboarding wizard (real signup) ------------------------------
+- extendedWaitUntil:
+    visible: "Pick a name"
+    timeout: 15000
+- tapOn: "Display name"
+- eraseText: 50
+- inputText: "Aarav"
+- hideKeyboard
+- tapOn: "Continue"
+
+- extendedWaitUntil:
+    visible: "How do you identify?"
+    timeout: 10000
+- tapOn: "Man"
+- tapOn: "Continue"
+
+- extendedWaitUntil:
+    visible: "Which languages are you comfortable talking in?"
+    timeout: 10000
+- tapOn: "English"
+- tapOn: "Continue"
+
+- extendedWaitUntil:
+    visible: "What's on your mind?"
+    timeout: 10000
+- tapOn: "Stress"
+- tapOn: "Continue"
+
+- extendedWaitUntil:
+    visible: "Tell people about you"
+    timeout: 10000
+- tapOn: "About me"
+- inputText: "Had a long week and could use someone to talk to."
+- hideKeyboard
+- tapOn: "Continue"
+
+# Selfie verification: pick the seeded library image (dev auto-verifies).
+- extendedWaitUntil:
+    visible: "Verify it's you"
+    timeout: 10000
+- tapOn: "Choose from library instead"
+- extendedWaitUntil:
+    visible: "Recent"
+    timeout: 10000
+- takeScreenshot: s01-picker
+# Select the single seeded image (top-left thumbnail).
+- tapOn:
+    point: "16%,34%"
+# expo-image-picker opens a crop screen (allowsEditing); confirm with "CROP".
+- extendedWaitUntil:
+    visible: ".*CROP.*"
+    timeout: 8000
+- takeScreenshot: s01b-crop
+- tapOn: ".*CROP.*"
+# Some OEM crop UIs use a checkmark instead - tolerate that too.
+- tapOn:
+    id: ".*done.*|.*save.*|.*check.*|.*confirm.*"
+    optional: true
+- extendedWaitUntil:
+    visible: "Finish"
+    timeout: 15000
+- tapOn: "Finish"
+
+# -- 4. Home ---------------------------------------------------------
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+- takeScreenshot: s02-home
+
+# -- 5. Match (parallel bot listener) --------------------------------
+- tapOn: "Quick match - chat"
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+- assertVisible:
+    text: "Finding someone for you"
+    optional: true
+- extendedWaitUntil:
+    visible: "Talking with"
+    timeout: 40000
+- takeScreenshot: s03-matched
+
+# -- 6. Chat a little (real back-and-forth over realtime) ------------
+# Inbound: the bot's first message.
+- extendedWaitUntil:
+    visible: ".*I hear you.*"
+    timeout: 20000
+- tapOn: "Type a message"
+- inputText: "Thanks. It's been a rough week at work."
+- hideKeyboard
+- tapOn: "Send"
+- extendedWaitUntil:
+    visible: "Thanks. It's been a rough week at work."
+    timeout: 8000
+# Inbound: the bot suggests a call.
+- extendedWaitUntil:
+    visible: ".*talk on a call.*"
+    timeout: 20000
+- takeScreenshot: s04-chatted
+
+# -- 7. Escalate to a call -------------------------------------------
+- tapOn: "Call"
+- tapOn:
+    text: ".*While using the app.*|.*Allow.*|.*OK.*"
+    optional: true
+# CallBar goes Connecting -> Connected -> "On call" (peer joined). "On call" is
+# the definitive two-party success (both seeker and listener bot in the room).
+- extendedWaitUntil:
+    visible: "On call"
+    timeout: 60000
+- takeScreenshot: s05-on-call
+- tapOn:
+    text: "Mute"
+    optional: true
+
+# -- 8. End + feedback ----------------------------------------------
+- tapOn: "End"
+- extendedWaitUntil:
+    visible: "How did that feel?"
+    timeout: 10000
+- tapOn: ".*It helped.*"
+- tapOn: "Submit"
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 10000
+- takeScreenshot: s07-done

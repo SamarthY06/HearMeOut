@@ -1,0 +1,403 @@
+package admin
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+type ctxKey int
+
+const adminKey ctxKey = iota
+
+type adminPrincipal struct {
+	ID       uuid.UUID
+	Username string
+}
+
+// Handler exposes the admin API.
+type Handler struct {
+	repo    *Repo
+	issuer  *TokenIssuer
+	limiter *rateLimiter
+}
+
+// NewHandler builds the admin handler.
+func NewHandler(repo *Repo, issuer *TokenIssuer) *Handler {
+	return &Handler{repo: repo, issuer: issuer, limiter: newRateLimiter()}
+}
+
+// RegisterRoutes mounts admin routes. Login is public (rate-limited); everything
+// else requires a valid admin token. All responses carry hardening headers.
+func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
+	mux.Handle("POST /v1/admin/login", h.secure(http.HandlerFunc(h.login)))
+	mux.Handle("GET /v1/admin/stats", h.mw(h.stats))
+	mux.Handle("GET /v1/admin/online", h.mw(h.online))
+	mux.Handle("GET /v1/admin/sessions", h.mw(h.sessions))
+	mux.Handle("GET /v1/admin/sessions/{id}", h.mw(h.sessionDetail))
+	mux.Handle("GET /v1/admin/flags", h.mw(h.flags))
+	mux.Handle("POST /v1/admin/flags/{id}/resolve", h.mw(h.resolveFlag))
+	mux.Handle("GET /v1/admin/verifications", h.mw(h.verifications))
+	mux.Handle("POST /v1/admin/listeners/{id}/verify", h.mw(h.verifyListener))
+	mux.Handle("POST /v1/admin/listeners/{id}/reject", h.mw(h.rejectListener))
+	mux.Handle("POST /v1/admin/accounts/{id}/suspend", h.mw(h.suspendAccount))
+	mux.Handle("POST /v1/admin/accounts/{id}/unsuspend", h.mw(h.unsuspendAccount))
+	mux.Handle("GET /v1/admin/audit", h.mw(h.auditLog))
+	mux.Handle("GET /v1/admin/mfa", h.mw(h.mfaStatus))
+	mux.Handle("POST /v1/admin/mfa/setup", h.mw(h.mfaSetup))
+	mux.Handle("POST /v1/admin/mfa/enable", h.mw(h.mfaEnable))
+	mux.Handle("POST /v1/admin/mfa/disable", h.mw(h.mfaDisable))
+}
+
+// secure adds hardening headers (and a no-store policy) to admin responses.
+func (h *Handler) secure(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// mw authenticates the admin bearer token and injects the principal.
+func (h *Handler) mw(next http.HandlerFunc) http.Handler {
+	return h.secure(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := bearer(r)
+		if tok == "" {
+			writeErr(w, http.StatusUnauthorized, "unauthorized", "missing token")
+			return
+		}
+		id, username, err := h.issuer.Parse(tok)
+		if err != nil {
+			writeErr(w, http.StatusUnauthorized, "unauthorized", "invalid token")
+			return
+		}
+		ctx := context.WithValue(r.Context(), adminKey, adminPrincipal{ID: id, Username: username})
+		next.ServeHTTP(w, r.WithContext(ctx))
+	}))
+}
+
+func principal(ctx context.Context) adminPrincipal {
+	p, _ := ctx.Value(adminKey).(adminPrincipal)
+	return p
+}
+
+type loginBody struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+	OTP      string `json:"otp"`
+}
+
+func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if !h.limiter.allow(ip) {
+		writeErr(w, http.StatusTooManyRequests, "rate_limited", "too many attempts, slow down")
+		return
+	}
+	var body loginBody
+	if !decode(w, r, &body) {
+		return
+	}
+	id, err := h.repo.Authenticate(r.Context(), body.Username, body.Password, body.OTP)
+	switch {
+	case errors.Is(err, ErrMFARequired):
+		writeJSON(w, http.StatusUnauthorized, map[string]any{
+			"error": map[string]string{"code": "mfa_required", "message": "enter your authenticator code"},
+		})
+		return
+	case errors.Is(err, ErrInvalidMFA):
+		writeErr(w, http.StatusUnauthorized, "invalid_mfa", "incorrect authenticator code")
+		return
+	case errors.Is(err, ErrLocked):
+		writeErr(w, http.StatusTooManyRequests, "locked", "too many failed attempts; try again later")
+		return
+	case err != nil:
+		writeErr(w, http.StatusUnauthorized, "invalid_credentials", "incorrect username or password")
+		return
+	}
+	tok, ttl, err := h.issuer.Issue(id, body.Username)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not issue token")
+		return
+	}
+	h.repo.Audit(r.Context(), id, "login", "", ip)
+	writeJSON(w, http.StatusOK, map[string]any{"token": tok, "expires_in": ttl, "username": body.Username})
+}
+
+func (h *Handler) stats(w http.ResponseWriter, r *http.Request) {
+	s, err := h.repo.Stats(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not load stats")
+		return
+	}
+	writeJSON(w, http.StatusOK, s)
+}
+
+func (h *Handler) online(w http.ResponseWriter, r *http.Request) {
+	users, err := h.repo.Online(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not load online users")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"online": users})
+}
+
+func (h *Handler) sessions(w http.ResponseWriter, r *http.Request) {
+	activeOnly := r.URL.Query().Get("status") == "active"
+	rows, err := h.repo.Sessions(r.Context(), activeOnly, 50)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not load sessions")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": rows})
+}
+
+func (h *Handler) sessionDetail(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid session id")
+		return
+	}
+	d, err := h.repo.SessionDetail(r.Context(), id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeErr(w, http.StatusNotFound, "not_found", "session not found")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not load session")
+		return
+	}
+	p := principal(r.Context())
+	// Reading decrypted conversation content is the most sensitive action;
+	// always audit it with the operator IP.
+	h.repo.Audit(r.Context(), p.ID, "view_conversation", id.String(), clientIP(r))
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (h *Handler) flags(w http.ResponseWriter, r *http.Request) {
+	openOnly := r.URL.Query().Get("open") == "true"
+	flags, err := h.repo.Flags(r.Context(), openOnly, 100)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not load flags")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"flags": flags})
+}
+
+func (h *Handler) resolveFlag(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid flag id")
+		return
+	}
+	if err := h.repo.ResolveFlag(r.Context(), id); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not resolve flag")
+		return
+	}
+	p := principal(r.Context())
+	h.repo.Audit(r.Context(), p.ID, "resolve_flag", id.String(), clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"status": "resolved"})
+}
+
+func (h *Handler) verifications(w http.ResponseWriter, r *http.Request) {
+	rows, err := h.repo.PendingVerifications(r.Context(), 100)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not load verifications")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"verifications": rows})
+}
+
+func (h *Handler) verifyListener(w http.ResponseWriter, r *http.Request) {
+	h.listenerDecision(w, r, h.repo.VerifyListener, "verify_listener", "verified")
+}
+
+func (h *Handler) rejectListener(w http.ResponseWriter, r *http.Request) {
+	h.listenerDecision(w, r, h.repo.RejectListener, "reject_listener", "rejected")
+}
+
+func (h *Handler) listenerDecision(w http.ResponseWriter, r *http.Request, fn func(context.Context, uuid.UUID) error, action, status string) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid account id")
+		return
+	}
+	if err := fn(r.Context(), id); errors.Is(err, pgx.ErrNoRows) {
+		writeErr(w, http.StatusNotFound, "not_found", "no listener profile for that account")
+		return
+	} else if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not update listener")
+		return
+	}
+	p := principal(r.Context())
+	h.repo.Audit(r.Context(), p.ID, action, id.String(), clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"status": status})
+}
+
+func (h *Handler) suspendAccount(w http.ResponseWriter, r *http.Request) {
+	h.accountStatus(w, r, h.repo.SuspendAccount, "suspend_account", "suspended")
+}
+
+func (h *Handler) unsuspendAccount(w http.ResponseWriter, r *http.Request) {
+	h.accountStatus(w, r, h.repo.UnsuspendAccount, "unsuspend_account", "active")
+}
+
+func (h *Handler) accountStatus(w http.ResponseWriter, r *http.Request, fn func(context.Context, uuid.UUID) error, action, status string) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid account id")
+		return
+	}
+	if err := fn(r.Context(), id); errors.Is(err, pgx.ErrNoRows) {
+		writeErr(w, http.StatusNotFound, "not_found", "account not found")
+		return
+	} else if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not update account")
+		return
+	}
+	p := principal(r.Context())
+	h.repo.Audit(r.Context(), p.ID, action, id.String(), clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"status": status})
+}
+
+func (h *Handler) auditLog(w http.ResponseWriter, r *http.Request) {
+	rows, err := h.repo.AuditLog(r.Context(), 200)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not load audit log")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"audit": rows})
+}
+
+func (h *Handler) mfaStatus(w http.ResponseWriter, r *http.Request) {
+	p := principal(r.Context())
+	enabled, err := h.repo.MFAStatus(r.Context(), p.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not load mfa status")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": enabled})
+}
+
+func (h *Handler) mfaSetup(w http.ResponseWriter, r *http.Request) {
+	p := principal(r.Context())
+	secret, uri, err := h.repo.BeginMFAEnrollment(r.Context(), p.ID, p.Username)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not start mfa setup")
+		return
+	}
+	h.repo.Audit(r.Context(), p.ID, "mfa_setup", "", clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"secret": secret, "otpauth_url": uri})
+}
+
+type otpBody struct {
+	OTP string `json:"otp"`
+}
+
+func (h *Handler) mfaEnable(w http.ResponseWriter, r *http.Request) {
+	var body otpBody
+	if !decode(w, r, &body) {
+		return
+	}
+	p := principal(r.Context())
+	if err := h.repo.ConfirmMFA(r.Context(), p.ID, body.OTP); errors.Is(err, ErrInvalidMFA) {
+		writeErr(w, http.StatusBadRequest, "invalid_mfa", "incorrect code")
+		return
+	} else if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not enable mfa")
+		return
+	}
+	h.repo.Audit(r.Context(), p.ID, "mfa_enabled", "", clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": true})
+}
+
+func (h *Handler) mfaDisable(w http.ResponseWriter, r *http.Request) {
+	p := principal(r.Context())
+	if err := h.repo.DisableMFA(r.Context(), p.ID); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not disable mfa")
+		return
+	}
+	h.repo.Audit(r.Context(), p.ID, "mfa_disabled", "", clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
+}
+
+// --- helpers ---
+
+func bearer(r *http.Request) string {
+	h := r.Header.Get("Authorization")
+	parts := strings.SplitN(h, " ", 2)
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		return ""
+	}
+	return strings.TrimSpace(parts[1])
+}
+
+func clientIP(r *http.Request) string {
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		return strings.TrimSpace(strings.SplitN(xff, ",", 2)[0])
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(v); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, errCode, msg string) {
+	writeJSON(w, code, map[string]any{"error": map[string]string{"code": errCode, "message": msg}})
+}
+
+// rateLimiter is a tiny per-IP fixed-window limiter for the login route, to
+// blunt brute-force / credential-stuffing without external infra.
+type rateLimiter struct {
+	mu     sync.Mutex
+	hits   map[string][]time.Time
+	max    int
+	window time.Duration
+}
+
+func newRateLimiter() *rateLimiter {
+	return &rateLimiter{hits: map[string][]time.Time{}, max: 10, window: time.Minute}
+}
+
+func (l *rateLimiter) allow(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	cutoff := now.Add(-l.window)
+	kept := l.hits[key][:0]
+	for _, t := range l.hits[key] {
+		if t.After(cutoff) {
+			kept = append(kept, t)
+		}
+	}
+	if len(kept) >= l.max {
+		l.hits[key] = kept
+		return false
+	}
+	l.hits[key] = append(kept, now)
+	return true
+}

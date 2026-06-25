@@ -1,0 +1,294 @@
+package realtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/hearmeout/hearmeout/services/server/internal/safety"
+)
+
+// Domain errors.
+var (
+	ErrForbiddenChannel = errors.New("realtime: not entitled to channel")
+	ErrInvalidChannel   = errors.New("realtime: invalid channel")
+	ErrNotMember        = errors.New("realtime: not a session member")
+	ErrEmptyBody        = errors.New("realtime: empty message body")
+	ErrSessionNotFound  = errors.New("realtime: session not found")
+)
+
+const maxBodyLen = 4000
+
+// Membership reports the two participants of a session. Implemented by the
+// session repo (adapted in main) to keep this package decoupled.
+type Membership interface {
+	Participants(ctx context.Context, sessionID uuid.UUID) (seeker, listener uuid.UUID, err error)
+}
+
+// MembershipFunc adapts a function to the Membership interface.
+type MembershipFunc func(ctx context.Context, sessionID uuid.UUID) (uuid.UUID, uuid.UUID, error)
+
+// Participants implements Membership.
+func (f MembershipFunc) Participants(ctx context.Context, id uuid.UUID) (uuid.UUID, uuid.UUID, error) {
+	return f(ctx, id)
+}
+
+// Publisher fans out a message to a channel (implemented by events.Client).
+type Publisher interface {
+	Publish(ctx context.Context, channel string, data json.RawMessage) error
+}
+
+// Persister durably stores a message (encrypted) plus its safety verdict for
+// auditing (implemented by chatlog.Sink). Optional; nil disables persistence.
+type Persister interface {
+	Persist(ctx context.Context, sessionID, senderID uuid.UUID, senderAlias, body, clientMsgID string, ts time.Time, v safety.Verdict) error
+}
+
+// Scanner classifies a message for safety risks (implemented by safety.Scanner).
+type Scanner interface {
+	Scan(ctx context.Context, text string) (safety.Verdict, error)
+}
+
+// Terminator ends a session for a safety violation (implemented by
+// session.Service). Optional; nil disables auto-disconnect.
+type Terminator interface {
+	TerminateForSafety(ctx context.Context, sessionID, offender uuid.UUID, reason string, categories []string) error
+}
+
+// SafetyLogger receives best-effort notices about scan failures (so an outage
+// is visible). Implemented by *slog.Logger via a small adapter, or nil.
+type SafetyLogger interface {
+	Warn(msg string, args ...any)
+}
+
+// Message is the chat wire format published to session channels and stored.
+// Field names follow the snake_case contract the clients consume; every message
+// carries a stable id so clients can dedupe the optimistic echo against the
+// realtime broadcast (clients drop messages without an id).
+type Message struct {
+	Type        string `json:"type"`
+	ID          string `json:"id"`
+	SessionID   string `json:"session_id"`
+	SenderID    string `json:"sender_id"`
+	SenderAlias string `json:"sender_alias"`
+	Body        string `json:"body"`
+	TS          int64  `json:"ts"`
+	SentAt      string `json:"sent_at"`
+	ClientMsgID string `json:"client_msg_id,omitempty"`
+}
+
+// Service coordinates token minting, membership checks, safety, storage and
+// fan-out.
+type Service struct {
+	minter     *TokenMinter
+	store      *ChatStore
+	pub        Publisher
+	member     Membership
+	persist    Persister
+	scanner    Scanner
+	terminator Terminator
+	log        SafetyLogger
+	now        func() time.Time
+}
+
+// NewService wires the realtime service.
+func NewService(minter *TokenMinter, store *ChatStore, pub Publisher, member Membership) *Service {
+	return &Service{minter: minter, store: store, pub: pub, member: member, now: time.Now}
+}
+
+// SetPersister attaches durable encrypted storage (best-effort on send).
+func (s *Service) SetPersister(p Persister) { s.persist = p }
+
+// SetSafety attaches the safety scanner, the terminator (auto-disconnect), and
+// a logger for scan failures. Any may be nil to disable that aspect.
+func (s *Service) SetSafety(scanner Scanner, terminator Terminator, log SafetyLogger) {
+	s.scanner = scanner
+	s.terminator = terminator
+	s.log = log
+}
+
+// ConnectionToken mints a Centrifugo connection token for the user.
+func (s *Service) ConnectionToken(userID uuid.UUID) (string, int64, error) {
+	tok, ttl, err := s.minter.ConnectionToken(userID.String())
+	return tok, int64(ttl.Seconds()), err
+}
+
+// SubscriptionToken validates entitlement and mints a channel subscription
+// token. Supported channels: user:<self>, session:<member>, presence:listeners.
+func (s *Service) SubscriptionToken(ctx context.Context, userID uuid.UUID, channel string) (string, error) {
+	if err := s.authorizeChannel(ctx, userID, channel); err != nil {
+		return "", err
+	}
+	return s.minter.SubscriptionToken(userID.String(), channel)
+}
+
+func (s *Service) authorizeChannel(ctx context.Context, userID uuid.UUID, channel string) error {
+	name, arg, ok := strings.Cut(channel, ":")
+	if !ok {
+		return ErrInvalidChannel
+	}
+	switch name {
+	case "user":
+		if arg != userID.String() {
+			return ErrForbiddenChannel
+		}
+		return nil
+	case "presence":
+		if arg != "listeners" {
+			return ErrInvalidChannel
+		}
+		return nil // any authenticated user may observe curated availability
+	case "session":
+		sid, err := uuid.Parse(arg)
+		if err != nil {
+			return ErrInvalidChannel
+		}
+		return s.requireMember(ctx, sid, userID)
+	default:
+		return ErrInvalidChannel
+	}
+}
+
+func (s *Service) requireMember(ctx context.Context, sessionID, userID uuid.UUID) error {
+	seeker, listener, err := s.member.Participants(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if userID != seeker && userID != listener {
+		return ErrNotMember
+	}
+	return nil
+}
+
+// SendMessage validates membership, runs the safety scanner, acts on the
+// verdict (redact / warn / crisis / auto-disconnect), stores the message
+// (encrypted) and publishes the delivered body to the session channel.
+func (s *Service) SendMessage(ctx context.Context, sessionID, senderID uuid.UUID, senderAlias, body, clientMsgID string) (Message, error) {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return Message{}, ErrEmptyBody
+	}
+	if len(body) > maxBodyLen {
+		body = body[:maxBodyLen]
+	}
+	if err := s.requireMember(ctx, sessionID, senderID); err != nil {
+		return Message{}, err
+	}
+
+	// Safety scan (synchronous, fail-safe). On scanner error we proceed with an
+	// "allow" verdict so an outage never blocks the conversation.
+	verdict := safety.Allowed()
+	if s.scanner != nil {
+		v, err := s.scanner.Scan(ctx, body)
+		if err != nil && s.log != nil {
+			s.log.Warn("safety scan failed", "session", sessionID.String(), "err", err)
+		}
+		verdict = v
+	}
+
+	deliverBody := body
+	if verdict.Action == safety.ActionRedact && verdict.Redacted != "" {
+		deliverBody = verdict.Redacted
+	}
+	terminate := verdict.Action == safety.ActionTerminate
+
+	now := s.now()
+	msg := Message{
+		Type:        "message",
+		ID:          uuid.NewString(),
+		SessionID:   sessionID.String(),
+		SenderID:    senderID.String(),
+		SenderAlias: senderAlias,
+		Body:        deliverBody,
+		TS:          now.UnixMilli(),
+		SentAt:      now.UTC().Format(time.RFC3339Nano),
+		ClientMsgID: clientMsgID,
+	}
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		return Message{}, fmt.Errorf("realtime: marshal: %w", err)
+	}
+
+	// Deliver the (possibly redacted) message unless we're terminating - a
+	// terminate-grade message is never relayed to the other party.
+	if !terminate {
+		if err := s.store.Append(ctx, sessionID, raw); err != nil {
+			return Message{}, err
+		}
+		if err := s.pub.Publish(ctx, "session:"+sessionID.String(), raw); err != nil {
+			return Message{}, err
+		}
+	}
+
+	// Durably persist (encrypted) + record the verdict. Best-effort: a hiccup in
+	// the audit write must not fail the live chat.
+	if s.persist != nil {
+		_ = s.persist.Persist(ctx, sessionID, senderID, senderAlias, deliverBody, clientMsgID, time.UnixMilli(msg.TS), verdict)
+	}
+
+	s.notifySender(ctx, senderID, verdict)
+
+	if terminate && s.terminator != nil {
+		_ = s.terminator.TerminateForSafety(ctx, sessionID, senderID, safety.ActionTerminate, verdict.Categories)
+	}
+	return msg, nil
+}
+
+// notifySender delivers a private, sender-only notice for warn/redact/crisis
+// verdicts (on the sender's user channel). Best-effort.
+func (s *Service) notifySender(ctx context.Context, senderID uuid.UUID, v safety.Verdict) {
+	var payload map[string]any
+	switch v.Action {
+	case safety.ActionCrisis:
+		payload = map[string]any{
+			"type":    "safety.crisis",
+			"message": "It sounds like you're going through something really hard. You're not alone - support is available right now.",
+		}
+	case safety.ActionRedact:
+		payload = map[string]any{
+			"type":    "safety.warning",
+			"message": "For your safety, contact details are hidden. Please keep conversations on the app.",
+		}
+	case safety.ActionWarn:
+		payload = map[string]any{
+			"type":    "safety.warning",
+			"message": "Please keep this a supportive, respectful conversation.",
+		}
+	default:
+		return
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	_ = s.pub.Publish(ctx, "user:"+senderID.String(), raw)
+}
+
+// History returns recent messages for a member of the session.
+func (s *Service) History(ctx context.Context, sessionID, userID uuid.UUID, limit int) ([]Message, error) {
+	if err := s.requireMember(ctx, sessionID, userID); err != nil {
+		return nil, err
+	}
+	raws, err := s.store.History(ctx, sessionID, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Message, 0, len(raws))
+	for _, r := range raws {
+		var m Message
+		if err := json.Unmarshal(r, &m); err != nil {
+			continue // skip corrupt entries rather than failing the whole read
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+// EndSession clears a session's ephemeral chat (called when a session ends).
+func (s *Service) EndSession(ctx context.Context, sessionID uuid.UUID) error {
+	return s.store.Clear(ctx, sessionID)
+}

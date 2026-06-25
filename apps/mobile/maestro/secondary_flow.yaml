@@ -1,0 +1,71 @@
+appId: com.hearmeout.app
+tags: [secondary, e2e]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# Secondary screens sweep (pre-onboarded seeker): Browse listeners -> listener
+# profile detail -> back; Your People (connections, empty state); Preferences.
+# Run with: SEED=1 BOTS="" PRECREATE_SEEKER=1 FLOW=secondary_flow.yaml bash matching_test.sh
+
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+
+# -- Browse listeners + profile detail -------------------------------
+- tapOn: "Browse listeners"
+- extendedWaitUntil:
+    visible:
+      text: ".*Verified.*"
+    timeout: 20000
+- takeScreenshot: x01-browse
+- tapOn: "Rahul"
+- extendedWaitUntil:
+    visible: "About"
+    timeout: 8000
+- assertVisible: "Hear me, please."
+- takeScreenshot: x02-profile
+- back
+- back
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 10000
+
+# -- Your people (connections, empty state) --------------------------
+- tapOn: "Your people"
+- extendedWaitUntil:
+    visible: ".*No connections yet.*"
+    timeout: 8000
+- takeScreenshot: x03-connections
+- back
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 10000
+
+# -- Preferences (Your profile) --------------------------------------
+- tapOn: "Preferences"
+- extendedWaitUntil:
+    visible: "Your profile"
+    timeout: 8000
+- takeScreenshot: x04-preferences

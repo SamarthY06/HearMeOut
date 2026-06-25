@@ -1,0 +1,17 @@
+{
+  "token_hmac_secret_key": "devsecret",
+  "admin": false,
+  "api_key": "devapikey",
+  "allowed_origins": ["*"],
+  "engine": "redis",
+  "redis_address": "redis://redis:6379",
+  "presence": true,
+  "join_leave": true,
+  "history_size": 50,
+  "history_ttl": "600s",
+  "namespaces": [
+    { "name": "user", "presence": false, "history_size": 0, "history_ttl": "0s" },
+    { "name": "session", "presence": true, "history_size": 50, "history_ttl": "600s", "join_leave": true },
+    { "name": "presence", "presence": false, "history_size": 0, "history_ttl": "0s" }
+  ]
+}

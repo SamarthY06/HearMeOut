@@ -1,0 +1,10 @@
+# Core analysis-plane deps (mock STT path needs no GPU / whisper).
+httpx>=0.27,<0.29
+fastapi>=0.110,<0.116
+uvicorn[standard]>=0.29,<0.35
+numpy>=1.26,<3
+# LiveKit client for the real-audio agent path (room join + webhooks).
+livekit>=0.18
+livekit-api>=0.7
+# For real speech-to-text, additionally install requirements-whisper.txt and set
+# STT_ENGINE=whisper.

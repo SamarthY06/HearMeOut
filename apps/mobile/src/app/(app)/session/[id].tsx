@@ -1,0 +1,544 @@
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Alert,
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
+import { Screen } from '@/components/Screen';
+import { Txt } from '@/components/Text';
+import { QuickExit } from '@/components/QuickExit';
+import { api } from '@/lib/api';
+import { callManager } from '@/lib/call';
+import { realtime } from '@/lib/realtime';
+import {
+  isCallStarted,
+  isSafetyNotice,
+  isSessionTerminated,
+  type ChatMessage,
+  type SessionMode,
+} from '@/lib/types';
+import { useAuth } from '@/store/auth';
+import { colors, font, radius, spacing } from '@/theme';
+
+type CallState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'ended';
+type EndedReason = { reported: boolean } | null;
+
+function uid(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export default function SessionScreen() {
+  const router = useRouter();
+  const params = useLocalSearchParams<{ id: string; mode: SessionMode; peer: string }>();
+  const sessionId = params.id;
+  // Mode can change mid-session: a chat can be escalated to a call by either
+  // party, so it's state (seeded from the route) rather than a constant.
+  const [mode, setMode] = useState<SessionMode>((params.mode as SessionMode) ?? 'chat');
+  const peer = params.peer ?? 'Anonymous';
+  const myId = useAuth((s) => s.account?.id);
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [draft, setDraft] = useState('');
+  const [callState, setCallState] = useState<CallState>(mode === 'call' ? 'connecting' : 'idle');
+  const [muted, setMuted] = useState(false);
+  const [peerOnCall, setPeerOnCall] = useState(false);
+  const [ended, setEnded] = useState<EndedReason>(null);
+  const [banner, setBanner] = useState<string | null>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const seenIds = useRef<Set<string>>(new Set());
+
+  const addMessage = useCallback((m: ChatMessage) => {
+    if (!m?.id || seenIds.current.has(m.id)) return;
+    seenIds.current.add(m.id);
+    setMessages((cur) => [...cur, m]);
+  }, []);
+
+  // The safety bot ended the conversation: stop the call and lock the screen
+  // behind a clear, non-shaming message (sterner for the reported party).
+  const onTerminated = useCallback(
+    (reported: boolean) => {
+      void callManager.stop();
+      setEnded({ reported });
+    },
+    [],
+  );
+
+  // Chat: history + live subscription on the session channel (messages +
+  // session.terminated), plus the user channel for private safety notices.
+  useEffect(() => {
+    if (!sessionId) return;
+    const sessionChannel = `session:${sessionId}`;
+    const userChannel = myId ? `user:${myId}` : null;
+    let cancelled = false;
+    (async () => {
+      try {
+        const hist = await api.history(sessionId);
+        if (!cancelled) hist.messages.forEach(addMessage);
+        await realtime.connect();
+        if (cancelled) return;
+        realtime.subscribe(sessionChannel, (data) => {
+          if (isSessionTerminated(data)) {
+            onTerminated(data.reportedId === myId);
+            return;
+          }
+          if (isCallStarted(data)) {
+            // The other party started a voice call - switch into it.
+            setMode('call');
+            return;
+          }
+          addMessage(data as ChatMessage);
+        });
+        if (userChannel) {
+          realtime.subscribe(userChannel, (data) => {
+            if (!isSafetyNotice(data)) return;
+            if (data.type === 'safety.crisis') {
+              router.push('/(app)/crisis');
+            } else {
+              setBanner(data.message);
+            }
+          });
+        }
+      } catch {
+        /* surfaced via empty state */
+      }
+    })();
+    return () => {
+      cancelled = true;
+      realtime.unsubscribe(sessionChannel);
+      if (userChannel) realtime.unsubscribe(userChannel);
+    };
+  }, [sessionId, myId, addMessage, onTerminated, router]);
+
+  // Call: join the LiveKit room (relay-only) for call sessions.
+  useEffect(() => {
+    if (mode !== 'call' || !sessionId) return;
+    let active = true;
+    (async () => {
+      try {
+        const token = await api.callToken(sessionId);
+        if (!active) return;
+        await callManager.start(token, {
+          onConnected: () => setCallState('connected'),
+          onReconnecting: () => setCallState('reconnecting'),
+          onReconnected: () => setCallState('connected'),
+          onDisconnected: () => setCallState('ended'),
+          onRemoteJoined: () => setPeerOnCall(true),
+          onRemoteLeft: () => setPeerOnCall(false),
+        });
+      } catch (e) {
+        if (active) {
+          setCallState('ended');
+          Alert.alert('Call could not connect', e instanceof Error ? e.message : 'Try again');
+        }
+      }
+    })();
+    return () => {
+      active = false;
+      void callManager.stop();
+    };
+  }, [mode, sessionId]);
+
+  const send = async () => {
+    const body = draft.trim();
+    if (!body || !sessionId) return;
+    setDraft('');
+    try {
+      const msg = await api.sendMessage(sessionId, body, uid());
+      addMessage(msg);
+    } catch (e) {
+      Alert.alert('Message not sent', e instanceof Error ? e.message : 'Try again');
+    }
+  };
+
+  const startCall = async () => {
+    setCallState('connecting');
+    try {
+      // Mark the session a call on the server FIRST, then flip local mode so the
+      // call effect's call-token request sees mode=call (avoids a "not a call"
+      // race). The other party joins via the call.started event.
+      await api.startCall(sessionId);
+      setMode('call');
+    } catch (e) {
+      setCallState('idle');
+      Alert.alert('Could not start the call', e instanceof Error ? e.message : 'Try again');
+    }
+  };
+
+  const toggleMute = async () => {
+    const next = !muted;
+    setMuted(next);
+    await callManager.setMuted(next);
+  };
+
+  const leave = async () => {
+    try {
+      await callManager.stop();
+      await api.endSession(sessionId);
+    } catch {
+      /* best-effort */
+    }
+    // Ask for a quick rating before returning home (feeds the matcher).
+    setFeedbackOpen(true);
+  };
+
+  const submitFeedback = async (sentiment: 'up' | 'down', wouldReconnect: boolean) => {
+    try {
+      await api.submitFeedback(sessionId, { sentiment, would_reconnect: wouldReconnect });
+    } catch {
+      /* best-effort - never block leaving on feedback */
+    }
+    router.replace('/(app)/home');
+  };
+
+  return (
+    <Screen padded={false}>
+      <QuickExit />
+      <View style={styles.header}>
+        <View>
+          <Txt variant="muted">Talking with</Txt>
+          <Txt variant="heading">{peer}</Txt>
+        </View>
+        <View style={styles.headerActions}>
+          {mode === 'chat' && !ended && (
+            <Pressable style={styles.callBtn} onPress={startCall}>
+              <Txt style={styles.callBtnLabel}>Call</Txt>
+            </Pressable>
+          )}
+          <Pressable style={styles.endBtn} onPress={leave}>
+            <Txt style={styles.endLabel}>End</Txt>
+          </Pressable>
+        </View>
+      </View>
+
+      {mode === 'call' && (
+        <CallBar state={callState} peerOnCall={peerOnCall} muted={muted} onToggleMute={toggleMute} />
+      )}
+
+      {banner && (
+        <Pressable style={styles.banner} onPress={() => setBanner(null)}>
+          <Txt style={styles.bannerText}>{banner}</Txt>
+          <Txt style={styles.bannerDismiss}>Tap to dismiss</Txt>
+        </Pressable>
+      )}
+
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <FlatList
+          data={messages}
+          keyExtractor={(m) => m.id}
+          contentContainerStyle={styles.messages}
+          renderItem={({ item }) => {
+            const mine = item.sender_id === myId;
+            return (
+              <View style={[styles.bubble, mine ? styles.mine : styles.theirs]}>
+                <Txt style={styles.bubbleText}>{item.body}</Txt>
+              </View>
+            );
+          }}
+          ListEmptyComponent={
+            <Txt variant="muted" style={styles.empty}>
+              Say hello when you&apos;re ready. This chat is private and disappears after.
+            </Txt>
+          }
+        />
+
+        <View style={styles.inputRow}>
+          <TextInput
+            style={styles.input}
+            value={draft}
+            onChangeText={setDraft}
+            placeholder="Type a message"
+            placeholderTextColor={colors.textMuted}
+            selectionColor={colors.primary}
+            multiline
+          />
+          <Pressable style={styles.sendBtn} onPress={send}>
+            <Txt style={styles.sendLabel}>Send</Txt>
+          </Pressable>
+        </View>
+      </KeyboardAvoidingView>
+
+      {ended && <EndedOverlay reported={ended.reported} onClose={() => router.replace('/(app)/home')} />}
+      {feedbackOpen && !ended && (
+        <FeedbackOverlay peer={peer} onSubmit={submitFeedback} onSkip={() => router.replace('/(app)/home')} />
+      )}
+    </Screen>
+  );
+}
+
+// FeedbackOverlay collects a quick post-session rating. A thumbs-up/down plus an
+// optional "talk again" signal feeds the listener's rating and the reconnection
+// graph; it never blocks the seeker from leaving.
+function FeedbackOverlay({
+  peer,
+  onSubmit,
+  onSkip,
+}: {
+  peer: string;
+  onSubmit: (sentiment: 'up' | 'down', wouldReconnect: boolean) => void;
+  onSkip: () => void;
+}) {
+  const [sentiment, setSentiment] = useState<'up' | 'down' | null>(null);
+  const [reconnect, setReconnect] = useState(false);
+  return (
+    <View style={styles.overlay}>
+      <View style={styles.overlayCard}>
+        <Txt variant="heading" style={styles.overlayTitle}>
+          How did that feel?
+        </Txt>
+        <Txt variant="muted" style={styles.overlayBody}>
+          Your feedback helps us find better listeners for everyone.
+        </Txt>
+        <View style={styles.fbRow}>
+          <Pressable
+            style={[styles.fbChoice, sentiment === 'up' && styles.fbChoiceOn]}
+            onPress={() => setSentiment('up')}
+          >
+            <Txt style={styles.fbChoiceText}>👍 It helped</Txt>
+          </Pressable>
+          <Pressable
+            style={[styles.fbChoice, sentiment === 'down' && styles.fbChoiceOn]}
+            onPress={() => setSentiment('down')}
+          >
+            <Txt style={styles.fbChoiceText}>👎 Not really</Txt>
+          </Pressable>
+        </View>
+        <Pressable style={styles.fbReconnect} onPress={() => setReconnect((v) => !v)}>
+          <View style={[styles.checkbox, reconnect && styles.checkboxOn]} />
+          <Txt variant="body">I&apos;d talk to {peer} again</Txt>
+        </Pressable>
+        <Pressable
+          style={[styles.overlayBtn, !sentiment && styles.overlayBtnDisabled]}
+          disabled={!sentiment}
+          onPress={() => sentiment && onSubmit(sentiment, reconnect)}
+        >
+          <Txt style={styles.overlayBtnLabel}>Submit</Txt>
+        </Pressable>
+        <Pressable onPress={onSkip}>
+          <Txt variant="muted" style={styles.fbSkip}>
+            Skip
+          </Txt>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+// EndedOverlay locks the conversation after the safety bot disconnects it.
+function EndedOverlay({ reported, onClose }: { reported: boolean; onClose: () => void }) {
+  return (
+    <View style={styles.overlay}>
+      <View style={styles.overlayCard}>
+        <Txt variant="heading" style={styles.overlayTitle}>
+          {reported ? 'This conversation was ended' : 'Conversation ended'}
+        </Txt>
+        <Txt variant="muted" style={styles.overlayBody}>
+          {reported
+            ? 'Our safety system flagged a message that breaks our community guidelines. This conversation has been logged and will be reviewed.'
+            : 'This conversation was ended for a safety reason. You did nothing wrong - we end chats automatically when something looks unsafe.'}
+        </Txt>
+        <Pressable style={styles.overlayBtn} onPress={onClose}>
+          <Txt style={styles.overlayBtnLabel}>Back to home</Txt>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function CallBar({
+  state,
+  peerOnCall,
+  muted,
+  onToggleMute,
+}: {
+  state: CallState;
+  peerOnCall: boolean;
+  muted: boolean;
+  onToggleMute: () => void;
+}) {
+  const label =
+    state === 'connected'
+      ? peerOnCall
+        ? 'On call'
+        : 'Connected'
+      : state === 'reconnecting'
+        ? 'Reconnecting...'
+        : state === 'ended'
+          ? 'Call ended'
+          : 'Connecting...';
+  return (
+    <View style={styles.callBar}>
+      <View style={[styles.dot, state === 'connected' && styles.dotOn]} />
+      <Txt variant="body" style={styles.callLabel}>
+        {label}
+      </Txt>
+      <Pressable style={styles.muteBtn} onPress={onToggleMute} disabled={state !== 'connected'}>
+        <Txt style={styles.muteLabel}>{muted ? 'Unmute' : 'Mute'}</Txt>
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-end',
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.xl,
+    paddingBottom: spacing.md,
+  },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  callBtn: {
+    backgroundColor: colors.primary,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+  },
+  callBtnLabel: { color: colors.bg, fontWeight: '700' },
+  endBtn: {
+    backgroundColor: colors.danger,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+  },
+  endLabel: { color: colors.text, fontWeight: '700' },
+  callBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginHorizontal: spacing.lg,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.textMuted },
+  dotOn: { backgroundColor: colors.success },
+  callLabel: { flex: 1 },
+  muteBtn: {
+    paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.primary,
+  },
+  muteLabel: { color: colors.primary, fontWeight: '700' },
+  messages: { padding: spacing.lg, gap: spacing.sm, flexGrow: 1 },
+  empty: { textAlign: 'center', marginTop: spacing.xxl, paddingHorizontal: spacing.lg },
+  bubble: {
+    maxWidth: '80%',
+    padding: spacing.md,
+    borderRadius: radius.md,
+  },
+  mine: { alignSelf: 'flex-end', backgroundColor: colors.primaryDark },
+  theirs: { alignSelf: 'flex-start', backgroundColor: colors.surface },
+  bubbleText: { color: colors.text, fontSize: font.body },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  input: {
+    flex: 1,
+    maxHeight: 120,
+    minHeight: 48,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.sm,
+    color: colors.text,
+    fontSize: font.body,
+  },
+  sendBtn: {
+    height: 48,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.md,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sendLabel: { color: colors.bg, fontWeight: '700' },
+  banner: {
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.primary,
+  },
+  bannerText: { color: colors.text },
+  bannerDismiss: { color: colors.textMuted, fontSize: font.small, marginTop: spacing.xs },
+  overlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.85)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.lg,
+  },
+  overlayCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    padding: spacing.xl,
+    gap: spacing.md,
+    width: '100%',
+    maxWidth: 420,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  overlayTitle: { textAlign: 'center' },
+  overlayBody: { lineHeight: 22, textAlign: 'center' },
+  overlayBtn: {
+    marginTop: spacing.sm,
+    height: 48,
+    borderRadius: radius.md,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  overlayBtnLabel: { color: colors.bg, fontWeight: '700' },
+  overlayBtnDisabled: { opacity: 0.5 },
+  fbRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
+  fbChoice: {
+    flex: 1,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bg,
+    alignItems: 'center',
+  },
+  fbChoiceOn: { borderColor: colors.primary, backgroundColor: colors.primaryDark },
+  fbChoiceText: { color: colors.text, fontWeight: '700' },
+  fbReconnect: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md },
+  checkbox: {
+    width: 20,
+    height: 20,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bg,
+  },
+  checkboxOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  fbSkip: { textAlign: 'center', marginTop: spacing.md },
+});

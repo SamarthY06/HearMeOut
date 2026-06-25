@@ -1,0 +1,13 @@
+DROP TABLE IF EXISTS device_tokens;
+DROP TABLE IF EXISTS verifications;
+DROP TABLE IF EXISTS blocks;
+DROP TABLE IF EXISTS reports;
+DROP TABLE IF EXISTS sessions;
+DROP TABLE IF EXISTS listeners;
+DROP TABLE IF EXISTS profiles;
+DROP TABLE IF EXISTS accounts;
+DROP TYPE IF EXISTS session_status;
+DROP TYPE IF EXISTS session_mode;
+DROP TYPE IF EXISTS verification_status;
+DROP TYPE IF EXISTS account_status;
+DROP TYPE IF EXISTS user_role;

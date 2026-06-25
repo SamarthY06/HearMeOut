@@ -1,0 +1,89 @@
+package push
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/hearmeout/hearmeout/services/server/internal/devices"
+	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/google"
+)
+
+const fcmScope = "https://www.googleapis.com/auth/firebase.messaging"
+
+// FCMSender delivers pushes via the FCM HTTP v1 API. Android receives a
+// high-priority data message so a killed/locked app can wake for the call.
+type FCMSender struct {
+	client    *http.Client
+	endpoint  string
+	projectID string
+}
+
+// NewFCMSender builds an FCM sender from a service-account credentials JSON.
+func NewFCMSender(ctx context.Context, credentialsJSON []byte, projectID string) (*FCMSender, error) {
+	creds, err := google.CredentialsFromJSON(ctx, credentialsJSON, fcmScope)
+	if err != nil {
+		return nil, fmt.Errorf("fcm: credentials: %w", err)
+	}
+	client := &http.Client{
+		Transport: &oauth2.Transport{Source: creds.TokenSource, Base: http.DefaultTransport},
+		Timeout:   10 * time.Second,
+	}
+	return &FCMSender{
+		client:    client,
+		endpoint:  fmt.Sprintf("https://fcm.googleapis.com/v1/projects/%s/messages:send", projectID),
+		projectID: projectID,
+	}, nil
+}
+
+// Send delivers the call push to an Android device. Non-Android or token-less
+// devices are skipped (iOS uses APNs, added later).
+func (f *FCMSender) Send(ctx context.Context, device devices.Device, payload CallPush) error {
+	if device.Platform != "android" || device.FCMToken == "" {
+		return nil
+	}
+	body, err := json.Marshal(buildFCMMessage(device.FCMToken, payload))
+	if err != nil {
+		return fmt.Errorf("fcm: marshal: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.endpoint, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("fcm: request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := f.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("fcm: send: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<12))
+		return fmt.Errorf("fcm: status %d: %s", resp.StatusCode, string(b))
+	}
+	return nil
+}
+
+// buildFCMMessage assembles a high-priority data-only message. Data values must
+// be strings; the client turns them into the native incoming-call UI.
+func buildFCMMessage(token string, p CallPush) map[string]any {
+	return map[string]any{
+		"message": map[string]any{
+			"token": token,
+			"android": map[string]any{
+				"priority": "high",
+			},
+			"data": map[string]string{
+				"type":         p.Type,
+				"sessionId":    p.SessionID,
+				"callerAlias":  p.CallerAlias,
+				"expiresInSec": strconv.Itoa(p.ExpiresInSec),
+			},
+		},
+	}
+}

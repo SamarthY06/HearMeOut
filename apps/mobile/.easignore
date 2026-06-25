@@ -1,0 +1,12 @@
+# Files NOT uploaded to EAS Build. (When present, EAS uses this instead of
+# .gitignore.) google-services.json is intentionally NOT ignored so the cloud
+# build can apply Firebase/FCM.
+node_modules/
+.expo/
+dist/
+web-build/
+android/
+ios/
+*.keystore
+*.jks
+.DS_Store

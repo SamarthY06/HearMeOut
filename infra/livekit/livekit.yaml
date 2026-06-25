@@ -1,0 +1,22 @@
+port: 7880
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 50100
+  use_external_ip: false
+keys:
+  devkey: devsecret0000000000000000000000000000
+webhook:
+  api_key: devkey
+  urls:
+    - http://analysis:8090/webhooks/livekit
+redis:
+  address: redis:6379
+room:
+  auto_create: false
+  empty_timeout: 30
+  max_participants: 2
+turn:
+  enabled: false
+logging:
+  level: info

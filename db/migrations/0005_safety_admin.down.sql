@@ -1,0 +1,4 @@
+DROP TABLE IF EXISTS admin_audit;
+DROP TABLE IF EXISTS admins;
+DROP TABLE IF EXISTS moderation_flags;
+DROP TABLE IF EXISTS messages;

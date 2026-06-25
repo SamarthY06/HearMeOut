@@ -1,0 +1,110 @@
+appId: com.hearmeout.app
+tags:
+  - call
+  - e2e
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+
+# ======================================================================
+# Voice-call end-to-end: a (pre-onboarded) seeker quick-matches a CALL,
+# the listener bot accepts, and the seeker's app joins the LiveKit room
+# and reaches "Connected". Reuses the matching offer/accept pipeline.
+#
+# Run with: FLOW=call_flow.yaml bash matching_test.sh
+# (the docker stack must be up with docker-compose.emu.yml so the call
+# token points LiveKit at 10.0.2.2 with direct ICE).
+# ======================================================================
+
+# -- 1. Phone + OTP ---------------------------------------------------
+
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- assertVisible: "Send code"
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+
+# -- 2. Home -> quick match CALL --------------------------------------
+
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+- assertVisible: "Quick match - call"
+- takeScreenshot: c01-home
+
+- tapOn: "Quick match - call"
+
+# -- 3. Intake --------------------------------------------------------
+
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+
+# -- 4. Searching -> matched (bot accepts) ---------------------------
+
+# The searching screen is transient: a fast accept can navigate straight to the
+# session, so this assertion is optional. The real checkpoint is "Talking with".
+- assertVisible:
+    text: "Finding someone for you"
+    optional: true
+- takeScreenshot: c02-searching
+- extendedWaitUntil:
+    visible: "Talking with"
+    timeout: 40000
+- takeScreenshot: c03-session
+
+# Microphone permission prompt may appear when the call starts.
+- tapOn:
+    text: ".*While using the app.*|.*Allow.*|.*OK.*"
+    optional: true
+
+# -- 5. LiveKit room connects ----------------------------------------
+
+# The CallBar shows "Connecting..." then flips to "Connected" once the
+# emulator joins the LiveKit room over WebRTC.
+# CallBar goes Connecting -> Connected -> "On call" (peer joined). Assert the
+# definitive two-party state directly (avoids racing the transient "Connected").
+- extendedWaitUntil:
+    visible: "On call"
+    timeout: 60000
+- takeScreenshot: c04-on-call
+
+# Mute / unmute works while connected.
+- tapOn:
+    text: "Mute"
+    optional: true
+- takeScreenshot: c05-muted
+
+# -- 6. End -> feedback ----------------------------------------------
+
+- tapOn: "End"
+- extendedWaitUntil:
+    visible: "How did that feel?"
+    timeout: 10000
+- tapOn: ".*It helped.*"
+- tapOn: "Submit"
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 10000
+- takeScreenshot: c06-done
