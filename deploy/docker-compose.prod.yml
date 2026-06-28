@@ -74,12 +74,13 @@ services:
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
 
-      # Self-hosted moderation (private). Server calls the analysis service.
-      SAFETY_PROVIDER: local
+      # Moderation provider. Default "openai" (cheap gpt-5-nano, no Ollama → fits a
+      # 4GB VM). Set SAFETY_PROVIDER=local + start Ollama (--profile llm) for the
+      # self-hosted LLM; add the ONNX classifier tier for high-throughput later.
+      SAFETY_PROVIDER: ${SAFETY_PROVIDER:-openai}
       ANALYSIS_URL: http://analysis:8090
       ANALYSIS_INGEST_TOKEN: ${ANALYSIS_INGEST_TOKEN}
       ANALYSIS_TIMEOUT_SEC: "45"
-      # Cloud fallback only when the in-house LLM fails.
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5-nano}
 
@@ -147,16 +148,17 @@ services:
       LIVEKIT_URL: ${LIVEKIT_URL}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
-      STT_ENGINE: whisper
-      MODERATION_ENGINE: llm
+      STT_ENGINE: ${STT_ENGINE:-whisper}
+      # 'mock' by default — text moderation runs in the SERVER (SAFETY_PROVIDER).
+      # Set MODERATION_ENGINE=llm + start Ollama (--profile llm) for self-hosted.
+      MODERATION_ENGINE: ${MODERATION_ENGINE:-mock}
       REDIS_URL: redis://redis:6379
-      LLM_BASE_URL: http://ollama:11434
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434}
       LLM_MODEL: ${LLM_MODEL:-qwen2.5:3b-instruct}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       FALLBACK_LLM_MODEL: ${FALLBACK_LLM_MODEL:-gpt-5.4-nano}
     depends_on:
       redis: { condition: service_healthy }
-      ollama: { condition: service_started }
 
   # AI companion agent (speech-to-speech). Only useful with AI_ENABLED=true + a
   # LiveKit Cloud + OpenAI Realtime key.
@@ -176,9 +178,12 @@ services:
     depends_on:
       - server
 
+  # Self-hosted LLM — only started with `--profile llm` (needs an 8GB+ VM).
+  # The default 4GB deploy uses OpenAI moderation and skips this.
   ollama:
     image: ollama/ollama:latest
     restart: unless-stopped
+    profiles: ["llm"]
     environment:
       OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-2}   # raise with VM cores
       OLLAMA_KEEP_ALIVE: 30m
