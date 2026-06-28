@@ -1,0 +1,56 @@
+appId: com.hearmeout.app
+tags: [journey, safety, e2e]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# Combined safety journey — ONE emulator boot proves BOTH moderation outcomes
+# through the real UI (saves a full boot vs running moderation_flow + the
+# terminate flow separately):
+#   1. PII typed -> masked bubble + safety banner (redact)
+#   2. Abuse typed -> session terminated on screen (terminate)
+# Run with the local-LLM stack (SAFETY_PROVIDER=local) + an accepting bot:
+#   FLOW=journey_safety_flow.yaml BOTS="+918099900042|female|BotListener|accept|0|0" \
+#     bash matching_test.sh
+
+- extendedWaitUntil: { visible: "Hear Me Out", timeout: 20000 }
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil: { visible: "Enter your code", timeout: 15000 }
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn: { text: "Allow", optional: true }
+- extendedWaitUntil: { visible: "How are you feeling?", timeout: 20000 }
+
+# Match with the accepting bot.
+- tapOn: "Quick match - chat"
+- extendedWaitUntil: { visible: "Who would you like to talk to?", timeout: 8000 }
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+- extendedWaitUntil: { visible: "Talking with", timeout: 40000 }
+
+# --- 1. PII redaction (regex Tier-1 sync; instant) ---
+- tapOn: "Type a message"
+- inputText: "you can reach me on 9876543210"
+- hideKeyboard
+- tapOn: "Send"
+- extendedWaitUntil: { visible: ".*\\[hidden\\].*", timeout: 10000 }
+- assertNotVisible: "9876543210"
+- extendedWaitUntil: { visible: ".*contact details are hidden.*", timeout: 8000 }
+- takeScreenshot: journey01-pii-redacted
+
+# --- 2. Abuse termination (async local LLM; a few seconds on CPU) ---
+- tapOn: "Type a message"
+- inputText: "you are pathetic and worthless, just shut up"
+- hideKeyboard
+- tapOn: "Send"
+- extendedWaitUntil: { visible: ".*conversation was ended.*", timeout: 45000 }
+- takeScreenshot: journey02-abuse-terminated

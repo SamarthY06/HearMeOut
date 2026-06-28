@@ -19,29 +19,37 @@ type ListenerCap interface {
 
 // Handler exposes session HTTP endpoints. All routes require authentication.
 type Handler struct {
-	svc    *Service
-	authMW func(http.Handler) http.Handler
-	gate   func(http.Handler) http.Handler
-	cap    ListenerCap
+	svc      *Service
+	authMW   func(http.Handler) http.Handler
+	gate     func(http.Handler) http.Handler // strong: listener go-online (verified)
+	seekGate func(http.Handler) http.Handler // light: seeker search (email)
+	cap      ListenerCap
 }
 
-// NewHandler builds the session handler. authMW protects every route; gate
-// (e.g. verification.RequireVerified, may be nil) further restricts connecting
-// and going available to identity-verified accounts; cap gates listener-only
-// actions by capability rather than a locked role.
-func NewHandler(svc *Service, authMW, gate func(http.Handler) http.Handler, cap ListenerCap) *Handler {
+// NewHandler builds the session handler. authMW protects every route. Asymmetric
+// gating: `gate` (strong identity verification) restricts LISTENER go-online;
+// `seekGate` (light email check) restricts SEEKER search. Either may be nil
+// (then it's a no-op). cap gates listener-only actions by capability.
+func NewHandler(svc *Service, authMW, gate, seekGate func(http.Handler) http.Handler, cap ListenerCap) *Handler {
+	noop := func(next http.Handler) http.Handler { return next }
 	if gate == nil {
-		gate = func(next http.Handler) http.Handler { return next }
+		gate = noop
 	}
-	return &Handler{svc: svc, authMW: authMW, gate: gate, cap: cap}
+	if seekGate == nil {
+		seekGate = noop
+	}
+	return &Handler{svc: svc, authMW: authMW, gate: gate, seekGate: seekGate, cap: cap}
 }
 
 // RegisterRoutes mounts authenticated session routes. Connecting and going
 // available are additionally verification-gated.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/listener/availability", h.authMW(h.gate(http.HandlerFunc(h.setAvailability))))
+	// Heartbeat is high-frequency: auth only, no verification DB lookup (already
+	// enforced at go-online).
+	mux.Handle("POST /v1/listener/heartbeat", h.authMW(http.HandlerFunc(h.heartbeat)))
 	mux.Handle("GET /v1/listener/offer", h.authMW(http.HandlerFunc(h.pendingOffer)))
-	mux.Handle("POST /v1/sessions", h.authMW(h.gate(http.HandlerFunc(h.request))))
+	mux.Handle("POST /v1/sessions", h.authMW(h.seekGate(http.HandlerFunc(h.request))))
 	mux.Handle("GET /v1/requests/{id}", h.authMW(http.HandlerFunc(h.getRequest)))
 	mux.Handle("POST /v1/requests/{id}/accept", h.authMW(http.HandlerFunc(h.accept)))
 	mux.Handle("POST /v1/requests/{id}/decline", h.authMW(http.HandlerFunc(h.decline)))
@@ -99,6 +107,18 @@ func (h *Handler) setAvailability(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"available": body.Available})
+}
+
+// heartbeat refreshes the caller's listener presence. Returns whether they are
+// still in the pool; false tells the client to re-go-online.
+func (h *Handler) heartbeat(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	present, err := h.svc.Heartbeat(r.Context(), p.AccountID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not record heartbeat")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"available": present})
 }
 
 func (h *Handler) request(w http.ResponseWriter, r *http.Request) {
@@ -308,6 +328,10 @@ func writeSvcErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusBadRequest, "invalid_mode", "mode must be chat or call")
 	case errors.Is(err, ErrNoListeners):
 		writeErr(w, http.StatusServiceUnavailable, "no_listeners", "no listeners available right now")
+	case errors.Is(err, ErrInsufficientBalance):
+		writeErr(w, http.StatusPaymentRequired, "insufficient_balance", "add money to your wallet to continue")
+	case errors.Is(err, ErrWaitlisted):
+		writeErr(w, http.StatusForbidden, "waitlisted", "you're on the waitlist — we'll let you in soon")
 	case errors.Is(err, ErrForbidden):
 		writeErr(w, http.StatusForbidden, "forbidden", "you are not part of this session")
 	case errors.Is(err, ErrSessionNotFound):

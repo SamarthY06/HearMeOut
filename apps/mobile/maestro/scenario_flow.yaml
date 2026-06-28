@@ -74,31 +74,29 @@ env:
 - hideKeyboard
 - tapOn: "Continue"
 
-# Selfie verification: pick the seeded library image (dev auto-verifies).
+# Seeker verification = confirm email (light, anonymous). Dev auto-verifies any
+# code so the flow isn't blocked; prod requires the real emailed code.
 - extendedWaitUntil:
-    visible: "Verify it's you"
+    visible: "Confirm your email"
     timeout: 10000
-- tapOn: "Choose from library instead"
-- extendedWaitUntil:
-    visible: "Recent"
-    timeout: 10000
-- takeScreenshot: s01-picker
-# Select the single seeded image (top-left thumbnail).
+- takeScreenshot: s01-email
+- tapOn: "you@example.com"
+- inputText: "seeker@example.com"
+- hideKeyboard
+- tapOn: "Send code"
+# Dismiss the "Code sent" confirmation alert.
 - tapOn:
-    point: "16%,34%"
-# expo-image-picker opens a crop screen (allowsEditing); confirm with "CROP".
-- extendedWaitUntil:
-    visible: ".*CROP.*"
-    timeout: 8000
-- takeScreenshot: s01b-crop
-- tapOn: ".*CROP.*"
-# Some OEM crop UIs use a checkmark instead - tolerate that too.
-- tapOn:
-    id: ".*done.*|.*save.*|.*check.*|.*confirm.*"
+    text: "OK"
     optional: true
 - extendedWaitUntil:
+    visible: "6-digit code"
+    timeout: 8000
+- tapOn: "123456"
+- inputText: "123456"
+- hideKeyboard
+- extendedWaitUntil:
     visible: "Finish"
-    timeout: 15000
+    timeout: 8000
 - tapOn: "Finish"
 
 # -- 4. Home ---------------------------------------------------------
@@ -109,6 +107,19 @@ env:
     visible: "How are you feeling?"
     timeout: 20000
 - takeScreenshot: s02-home
+
+# -- 4b. Wallet screen renders (the real Razorpay top-up is covered separately;
+# tapping "Add" opens the hosted checkout which needs the payment webhook, so the
+# journey test just verifies the wallet UI and returns).
+- tapOn: "Wallet"
+- extendedWaitUntil:
+    visible: "Add money"
+    timeout: 8000
+- takeScreenshot: s02b-wallet
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 8000
 
 # -- 5. Match (parallel bot listener) --------------------------------
 - tapOn: "Quick match - chat"

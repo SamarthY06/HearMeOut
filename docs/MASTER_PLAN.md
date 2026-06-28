@@ -6,6 +6,128 @@ architecture, security hardening, a premium UI/UX overhaul, and the UI-driven te
 framework that proves it all. Builds on the shipped matching core
 (request→offer→accept, deterministic scorer, feedback, calls, realtime, safety scaffolding).
 
+> **How to read this doc.** It is now **goal-oriented**: Part I states the *goals*
+> — the outcomes a real person experiences — each with a **no-mock acceptance
+> test** and honest status. Part II (everything from "§0 Principles" onward) is the
+> **full implementation detail, unchanged**, which the goals draw on. Nothing from
+> the original phase plan was removed; it was re-framed under the goals it serves.
+
+---
+
+# PART I — GOALS (what we're actually trying to achieve)
+
+## North Star
+> A person in distress can, **anonymously**, reach a **kind human who is actually
+> present**, and have a **real supportive conversation** — by chat or voice, in
+> **English or Hindi/Hinglish** — **safely, affordably, within minutes**.
+
+## Rules of done (apply to every goal)
+- **No mocking in what we call done.** Real audio on a real call, the real LLM,
+  real providers. Mocks are scaffolding for in-progress work, never the finish
+  line. (Razorpay is the one explicitly-deferred exception.)
+- **Prove it like a user** — end-to-end on-device / on a real call, not just APIs.
+- **No revisits** — a goal closes only when its real-world acceptance passes.
+- **Per-phase gate:** before coding any phase I pause and answer — am I
+  overcomplicating? am I assuming payloads or must I check real docs? is there an
+  easy *and* right clean-code way? am I testing the user's actual experience? —
+  then present the plan for approval **before** writing code.
+
+## Goals → which phases serve them, acceptance, status
+
+### G1 — "I'm heard fast." (matching & reliability)
+*Connected to a present, suitable listener within minutes — or told why — never
+stranded or charged for nothing.*
+- **Serves / detail:** shipped matching core; **§5 Phase 2 Reliability**, **§6
+  Phase 3 Waitlist**, **§8 Phase 5 Scheduling**.
+- **No-mock acceptance:** on-device request→match→talk; ghost→auto-refund+re-find;
+  waitlist gates seekers, listening skips; **real presence/heartbeat** so
+  "available" = actually online.
+- **Status:** matching, escrow-gated settlement, ghost-sweep, waitlist — built &
+  tested. **Presence heartbeat — TODO.** Scheduling — TODO.
+
+### G2 — "It's safe for me." (trust & safety)  ← current focus
+*PII never leaks off-platform; abuse/scams stopped; self-harm met with help (never
+punishment) — in chat AND live voice, English + Hinglish.*
+- **Serves / detail:** **§7 Phase 4 STT + Moderation** (see the simplification
+  note below), **§17 Reports & Admin**, safety items in **§11**.
+- **No-mock acceptance:** ONE self-hosted LLM moderates every chat message AND
+  every **real Whisper** voice-transcript chunk; on a **real LiveKit call** —
+  spoken PII flagged, spoken abuse ends the call, a self-harm cue surfaces a
+  helpline; in chat, typed PII masked + abuse terminates; hard self-harm recall
+  test (EN + Hinglish).
+- **Status:** real Qwen2.5 LLM moderation proven (abuse/self-harm/Hinglish); chat
+  redaction UI-proven. **Refactor + real STT in progress (see simplifications).**
+
+### G3 — "My money is safe and fair." (payments)
+*Pay only for real connections; money goes to the listener; no double-spend;
+failures refund automatically.*
+- **Serves / detail:** **§3 Phase 0 Security & money foundation**, **§4 Phase 1
+  Payment / Wallet**.
+- **No-mock acceptance:** wallet/escrow hold→settle-on-engagement→refund-on-
+  failure, no negative/double-spend; **real Razorpay UPI** top-up via signed
+  webhook.
+- **Status:** wallet/escrow/paywall/earnings — built & tested (on-device).
+  **Razorpay — deferred (awaiting test keys).**
+
+### G4 — "The conversation is real and good." (chat + voice)
+*Real text chat and real two-party voice; AI companion when no human is free.*
+- **Serves / detail:** shipped chat + calls; **§7** (STT), **§16 Phase 7 AI
+  Companion**.
+- **No-mock acceptance:** real two-party LiveKit call ("On call"); **real audio →
+  real STT transcript** feeding G2; AI companion fallback within SLA.
+- **Status:** calls & chat real & proven. **Real STT — TODO (with G2).** AI
+  companion — later.
+
+### G5 — "It's fast and it scales." (latency & scale)
+*Feels instant under load; survives bursts + failures.*
+- **Serves / detail:** **§10 Async & latency architecture**.
+- **No-mock acceptance:** hot path <300ms; moderation/STT/payouts off it behind a
+  durable, self-healing queue; analysis stateless → scales by replicas; LLM behind
+  a swappable OpenAI-compatible endpoint (Ollama dev → vLLM on VM).
+- **Status:** queue + async moderation built, load-tested, self-healing. Ongoing
+  guardrail for every new feature.
+
+### G6 — "We can run it in production." (operability)
+*No mocked providers in the prod path; observable; compliant.*
+- **Serves / detail:** **§3/§11 Security**, **§18 Data/Logs/Observability**, **§19
+  i18n**, **§20 Engineering excellence**.
+- **No-mock acceptance:** real SMS OTP, real push (FCM), migration runner, audit
+  log, metrics/traces/SLOs, secrets rotated, DPDP basics.
+- **Status:** migration runner ✅, metrics scaffold ✅. **Real SMS + push — TODO
+  (need provider creds).** Hardening — ongoing.
+
+> **Design system (§2)** is cross-cutting — it's the *feel* of every goal above.
+
+## Architecture decisions / simplifications (amend §7 and §10)
+1. **Moderation = ONE LLM, ONE pipeline.** Collapse the layered design (Presidio +
+   spaCy + regex recognizers + crisis-floor + two-tier) into a single self-hosted
+   LLM that classifies + redacts (PII, abuse, scam, self-harm, off-mission;
+   multilingual incl. romanized Hindi). **Self-harm via explicit prompt + hard
+   recall testing, not a keyword lexicon.** *Why: the layering existed mostly to
+   prop up a weak small model; simpler is more correct + maintainable.*
+2. **Unify chat + voice.** Typed chat and voice STT-transcripts both → same queue →
+   same LLM → same actions. Voice can't be pre-masked (live audio), so **both are
+   async deliver-then-react (~1s)** — accepted. Removes the sync Tier-1 pre-mask.
+3. **Real Whisper STT** replaces the mock; tested on a real call.
+4. **Self-hosted by default**; keep a thin fallback only for resilience. Analysis
+   service = stateless compute (`/moderate` LLM + Whisper agent), Go owns actions.
+
+## No-mock inventory & credentials needed
+| Capability | State | To make real |
+|---|---|---|
+| Matching / wallet / waitlist / reliability / chat / calls | **real** | — |
+| Moderation LLM (Qwen, self-hosted) | **real** | — |
+| **STT (Whisper)** | **MOCK** | `faster-whisper` — no creds; doing in G2 |
+| **SMS OTP** | **MOCK** | provider key (MSG91/Twilio) — **need from user** |
+| **Push (FCM)** | **MOCK** | FCM service-account JSON — **need from user** |
+| **Payments (Razorpay)** | wired, not live | test keys — **deferred (user holds)** |
+
+Provided & in use: LiveKit Cloud, OpenAI key, conversation-encryption key.
+
+---
+
+# PART II — IMPLEMENTATION DETAIL (full, unchanged — by phase, serving the goals above)
+
 ---
 
 ## 0. Principles (apply to every phase)

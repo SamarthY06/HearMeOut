@@ -1,0 +1,54 @@
+# HearMeOut reverse proxy + automatic HTTPS (Let's Encrypt).
+# {$DOMAIN} is injected from the compose `environment` (e.g. hearmeout.in).
+#
+# Only api.<domain> is exposed. The admin plane (/v1/admin/*) is HARD-DENIED from
+# the public internet — operators reach it solely via an SSH tunnel to the VM's
+# 127.0.0.1:8080. There is intentionally no admin.<domain>.
+
+api.{$DOMAIN} {
+	encode gzip
+
+	# --- HARD DENY the admin plane from the public internet ---
+	# (Defense in depth: the server port is loopback-only on the VM anyway, but we
+	# also refuse it at the edge so a misconfig can never expose it.)
+	@admin path /v1/admin /v1/admin/*
+	respond @admin 404
+
+	# Block dev-only endpoints if they were ever left on.
+	@dev path /v1/dev /v1/dev/*
+	respond @dev 404
+
+	# Realtime (Centrifugo websocket) — the mobile client connects here.
+	# Set EXPO_PUBLIC_CENTRIFUGO_URL=wss://api.<domain>/connection/websocket
+	handle /connection/* {
+		reverse_proxy centrifugo:8000
+	}
+
+	# Everything else -> the API server (auth, sessions, wallet, Razorpay
+	# checkout + webhook, AI, reports, scheduling, etc.).
+	handle {
+		reverse_proxy server:8080 {
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	# Security headers.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
+
+# Bare apex -> redirect to a marketing page or the API host. Adjust as needed.
+{$DOMAIN} {
+	redir https://api.{$DOMAIN} 302
+}

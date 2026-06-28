@@ -15,7 +15,9 @@ import (
 
 type fakeAvail struct{ ids map[string]bool }
 
-func (f fakeAvail) AvailableIDs(_ context.Context) (map[string]bool, error) { return f.ids, nil }
+func (f fakeAvail) AvailableIDs(_ context.Context, _ int64) (map[string]bool, error) {
+	return f.ids, nil
+}
 
 func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
@@ -121,8 +123,8 @@ func TestAdmin_MonitoringAndActions(t *testing.T) {
 		 VALUES ($1,$2,'chat','active','feeling low') RETURNING id`, seeker, listener).Scan(&sessionID); err != nil {
 		t.Fatalf("session: %v", err)
 	}
-	benign, _ := scanner.Scan(ctx, "hi, rough day")
-	scam, _ := scanner.Scan(ctx, "send money to my upi please")
+	benign, _ := scanner.Scan(ctx, "hi, rough day", nil)
+	scam, _ := scanner.Scan(ctx, "send money to my upi please", nil)
 	_ = sink.Persist(ctx, sessionID, seeker, "Jai", "hi, rough day", "c1", time.Now(), benign)
 	_ = sink.Persist(ctx, sessionID, listener, "Meera", "send money to my upi please", "c2", time.Now(), scam)
 

@@ -1,0 +1,49 @@
+appId: com.hearmeout.app
+tags: [design]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# Design preview: reach the (redesigned) Searching screen and screenshot the
+# breathing orb. Run with an IDLE bot so the screen lingers:
+#   BOTS="+918099900042|female|IdleBot|idle|0|0" PRECREATE_SEEKER=1 \
+#   FLOW=design_searching_flow.yaml bash matching_test.sh
+
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+- takeScreenshot: d-home
+
+- tapOn: "Quick match - chat"
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+- extendedWaitUntil:
+    visible: "Finding someone for you"
+    timeout: 12000
+- takeScreenshot: d-searching-orb
+# linger a moment to confirm the breathing animation renders
+- takeScreenshot: d-searching-orb-2

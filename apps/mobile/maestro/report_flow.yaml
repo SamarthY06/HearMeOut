@@ -1,0 +1,65 @@
+appId: com.hearmeout.app
+tags: [reports, safety, e2e]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# Reporting: a matched seeker reports the other person from the in-session menu,
+# picks a reason + block, and submits. Confirms the ReportSheet + the
+# "Thanks - our team will review" acknowledgement. Reuses an accepting bot.
+#   FLOW=report_flow.yaml bash matching_test.sh
+
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+
+# Match with the accepting bot.
+- tapOn: "Quick match - chat"
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+- extendedWaitUntil:
+    visible: "Talking with"
+    timeout: 40000
+
+# Open the in-session menu and report the other person.
+- tapOn:
+    id: "report-button"
+- extendedWaitUntil:
+    visible: "Report this person"
+    timeout: 8000
+- takeScreenshot: report01-sheet
+- tapOn: "Harassment"
+- tapOn: "Submit report"
+
+# Reassuring acknowledgement.
+- extendedWaitUntil:
+    visible: ".*review.*"
+    timeout: 8000
+- takeScreenshot: report02-thanks
+- tapOn:
+    text: "OK"
+    optional: true

@@ -1,0 +1,59 @@
+package payments
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Repo persists payment intents (the bridge between a Razorpay order and a
+// wallet credit).
+type Repo struct{ pool *pgxpool.Pool }
+
+// NewRepo builds a payments Repo.
+func NewRepo(pool *pgxpool.Pool) *Repo { return &Repo{pool: pool} }
+
+// CreateIntent records a created order awaiting payment confirmation.
+func (r *Repo) CreateIntent(ctx context.Context, accountID uuid.UUID, amountPaise int64, orderID string) error {
+	_, err := r.pool.Exec(ctx,
+		`INSERT INTO payment_intents (account_id, amount_paise, status, razorpay_order_id)
+		 VALUES ($1,$2,'created',$3)`, accountID, amountPaise, orderID)
+	return err
+}
+
+// Intent is a stored payment intent.
+type Intent struct {
+	AccountID uuid.UUID
+	Amount    int64
+	Status    string
+}
+
+// ByOrder returns the intent for a Razorpay order id (found=false if unknown).
+func (r *Repo) ByOrder(ctx context.Context, orderID string) (Intent, bool, error) {
+	var it Intent
+	err := r.pool.QueryRow(ctx,
+		`SELECT account_id, amount_paise, status FROM payment_intents WHERE razorpay_order_id=$1`, orderID).
+		Scan(&it.AccountID, &it.Amount, &it.Status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Intent{}, false, nil
+	}
+	if err != nil {
+		return Intent{}, false, err
+	}
+	return it, true, nil
+}
+
+// MarkPaid transitions an intent created -> paid exactly once. ok=false means a
+// concurrent webhook already claimed it (so the caller must not credit again).
+func (r *Repo) MarkPaid(ctx context.Context, orderID, paymentID string) (ok bool, err error) {
+	tag, err := r.pool.Exec(ctx,
+		`UPDATE payment_intents SET status='paid', razorpay_payment_id=$2, updated_at=now()
+		 WHERE razorpay_order_id=$1 AND status='created'`, orderID, paymentID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}

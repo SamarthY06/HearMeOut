@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert, FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { Screen } from '@/components/Screen';
+import { ScheduleSheet } from '@/components/ScheduleSheet';
 import { Txt } from '@/components/Text';
 import { api } from '@/lib/api';
 import type { Connection } from '@/lib/types';
@@ -11,6 +12,7 @@ export default function ConnectionsScreen() {
   const router = useRouter();
   const [items, setItems] = useState<Connection[]>([]);
   const [loading, setLoading] = useState(true);
+  const [scheduleWith, setScheduleWith] = useState<Connection | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -54,18 +56,31 @@ export default function ConnectionsScreen() {
           keyExtractor={(i) => i.listener_id}
           contentContainerStyle={{ gap: spacing.sm }}
           renderItem={({ item }) => (
-            <Pressable style={styles.card} onPress={() => reconnect(item)}>
-              <View>
-                <Txt variant="body" style={styles.alias}>
-                  {item.listener_alias}
-                </Txt>
-                <Txt variant="muted">
-                  {item.session_count} {item.session_count === 1 ? 'talk' : 'talks'}
-                </Txt>
-              </View>
-              <Txt variant="muted">Reconnect</Txt>
-            </Pressable>
+            <View style={styles.card}>
+              <Pressable style={styles.cardMain} onPress={() => reconnect(item)}>
+                <View>
+                  <Txt variant="body" style={styles.alias}>
+                    {item.listener_alias}
+                  </Txt>
+                  <Txt variant="muted">
+                    {item.session_count} {item.session_count === 1 ? 'talk' : 'talks'}
+                  </Txt>
+                </View>
+                <Txt variant="muted">Reconnect</Txt>
+              </Pressable>
+              <Pressable style={styles.laterBtn} onPress={() => setScheduleWith(item)}>
+                <Txt style={styles.laterLabel}>Talk later</Txt>
+              </Pressable>
+            </View>
           )}
+        />
+      )}
+
+      {scheduleWith && (
+        <ScheduleSheet
+          listenerId={scheduleWith.listener_id}
+          listenerAlias={scheduleWith.listener_alias}
+          onClose={() => setScheduleWith(null)}
         />
       )}
     </Screen>
@@ -76,13 +91,26 @@ const styles = StyleSheet.create({
   header: { paddingVertical: spacing.lg, gap: spacing.xs },
   card: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    padding: spacing.md,
     borderRadius: radius.md,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
+    overflow: 'hidden',
   },
+  cardMain: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: spacing.md,
+  },
+  laterBtn: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+    borderLeftWidth: 1,
+    borderLeftColor: colors.border,
+  },
+  laterLabel: { color: colors.primary, fontWeight: '700' },
   alias: { fontWeight: '700' },
 });

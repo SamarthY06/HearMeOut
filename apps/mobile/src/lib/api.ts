@@ -14,6 +14,7 @@ import type {
   Profile,
   RequestView,
   ProfileUpdate,
+  ScheduledSession,
   SessionMode,
   SessionResult,
   Tokens,
@@ -123,6 +124,32 @@ async function uploadSelfie(
   return data as { status: VerificationStatus };
 }
 
+// uploadLiveness streams a short liveness video + a social handle to the
+// listener verification endpoint (strong verification). Same binary-upload path
+// as the selfie; the social handle rides as a query param.
+async function uploadLiveness(
+  uri: string,
+  mime: 'video/mp4' | 'video/quicktime',
+  social: string,
+): Promise<{ status: VerificationStatus }> {
+  const headers: Record<string, string> = { 'Content-Type': mime };
+  if (bridge) {
+    const tokens = bridge.getTokens();
+    if (tokens) headers.Authorization = `Bearer ${tokens.access_token}`;
+  }
+  const url = `${config.apiBaseUrl}/v1/me/verification/liveness?social=${encodeURIComponent(social)}`;
+  const res = await FileSystem.uploadAsync(url, uri, {
+    httpMethod: 'POST',
+    uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+    headers,
+  });
+  const data = res.body ? JSON.parse(res.body) : {};
+  if (res.status < 200 || res.status >= 300) {
+    throw new ApiRequestError(res.status, data?.error?.code ?? 'error', data?.error?.message ?? `upload failed (${res.status})`);
+  }
+  return data as { status: VerificationStatus };
+}
+
 async function tryRefresh(): Promise<boolean> {
   if (!bridge) return false;
   const tokens = bridge.getTokens();
@@ -168,6 +195,9 @@ export const api = {
   // --- verification ---
   getVerification: () => request<{ status: VerificationStatus | '' }>('/v1/me/verification'),
   submitSelfie: (uri: string, mime: 'image/jpeg' | 'image/png') => uploadSelfie(uri, mime),
+  // Listener strong verification: short liveness video + social handle.
+  submitLiveness: (uri: string, mime: 'video/mp4' | 'video/quicktime', social: string) =>
+    uploadLiveness(uri, mime, social),
 
   // --- discovery ---
   listListeners: (filters: ListenerFilters = {}) => {
@@ -186,6 +216,8 @@ export const api = {
       method: 'POST',
       body: { available },
     }),
+  // Keep-alive while online; `available:false` means presence lapsed -> re-go-online.
+  heartbeat: () => request<{ available: boolean }>('/v1/listener/heartbeat', { method: 'POST' }),
   // Start a search. No session exists until a listener accepts the offer; the
   // seeker waits on their user channel for session.matched / match.failed.
   requestSession: (
@@ -235,6 +267,85 @@ export const api = {
       body,
     }),
   connections: () => request<{ connections: Connection[] }>('/v1/connections'),
+
+  // --- listener payout details (UPI) ---
+  getPayout: () =>
+    request<{ method: string; upi_id?: string; bank_name?: string; cadence: string; verified: boolean; set: boolean }>(
+      '/v1/me/payout',
+    ),
+  setPayoutUPI: (upiId: string) =>
+    request<{ saved: boolean }>('/v1/me/payout', { method: 'POST', body: { upi_id: upiId } }),
+  setPayoutCadence: (cadence: 'weekly' | 'instant') =>
+    request<{ cadence: string }>('/v1/me/payout/cadence', { method: 'POST', body: { cadence } }),
+  withdraw: () =>
+    request<{ withdrawn_paise: number; status: string }>('/v1/me/payout/withdraw', { method: 'POST' }),
+
+  // --- seeker email verification (light "phone + email" gate) ---
+  emailStart: (email: string) =>
+    request<{ sent: boolean }>('/v1/me/email', { method: 'POST', body: { email } }),
+  emailVerify: (code: string) =>
+    request<{ email_verified: boolean }>('/v1/me/email/verify', { method: 'POST', body: { code } }),
+
+  // --- safety: report + block ---
+  report: (body: { session_id: string; reason: string; details?: string; block?: boolean }) =>
+    request<{ id: string; message: string }>('/v1/reports', { method: 'POST', body }),
+  blockUser: (accountId: string) =>
+    request<{ blocked: boolean }>('/v1/blocks', { method: 'POST', body: { account_id: accountId } }),
+  unblockUser: (accountId: string) =>
+    request<{ blocked: boolean }>(`/v1/blocks/${accountId}`, { method: 'DELETE' }),
+
+  // --- scheduling (talk later) ---
+  proposeSchedule: (body: {
+    with_account_id: string;
+    as_role: 'seeker' | 'listener';
+    scheduled_at: string; // ISO
+    mode: SessionMode;
+  }) => request<{ id: string; status: string; scheduled_at: string }>('/v1/schedules', { method: 'POST', body }),
+  acceptSchedule: (id: string) =>
+    request<{ status: string }>(`/v1/schedules/${id}/accept`, { method: 'POST' }),
+  cancelSchedule: (id: string) =>
+    request<{ status: string }>(`/v1/schedules/${id}/cancel`, { method: 'POST' }),
+  schedules: () => request<{ schedules: ScheduledSession[] }>('/v1/schedules'),
+
+  // --- AI companion (speech-to-speech fallback) ---
+  aiConfig: () => request<{ enabled: boolean; rate_paise_per_min: number }>('/v1/ai/config'),
+  aiStart: () => request<{ session_id: string; rate_paise_per_min: number }>('/v1/ai/start', { method: 'POST' }),
+  aiTick: (sessionId: string, minuteIndex: number) =>
+    request<{ session_id: string; minute_index: number; charged_paise: number; balance_paise: number; continue: boolean }>(
+      `/v1/ai/${sessionId}/tick`,
+      { method: 'POST', body: { minute_index: minuteIndex } },
+    ),
+  aiStop: (sessionId: string) => request<{ status: string }>(`/v1/ai/${sessionId}/stop`, { method: 'POST' }),
+
+  // --- wallet ---
+  wallet: () => request<{ balance_paise: number }>('/v1/wallet'),
+  // Create a Razorpay order; returns a hosted checkout URL the app opens in an
+  // in-app browser. Wallet is credited server-side via the signed webhook.
+  createOrder: (amountPaise: number) =>
+    request<{ order_id: string; key_id: string; amount: number; currency: string; checkout_url: string }>(
+      '/v1/wallet/order',
+      { method: 'POST', body: { amount_paise: amountPaise } },
+    ),
+  // Dev-only top-up (no real payment) — replaced by Razorpay in production.
+  devTopup: (amountPaise: number) =>
+    request<{ balance_paise: number }>('/v1/wallet/dev-topup', {
+      method: 'POST',
+      body: { amount_paise: amountPaise },
+    }),
+  earnings: () =>
+    request<{
+      balance_paise: number;
+      lifetime_earned_paise: number;
+      total_sessions: number;
+      ghost_count: number;
+      rating: number;
+    }>('/v1/listener/earnings'),
+
+  // --- waitlist ---
+  waitlistStatus: () =>
+    request<{ enabled: boolean; joined: boolean; admitted: boolean; position: number }>(
+      '/v1/waitlist/status',
+    ),
 
   // --- realtime (chat) ---
   rtToken: () => request<{ token: string; expires_in: number }>('/v1/rt/token', { method: 'POST' }),

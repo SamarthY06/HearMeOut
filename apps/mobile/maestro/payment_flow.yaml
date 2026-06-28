@@ -1,0 +1,68 @@
+appId: com.hearmeout.app
+tags: [payment, e2e]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# Payment paywall + top-up + retry. Seeker has an EMPTY wallet, so the first
+# match attempt is paywalled and routes to the Wallet; after topping up, the
+# retry matches. Run with:
+#   FUND_SEEKER=0 PRECREATE_SEEKER=1 \
+#   BOTS="+918099900042|female|BotListener|accept|0|0" \
+#   FLOW=payment_flow.yaml bash matching_test.sh
+
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+
+# Attempt to match with an EMPTY wallet -> paywalled -> routed to Wallet.
+- tapOn: "Quick match - chat"
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+- extendedWaitUntil:
+    visible: "Add money"
+    timeout: 10000
+- takeScreenshot: p01-paywall-wallet
+
+# Top up ₹50, then retry.
+- tapOn: "Add ₹50"
+- takeScreenshot: p02-funded
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 8000
+- tapOn: "Quick match - chat"
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+# Now funded -> the bot accepts -> matched.
+- extendedWaitUntil:
+    visible: "Talking with"
+    timeout: 40000
+- takeScreenshot: p03-matched-after-payment

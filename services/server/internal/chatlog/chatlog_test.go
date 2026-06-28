@@ -54,13 +54,13 @@ func TestSink_PersistAndRecordVerdict(t *testing.T) {
 	sessionID := uuid.New()
 
 	// A benign message persists with an allow verdict, no flags.
-	benign, _ := scanner.Scan(ctx, "thanks for listening")
+	benign, _ := scanner.Scan(ctx, "thanks for listening", nil)
 	if err := sink.Persist(ctx, sessionID, sender, "Rahul", "thanks for listening", "c1", time.Now(), benign); err != nil {
 		t.Fatalf("Persist benign: %v", err)
 	}
 	// A scammy message persists and raises a flag + verdict.
 	scamBody := "please send money to my paytm"
-	scam, _ := scanner.Scan(ctx, scamBody)
+	scam, _ := scanner.Scan(ctx, scamBody, nil)
 	if !scam.Flagged {
 		t.Fatalf("expected scam body to be flagged by rule scanner")
 	}

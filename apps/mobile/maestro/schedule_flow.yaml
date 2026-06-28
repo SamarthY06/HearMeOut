@@ -1,0 +1,85 @@
+appId: com.hearmeout.app
+tags: [scheduling, e2e]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# Scheduling ("talk later"): match + end a session (which creates a connection),
+# then from "Your people" propose a future time with that listener and confirm
+# the proposal. Self-contained — uses an accepting bot.
+#   FLOW=schedule_flow.yaml bash matching_test.sh
+
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+
+# Match + briefly engage so a connection is recorded.
+- tapOn: "Quick match - chat"
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+- extendedWaitUntil:
+    visible: "Talking with"
+    timeout: 40000
+- tapOn: "Type a message"
+- inputText: "hello, thank you for listening"
+- hideKeyboard
+- tapOn: "Send"
+
+# End -> feedback (mark "would reconnect") -> home.
+- tapOn: "End"
+- extendedWaitUntil:
+    visible: "How did that feel?"
+    timeout: 10000
+- tapOn: "👍 It helped"
+- tapOn: ".*talk to.*again.*"
+- tapOn: "Submit"
+
+# Your people -> propose a time with the listener.
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 15000
+- tapOn: "Your people"
+- extendedWaitUntil:
+    visible: "Talk later"
+    timeout: 10000
+- takeScreenshot: sched01-people
+- tapOn: "Talk later"
+- extendedWaitUntil:
+    visible: ".*Talk later with.*"
+    timeout: 8000
+- tapOn: "In 1 hour"
+- tapOn: "Chat"
+- tapOn: "Propose time"
+
+# Confirmation.
+- extendedWaitUntil:
+    visible: ".*Proposed.*"
+    timeout: 8000
+- takeScreenshot: sched02-proposed
+- tapOn:
+    text: "OK"
+    optional: true

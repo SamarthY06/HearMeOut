@@ -1,14 +1,17 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import * as Haptics from 'expo-haptics';
+import Animated, { FadeIn } from 'react-native-reanimated';
+import { BreathingOrb } from '@/components/BreathingOrb';
 import { Button } from '@/components/Button';
-import { Screen } from '@/components/Screen';
 import { Txt } from '@/components/Text';
 import { api } from '@/lib/api';
 import { realtime } from '@/lib/realtime';
 import { isMatchFailed, isSessionMatched, type SessionMode } from '@/lib/types';
 import { useAuth } from '@/store/auth';
-import { colors, spacing } from '@/theme';
+import { colors, gradients, spacing, typography } from '@/theme';
 
 // After a seeker starts a search we land here and wait for a listener to accept
 // the offer (session.matched) or for the search to come up empty (match.failed).
@@ -20,6 +23,10 @@ export default function SearchingScreen() {
   const myId = useAuth((s) => s.account?.id);
   const [failed, setFailed] = useState(false);
   const done = useRef(false);
+
+  useEffect(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft).catch(() => {});
+  }, []);
 
   const goToSession = useCallback(
     (sessionId: string, peer: string) => {
@@ -106,45 +113,59 @@ export default function SearchingScreen() {
 
   if (failed) {
     return (
-      <Screen>
+      <View style={styles.fill}>
+        <LinearGradient colors={gradients.bg} style={StyleSheet.absoluteFill} />
         <View style={styles.center}>
-          <Txt variant="title" style={styles.title}>
-            No one is free right now
-          </Txt>
-          <Txt variant="muted" style={styles.lead}>
-            Everyone available is in a conversation. Please try again in a little while - someone will
-            be here for you.
-          </Txt>
-          <View style={styles.actions}>
-            <Button label="Back home" onPress={() => router.replace('/(app)/home')} />
-          </View>
+          <BreathingOrb size={120} />
+          <Animated.View entering={FadeIn.duration(500)} style={styles.copy}>
+            <Txt style={styles.title}>No one is free right now</Txt>
+            <Txt style={styles.lead}>
+              Everyone available is in a conversation. Please try again in a little while — someone
+              will be here for you.
+            </Txt>
+          </Animated.View>
         </View>
-      </Screen>
+        <View style={styles.footer}>
+          <Button label="Back home" onPress={() => router.replace('/(app)/home')} />
+        </View>
+      </View>
     );
   }
 
   return (
-    <Screen>
+    <View style={styles.fill}>
+      <LinearGradient colors={gradients.bg} style={StyleSheet.absoluteFill} />
       <View style={styles.center}>
-        <ActivityIndicator size="large" color={colors.primary} />
-        <Txt variant="title" style={styles.title}>
-          Finding someone for you
-        </Txt>
-        <Txt variant="muted" style={styles.lead}>
-          We&apos;re reaching out to a kind listener for a {mode === 'call' ? 'call' : 'chat'}. This
-          usually takes a moment.
-        </Txt>
-        <View style={styles.actions}>
-          <Button label="Cancel" variant="ghost" onPress={cancel} />
-        </View>
+        <BreathingOrb size={150} />
+        <Animated.View entering={FadeIn.duration(600)} style={styles.copy}>
+          <Txt style={styles.title}>Finding someone for you</Txt>
+          <Txt style={styles.lead}>
+            We&apos;re reaching out to a kind listener for a {mode === 'call' ? 'call' : 'chat'}. Take
+            a breath — this usually only takes a moment.
+          </Txt>
+        </Animated.View>
       </View>
-    </Screen>
+      <View style={styles.footer}>
+        <Button label="Cancel" variant="ghost" onPress={cancel} />
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: spacing.md },
-  title: { textAlign: 'center', marginTop: spacing.md },
-  lead: { textAlign: 'center', lineHeight: 22, paddingHorizontal: spacing.lg },
-  actions: { marginTop: spacing.lg, alignSelf: 'stretch', paddingHorizontal: spacing.lg },
+  fill: { flex: 1, backgroundColor: colors.bg },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  copy: { alignItems: 'center', marginTop: spacing.xl, paddingHorizontal: spacing.xl },
+  title: {
+    ...typography.display,
+    color: colors.text,
+    textAlign: 'center',
+  },
+  lead: {
+    ...typography.body,
+    color: colors.textMuted,
+    textAlign: 'center',
+    marginTop: spacing.md,
+  },
+  footer: { paddingHorizontal: spacing.xl, paddingBottom: spacing.xxl },
 });

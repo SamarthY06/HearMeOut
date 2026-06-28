@@ -5,6 +5,7 @@ const NAV = [
   { to: '/', label: 'Dashboard', end: true },
   { to: '/sessions', label: 'Sessions', end: false },
   { to: '/flags', label: 'Safety flags', end: false },
+  { to: '/reports', label: 'User reports', end: false },
   { to: '/verifications', label: 'Verifications', end: false },
   { to: '/audit', label: 'Audit log', end: false },
   { to: '/settings', label: 'Security', end: false },

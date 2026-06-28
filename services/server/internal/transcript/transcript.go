@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/hearmeout/hearmeout/services/server/internal/crypto"
+	"github.com/hearmeout/hearmeout/services/server/internal/platform/queue"
 	"github.com/hearmeout/hearmeout/services/server/internal/safety"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -181,6 +182,33 @@ func (r *Repo) List(ctx context.Context, sessionID uuid.UUID, limit int) ([]Segm
 	return out, rows.Err()
 }
 
+// RecentTexts returns up to limit recent segment texts (oldest first) for a
+// session, excluding excludeID — the moderation context window for a call.
+func (r *Repo) RecentTexts(ctx context.Context, sessionID, excludeID uuid.UUID, limit int) []string {
+	rows, err := r.pool.Query(ctx,
+		`SELECT text, text_cipher, text_nonce FROM transcript_segments
+		  WHERE session_id=$1 AND id <> $2
+		  ORDER BY created_at DESC LIMIT $3`, sessionID, excludeID, limit)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var texts []string
+	for rows.Next() {
+		var plain *string
+		var cipher, nonce []byte
+		if err := rows.Scan(&plain, &cipher, &nonce); err != nil {
+			return nil
+		}
+		texts = append(texts, r.decrypt(sessionID, plain, cipher, nonce))
+	}
+	// Reverse to oldest-first.
+	for i, j := 0, len(texts)-1; i < j; i, j = i+1, j-1 {
+		texts[i], texts[j] = texts[j], texts[i]
+	}
+	return texts
+}
+
 // decrypt resolves a segment's text from ciphertext or legacy plaintext.
 func (r *Repo) decrypt(sessionID uuid.UUID, plain *string, cipher, nonce []byte) string {
 	if len(cipher) > 0 && r.sealer != nil {
@@ -213,9 +241,13 @@ func (r *Repo) saveFlag(ctx context.Context, sessionID, segmentID uuid.UUID, acc
 	return nil
 }
 
-// Scanner classifies transcript text for safety risks (safety.Scanner).
+// contextWindow is how many recent segments feed the scanner as context.
+const contextWindow = 10
+
+// Scanner classifies transcript text for safety risks (safety.Scanner). history
+// is the recent transcript window (oldest first; may be nil).
 type Scanner interface {
-	Scan(ctx context.Context, text string) (safety.Verdict, error)
+	Scan(ctx context.Context, text string, history []string) (safety.Verdict, error)
 }
 
 // Service stores transcript segments, derives speaker context, runs the safety
@@ -227,6 +259,7 @@ type Service struct {
 	verdicts   *safety.Repo
 	alerter    Alerter
 	terminator Terminator
+	modQueue   *queue.Queue // when set, segment moderation runs async off the ingest path
 }
 
 // NewService builds the transcript ingest service. scanner, verdicts, alerter
@@ -234,6 +267,11 @@ type Service struct {
 func NewService(repo *Repo, scanner Scanner, verdicts *safety.Repo, alerter Alerter, terminator Terminator) *Service {
 	return &Service{repo: repo, scanner: scanner, verdicts: verdicts, alerter: alerter, terminator: terminator}
 }
+
+// SetAsyncModeration moves the (slow) semantic scan off the ingest hot path:
+// Ingest persists the segment and enqueues it; HandleModerationJob workers scan
+// and act. Keeps the analysis worker's POSTs fast under load.
+func (s *Service) SetAsyncModeration(q *queue.Queue) { s.modQueue = q }
 
 // IngestInput is what the ingest API supplies (alias/role are resolved here).
 type IngestInput struct {
@@ -280,27 +318,79 @@ func (s *Service) Ingest(ctx context.Context, in IngestInput) (Segment, safety.V
 	if s.scanner == nil {
 		return seg, safety.Allowed(), nil
 	}
-	verdict, _ := s.scanner.Scan(ctx, seg.Text)
-	if verdict.Flagged {
-		for _, f := range verdict.Findings() {
-			if ferr := s.repo.saveFlag(ctx, seg.SessionID, seg.ID, seg.SpeakerID, f.Category, f.Severity, f.Rule); ferr != nil {
-				return seg, verdict, ferr
-			}
+
+	// Async path: hand the persisted segment to a moderation worker (sub-ms
+	// enqueue) so this ingest POST returns fast under load. The verdict is
+	// resolved later by HandleModerationJob.
+	if s.modQueue != nil {
+		fields := map[string]string{
+			"session": seg.SessionID.String(),
+			"segment": seg.ID.String(),
+			"text":    seg.Text,
 		}
-		if s.verdicts != nil {
-			mid := seg.ID
-			_ = s.verdicts.Save(ctx, seg.SessionID, &mid, safety.SourceTranscript, verdict)
+		if seg.SpeakerID != nil {
+			fields["speaker"] = seg.SpeakerID.String()
 		}
-		s.alert(ctx, seg, verdict)
-		if verdict.Terminates() && s.terminator != nil {
-			offender := uuid.Nil
-			if seg.SpeakerID != nil {
-				offender = *seg.SpeakerID
-			}
-			_ = s.terminator.TerminateForSafety(ctx, seg.SessionID, offender, safety.ActionTerminate, verdict.Categories)
+		if _, err := s.modQueue.Enqueue(ctx, fields); err != nil {
+			return seg, safety.Allowed(), nil // best-effort; never fail ingest on a queue hiccup
+		}
+		return seg, safety.Allowed(), nil
+	}
+
+	// Legacy synchronous path.
+	verdict, _ := s.scanner.Scan(ctx, seg.Text, nil)
+	s.applyVerdict(ctx, seg, verdict)
+	return seg, verdict, nil
+}
+
+// applyVerdict records flags + the verdict, alerts admins, and auto-disconnects
+// on a terminate-grade verdict. Shared by the sync and async paths.
+func (s *Service) applyVerdict(ctx context.Context, seg Segment, verdict safety.Verdict) {
+	if !verdict.Flagged {
+		return
+	}
+	for _, f := range verdict.Findings() {
+		_ = s.repo.saveFlag(ctx, seg.SessionID, seg.ID, seg.SpeakerID, f.Category, f.Severity, f.Rule)
+	}
+	if s.verdicts != nil {
+		mid := seg.ID
+		_ = s.verdicts.Save(ctx, seg.SessionID, &mid, safety.SourceTranscript, verdict)
+	}
+	s.alert(ctx, seg, verdict)
+	if verdict.Terminates() && s.terminator != nil {
+		offender := uuid.Nil
+		if seg.SpeakerID != nil {
+			offender = *seg.SpeakerID
+		}
+		_ = s.terminator.TerminateForSafety(ctx, seg.SessionID, offender, safety.ActionTerminate, verdict.Categories)
+	}
+}
+
+// HandleModerationJob is the async worker handler: it scans one enqueued segment
+// and applies the verdict. Returns an error (for queue retry) only on scanner
+// outage, so no moderation decision is silently dropped.
+func (s *Service) HandleModerationJob(ctx context.Context, m queue.Message) error {
+	sessionID, err1 := uuid.Parse(m.Values["session"])
+	segmentID, err2 := uuid.Parse(m.Values["segment"])
+	if err1 != nil || err2 != nil {
+		return nil // malformed payload (our bug) — drop rather than retry forever
+	}
+	seg := Segment{SessionID: sessionID, ID: segmentID, Text: m.Values["text"]}
+	if spk := m.Values["speaker"]; spk != "" {
+		if id, err := uuid.Parse(spk); err == nil {
+			seg.SpeakerID = &id
 		}
 	}
-	return seg, verdict, nil
+	if s.scanner == nil {
+		return nil
+	}
+	history := s.repo.RecentTexts(ctx, sessionID, segmentID, contextWindow)
+	verdict, err := s.scanner.Scan(ctx, seg.Text, history)
+	if err != nil {
+		return err // transient — let the queue retry
+	}
+	s.applyVerdict(ctx, seg, verdict)
+	return nil
 }
 
 // alert publishes high-severity verdicts to the admin safety channel.

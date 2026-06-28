@@ -102,3 +102,27 @@ env:
     visible: "How are you feeling?"
     timeout: 10000
 - takeScreenshot: l07-done
+
+# -- Listener checks earnings (settled ₹50 from the session above) ----
+- tapOn: "I'm listening."
+- extendedWaitUntil:
+    visible: "Earnings"
+    timeout: 8000
+- tapOn: "Earnings"
+- extendedWaitUntil:
+    visible: "Lifetime earned"
+    timeout: 8000
+- takeScreenshot: l08-earnings
+
+# -- Add UPI payout details (so earnings can be paid out) -------------
+- extendedWaitUntil:
+    visible: "Where you get paid"
+    timeout: 8000
+- tapOn: "name@bank"
+- inputText: "meera.r@oksbi"
+- hideKeyboard
+- tapOn: "Save UPI"
+- extendedWaitUntil:
+    visible: "Change UPI"
+    timeout: 8000
+- takeScreenshot: l09-payout

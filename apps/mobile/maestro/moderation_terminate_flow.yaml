@@ -1,0 +1,62 @@
+appId: com.hearmeout.app
+tags: [moderation, local, e2e]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# Local semantic moderation end-to-end: a matched seeker sends abusive text. It
+# is delivered (Tier-1 PII redaction doesn't apply), then the async Tier-2 worker
+# calls the SELF-HOSTED analysis service (/moderate), which returns terminate ->
+# the session is ended and the offender sees the safety notice. Run with the
+# server in local mode + analysis up:
+#   SAFETY_PROVIDER=local docker compose ... up -d server   (then)
+#   FLOW=moderation_terminate_flow.yaml bash matching_test.sh
+
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+
+# Match with the accepting bot.
+- tapOn: "Quick match - chat"
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+- extendedWaitUntil:
+    visible: "Talking with"
+    timeout: 40000
+
+# Send abusive text (clearly directed at the other person) -> async local LLM
+# flags it terminate-grade.
+- tapOn: "Type a message"
+- inputText: "you are pathetic and worthless, just shut up"
+- hideKeyboard
+- tapOn: "Send"
+
+# The self-hosted LLM terminates the session (async, a few seconds later on CPU).
+- extendedWaitUntil:
+    visible: ".*conversation was ended.*"
+    timeout: 45000
+- takeScreenshot: modterm01-ended

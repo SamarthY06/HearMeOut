@@ -1,0 +1,59 @@
+appId: com.hearmeout.app
+tags: [ai, fallback, e2e]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# AI companion fallback: when no human is free AND the AI is enabled, the seeker
+# is offered the AI companion and lands on the AI session screen with the
+# persistent "you're talking to an AI" disclosure. Run with NO bots + AI enabled:
+#   start the server with AI_ENABLED=true AI_RATE_PAISE_PER_MIN=1500, and the
+#   LiveKit agent running, then:
+#   BOTS="" FLOW=ai_companion_flow.yaml bash matching_test.sh
+# (The seeker is funded by the harness, so the no-match path is reached, not the
+#  paywall. Audio connect needs the agent; the disclosure banner shows regardless.)
+
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+
+# No human is free -> the AI offer appears.
+- tapOn: "Quick match - chat"
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+- extendedWaitUntil:
+    visible: "No one is free right now"
+    timeout: 20000
+- takeScreenshot: ai01-offer
+- tapOn: "Talk to AI"
+
+# AI session screen with the disclosure banner.
+- extendedWaitUntil:
+    visible: ".*AI companion, not a human.*"
+    timeout: 15000
+- takeScreenshot: ai02-disclosure
+- takeScreenshot: ai02-disclosure

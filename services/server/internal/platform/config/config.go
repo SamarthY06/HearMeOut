@@ -31,6 +31,22 @@ type Config struct {
 	LiveKitAPISecret    string
 	TURNSharedSecret    string
 	TURNHost            string
+	SessionFeePaise     int
+	GhostWindowSec      int
+	PresenceTTLSec      int
+	ModerationWorkers   int
+	RateLimitPerMin     int
+	RateLimitAuthPerMin int
+	TrustProxy          bool
+	AIEnabled           bool
+	AIRatePaisePerMin   int
+	AIModel             string
+	WaitlistEnabled     bool
+	DevEndpoints        bool
+	RazorpayKeyID       string
+	RazorpayKeySecret   string
+	RazorpayWebhookSec  string
+	RazorpayBaseURL     string
 
 	SMSProvider     string // mock | msg91
 	MSG91AuthKey    string
@@ -48,13 +64,16 @@ type Config struct {
 	AdminBootstrapUser     string // if set with password, upserts this admin on boot
 	AdminBootstrapPassword string
 
-	// Analysis plane (call transcription ingest). Empty disables the ingest API.
+	// Analysis plane (call transcription ingest + self-hosted moderation).
 	AnalysisIngestToken string
+	AnalysisURL         string // base URL of the analysis service (moderation)
+	AnalysisTimeoutSec  int    // HTTP timeout for /moderate (LLM is slow on CPU)
 
-	// Safety / AI moderation. When OpenAIAPIKey is set the OpenAI scanner runs;
-	// otherwise a rule-based fallback is used (dev/CI only).
-	OpenAIAPIKey string
-	OpenAIModel  string // default gpt-5-nano (cheapest current classification model)
+	// Safety / AI moderation provider: "local" (self-hosted analysis service),
+	// "openai", or "" (auto: openai if key set, else rule fallback).
+	SafetyProvider string
+	OpenAIAPIKey   string
+	OpenAIModel    string // default gpt-5-nano (cheapest current classification model)
 
 	// Conversation encryption at rest. Base64-encoded 32-byte key. Empty stores
 	// plaintext (dev only); required in non-dev environments.
@@ -90,6 +109,22 @@ func Load() (*Config, error) {
 		LiveKitAPISecret:    getEnv("LIVEKIT_API_SECRET", ""),
 		TURNSharedSecret:    getEnv("TURN_SHARED_SECRET", ""),
 		TURNHost:            getEnv("TURN_HOST", ""),
+		SessionFeePaise:     getInt("SESSION_FEE_PAISE", 5000),
+		GhostWindowSec:      getInt("SESSION_GHOST_WINDOW_SEC", 45),
+		PresenceTTLSec:      getInt("PRESENCE_TTL_SEC", 45),
+		ModerationWorkers:   getInt("MODERATION_WORKERS", 4),
+		RateLimitPerMin:     getInt("RATE_LIMIT_PER_MIN", 120),
+		RateLimitAuthPerMin: getInt("RATE_LIMIT_AUTH_PER_MIN", 20),
+		TrustProxy:          getEnv("TRUST_PROXY", "false") == "true",
+		AIEnabled:           getEnv("AI_ENABLED", "false") == "true",
+		AIRatePaisePerMin:   getInt("AI_RATE_PAISE_PER_MIN", 1000),
+		AIModel:             getEnv("AI_MODEL", "gpt-realtime-mini"),
+		WaitlistEnabled:     getEnv("WAITLIST_ENABLED", "false") == "true",
+		DevEndpoints:        getEnv("DEV_ENDPOINTS_ENABLED", "false") == "true",
+		RazorpayKeyID:       getEnv("RAZORPAY_KEY_ID", ""),
+		RazorpayKeySecret:   getEnv("RAZORPAY_KEY_SECRET", ""),
+		RazorpayWebhookSec:  getEnv("RAZORPAY_WEBHOOK_SECRET", ""),
+		RazorpayBaseURL:     getEnv("RAZORPAY_BASE_URL", ""),
 		SMSProvider:         getEnv("SMS_PROVIDER", "mock"),
 		MSG91AuthKey:        getEnv("MSG91_AUTH_KEY", ""),
 		MSG91TemplateID:     getEnv("MSG91_TEMPLATE_ID", ""),
@@ -104,6 +139,9 @@ func Load() (*Config, error) {
 		AdminBootstrapPassword: getEnv("ADMIN_BOOTSTRAP_PASSWORD", ""),
 
 		AnalysisIngestToken: getEnv("ANALYSIS_INGEST_TOKEN", ""),
+		AnalysisURL:         getEnv("ANALYSIS_URL", "http://analysis:8090"),
+		AnalysisTimeoutSec:  getInt("ANALYSIS_TIMEOUT_SEC", 30),
+		SafetyProvider:      getEnv("SAFETY_PROVIDER", ""),
 
 		OpenAIAPIKey: getEnv("OPENAI_API_KEY", ""),
 		OpenAIModel:  getEnv("OPENAI_MODEL", "gpt-5-nano"),

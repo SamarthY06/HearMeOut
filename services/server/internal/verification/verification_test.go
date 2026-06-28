@@ -54,7 +54,7 @@ func TestVerification_StatusAndSubmit(t *testing.T) {
 	}
 
 	// Dev auto-verify path.
-	status, err := repo.Submit(ctx, id, "selfies/x.jpg", "image/jpeg", true)
+	status, err := repo.Submit(ctx, id, "selfies/x.jpg", "image/jpeg", "selfie", "", true)
 	if err != nil {
 		t.Fatalf("Submit: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestVerification_StatusAndSubmit(t *testing.T) {
 
 	// Prod path on a second account stays pending.
 	id2 := seedAccount(t, pool)
-	if status, err := repo.Submit(ctx, id2, "selfies/y.jpg", "image/jpeg", false); err != nil || status != "pending" {
+	if status, err := repo.Submit(ctx, id2, "selfies/y.jpg", "image/jpeg", "selfie", "", false); err != nil || status != "pending" {
 		t.Fatalf("prod submit status = %q err=%v, want pending", status, err)
 	}
 }
@@ -102,7 +102,7 @@ func TestVerification_RequireVerifiedGate(t *testing.T) {
 	}
 
 	// Verify, then the gate lets the request through.
-	if _, err := repo.Submit(ctx, id, "selfies/z.jpg", "image/jpeg", true); err != nil {
+	if _, err := repo.Submit(ctx, id, "selfies/z.jpg", "image/jpeg", "selfie", "", true); err != nil {
 		t.Fatalf("Submit: %v", err)
 	}
 	rec = httptest.NewRecorder()

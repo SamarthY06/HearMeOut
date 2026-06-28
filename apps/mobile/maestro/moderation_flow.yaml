@@ -1,0 +1,65 @@
+appId: com.hearmeout.app
+tags: [moderation, e2e]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# Real-user moderation: a matched seeker tries to share a phone number. Tier-1
+# PII redaction (synchronous) must mask it before it's delivered, and the seeker
+# must see the safety warning. Run with:
+#   FLOW=moderation_flow.yaml bash matching_test.sh
+
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+
+# Match with the accepting bot.
+- tapOn: "Quick match - chat"
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+- extendedWaitUntil:
+    visible: "Talking with"
+    timeout: 40000
+
+# The seeker tries to share a phone number.
+- tapOn: "Type a message"
+- inputText: "you can reach me on 9876543210 anytime"
+- hideKeyboard
+- tapOn: "Send"
+
+# Tier-1 redaction: the delivered bubble is masked and the raw number is gone.
+- extendedWaitUntil:
+    visible: ".*\\[hidden\\].*"
+    timeout: 10000
+- assertNotVisible: "9876543210"
+- takeScreenshot: mod01-redacted
+
+# The seeker sees the safety warning.
+- extendedWaitUntil:
+    visible: ".*contact details are hidden.*"
+    timeout: 8000
+- takeScreenshot: mod02-warning

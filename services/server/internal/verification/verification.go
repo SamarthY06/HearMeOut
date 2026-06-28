@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -52,9 +53,13 @@ func (r *Repo) Status(ctx context.Context, accountID uuid.UUID) (string, error) 
 	return *s, nil
 }
 
-// Submit records a selfie submission and sets the account status. In dev
-// (autoVerify) it is immediately verified; otherwise it goes to pending review.
-func (r *Repo) Submit(ctx context.Context, accountID uuid.UUID, docRef, contentType string, autoVerify bool) (string, error) {
+// Submit records a verification submission (selfie photo or liveness video, +
+// an optional social handle) and sets the account status. In dev (autoVerify)
+// it is immediately verified; otherwise it goes to pending admin review.
+func (r *Repo) Submit(ctx context.Context, accountID uuid.UUID, docRef, contentType, docType, socialHandle string, autoVerify bool) (string, error) {
+	if docType == "" {
+		docType = "selfie"
+	}
 	status := "pending"
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -70,10 +75,14 @@ func (r *Repo) Submit(ctx context.Context, accountID uuid.UUID, docRef, contentT
 		d := "verified"
 		decision, decidedAt = &d, &now
 	}
+	var social *string
+	if socialHandle != "" {
+		social = &socialHandle
+	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO verifications (account_id, doc_type, doc_ref, content_type, decision, decided_at)
-		 VALUES ($1,'selfie',$2,$3,$4::verification_status,$5)`,
-		accountID, docRef, contentType, decision, decidedAt); err != nil {
+		`INSERT INTO verifications (account_id, doc_type, doc_ref, content_type, social_handle, decision, decided_at)
+		 VALUES ($1,$2,$3,$4,$5,$6::verification_status,$7)`,
+		accountID, docType, docRef, contentType, social, decision, decidedAt); err != nil {
 		return "", fmt.Errorf("verification: insert: %w", err)
 	}
 	if _, err := tx.Exec(ctx,
@@ -105,6 +114,55 @@ func NewHandler(repo *Repo, store Store, authMW func(http.Handler) http.Handler,
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /v1/me/verification", h.authMW(http.HandlerFunc(h.status)))
 	mux.Handle("POST /v1/me/verification/selfie", h.authMW(http.HandlerFunc(h.submitSelfie)))
+	mux.Handle("POST /v1/me/verification/liveness", h.authMW(http.HandlerFunc(h.submitLiveness)))
+}
+
+// maxLivenessBytes caps the liveness video upload (a few seconds, low-res).
+const maxLivenessBytes = 12 << 20 // 12 MB
+
+// submitLiveness accepts a short liveness video + a social handle (listener
+// strong verification). Body is the raw video; the social handle is a query
+// param. Stored privately; goes to admin review (or auto-verifies in dev).
+func (h *Handler) submitLiveness(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	if h.store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "storage_unavailable", "verification storage is not configured")
+		return
+	}
+	contentType := r.Header.Get("Content-Type")
+	if contentType != "video/mp4" && contentType != "video/quicktime" {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "liveness must be an mp4 or mov video")
+		return
+	}
+	social := strings.TrimSpace(r.URL.Query().Get("social"))
+	if len(social) < 3 || len(social) > 120 {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "add a valid social handle or profile link")
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxLivenessBytes))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "too_large", "video too large — keep it short (a few seconds)")
+		return
+	}
+	if len(body) < 8192 {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "video is empty or too small")
+		return
+	}
+	ext := "mp4"
+	if contentType == "video/quicktime" {
+		ext = "mov"
+	}
+	key := fmt.Sprintf("liveness/%s/%s.%s", p.AccountID, uuid.NewString(), ext)
+	if err := h.store.Put(r.Context(), key, bytes.NewReader(body), int64(len(body)), contentType); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not store video")
+		return
+	}
+	status, err := h.repo.Submit(r.Context(), p.AccountID, key, contentType, "video_selfie", social, h.autoVerify)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not record verification")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": status})
 }
 
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
@@ -146,7 +204,7 @@ func (h *Handler) submitSelfie(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "could not store selfie")
 		return
 	}
-	status, err := h.repo.Submit(r.Context(), p.AccountID, key, contentType, h.autoVerify)
+	status, err := h.repo.Submit(r.Context(), p.AccountID, key, contentType, "selfie", "", h.autoVerify)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "could not record verification")
 		return

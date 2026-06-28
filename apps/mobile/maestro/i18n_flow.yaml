@@ -1,0 +1,57 @@
+appId: com.hearmeout.app
+tags: [i18n, e2e]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# i18n: the app switches between English and Hindi live. Log in, confirm the home
+# screen is English, switch to हिन्दी in Preferences, then confirm the home screen
+# is now Hindi. Self-contained (no listener bot needed).
+#   FLOW=i18n_flow.yaml bash matching_test.sh
+
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn:
+    text: "Allow"
+    optional: true
+
+# Home in English.
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+- takeScreenshot: i18n01-english
+
+# Switch language in Preferences.
+- tapOn: "Preferences"
+- extendedWaitUntil:
+    visible: "Your profile"
+    timeout: 8000
+- scrollUntilVisible:
+    element:
+      text: "हिन्दी"
+    direction: DOWN
+    timeout: 8000
+- tapOn: "हिन्दी"
+- back
+
+# Home is now Hindi (the seeker title is translated).
+- extendedWaitUntil:
+    visible: "आप कैसा महसूस कर रहे हैं?"
+    timeout: 10000
+- takeScreenshot: i18n02-hindi

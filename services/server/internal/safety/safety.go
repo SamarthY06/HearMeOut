@@ -72,11 +72,13 @@ func (v Verdict) Findings() []moderation.Finding {
 	return out
 }
 
-// Scanner classifies text and returns a Verdict. Implementations must be
-// safe for concurrent use and should fail safe (return Allowed + error) so a
-// classifier outage never blocks the conversation.
+// Scanner classifies text and returns a Verdict. `history` is the recent
+// conversation window (oldest first; may be nil) so the classifier can catch
+// intent/PII that spans multiple messages. Implementations must be safe for
+// concurrent use and should fail safe (return Allowed + error) so a classifier
+// outage never blocks the conversation.
 type Scanner interface {
-	Scan(ctx context.Context, text string) (Verdict, error)
+	Scan(ctx context.Context, text string, history []string) (Verdict, error)
 }
 
 // RuleScanner is the offline fallback. It wraps the legacy regex moderation
@@ -89,8 +91,9 @@ type RuleScanner struct {
 // NewRuleScanner builds the fallback scanner.
 func NewRuleScanner() *RuleScanner { return &RuleScanner{inner: moderation.NewScanner()} }
 
-// Scan implements Scanner using the legacy regex rules.
-func (s *RuleScanner) Scan(_ context.Context, text string) (Verdict, error) {
+// Scan implements Scanner using the legacy regex rules. History is ignored (the
+// rule fallback is single-message only).
+func (s *RuleScanner) Scan(_ context.Context, text string, _ []string) (Verdict, error) {
 	findings := s.inner.Scan(text)
 	if len(findings) == 0 {
 		return Allowed(), nil

@@ -6,10 +6,14 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -o /out/server ./services/server/cmd/server
 RUN CGO_ENABLED=0 go build -o /out/seed ./services/server/cmd/seed
+RUN CGO_ENABLED=0 go build -o /out/migrate ./services/server/cmd/migrate
 
 FROM gcr.io/distroless/static-debian12:nonroot
-COPY --from=build /out/server /server
-COPY --from=build /out/seed /seed
+COPY --from=build /out/server /app/server
+COPY --from=build /out/seed /app/seed
+COPY --from=build /out/migrate /app/migrate
+# Migrations ship in the image so `migrate` can run as a one-shot in prod.
+COPY --from=build /src/db/migrations /app/db/migrations
 EXPOSE 8080
 USER nonroot:nonroot
-ENTRYPOINT ["/server"]
+ENTRYPOINT ["/app/server"]

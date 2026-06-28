@@ -25,6 +25,7 @@ type Session struct {
 	StartedAt   time.Time  `json:"started_at"`
 	EndedAt     *time.Time `json:"ended_at,omitempty"`
 	DurationSec *int       `json:"duration_sec,omitempty"`
+	EngagedAt   *time.Time `json:"engaged_at,omitempty"`
 }
 
 // Connection is a past listener a seeker can reconnect with ("Your People").
@@ -84,9 +85,9 @@ func (r *Repo) SetMode(ctx context.Context, id uuid.UUID, mode string) error {
 func (r *Repo) Get(ctx context.Context, id uuid.UUID) (Session, error) {
 	var s Session
 	err := r.pool.QueryRow(ctx,
-		`SELECT id, seeker_id, listener_id, mode, status, intent, started_at, ended_at, duration_sec
+		`SELECT id, seeker_id, listener_id, mode, status, intent, started_at, ended_at, duration_sec, engaged_at
 		   FROM sessions WHERE id=$1`, id).
-		Scan(&s.ID, &s.SeekerID, &s.ListenerID, &s.Mode, &s.Status, &s.Intent, &s.StartedAt, &s.EndedAt, &s.DurationSec)
+		Scan(&s.ID, &s.SeekerID, &s.ListenerID, &s.Mode, &s.Status, &s.Intent, &s.StartedAt, &s.EndedAt, &s.DurationSec, &s.EngagedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, ErrSessionNotFound
 	}
@@ -105,8 +106,8 @@ func (r *Repo) End(ctx context.Context, id uuid.UUID) (Session, error) {
 		    SET status='ended', ended_at=now(),
 		        duration_sec=EXTRACT(EPOCH FROM (now()-started_at))::int
 		  WHERE id=$1 AND status='active'
-		  RETURNING id, seeker_id, listener_id, mode, status, intent, started_at, ended_at, duration_sec`, id).
-		Scan(&s.ID, &s.SeekerID, &s.ListenerID, &s.Mode, &s.Status, &s.Intent, &s.StartedAt, &s.EndedAt, &s.DurationSec)
+		  RETURNING id, seeker_id, listener_id, mode, status, intent, started_at, ended_at, duration_sec, engaged_at`, id).
+		Scan(&s.ID, &s.SeekerID, &s.ListenerID, &s.Mode, &s.Status, &s.Intent, &s.StartedAt, &s.EndedAt, &s.DurationSec, &s.EngagedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Either not found or already ended; fall back to a plain read.
 		return r.Get(ctx, id)
@@ -115,6 +116,54 @@ func (r *Repo) End(ctx context.Context, id uuid.UUID) (Session, error) {
 		return Session{}, fmt.Errorf("repo: end session: %w", err)
 	}
 	return s, nil
+}
+
+// GhostCandidates returns active sessions the listener never engaged in and that
+// started before cutoff — i.e. accept-then-ghost sessions ripe for auto-cleanup.
+func (r *Repo) GhostCandidates(ctx context.Context, cutoff time.Time) ([]Session, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id, seeker_id, listener_id, mode, status, intent, started_at, ended_at, duration_sec, engaged_at
+		   FROM sessions
+		  WHERE status='active' AND engaged_at IS NULL AND started_at < $1
+		  LIMIT 100`, cutoff)
+	if err != nil {
+		return nil, fmt.Errorf("repo: ghost candidates: %w", err)
+	}
+	defer rows.Close()
+	var out []Session
+	for rows.Next() {
+		var s Session
+		if err := rows.Scan(&s.ID, &s.SeekerID, &s.ListenerID, &s.Mode, &s.Status, &s.Intent,
+			&s.StartedAt, &s.EndedAt, &s.DurationSec, &s.EngagedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// MarkEngaged stamps engaged_at the first time the LISTENER participates (the
+// listener_id guard means a seeker's own activity never counts). Idempotent.
+// Returns true if this call was the one that flipped it.
+func (r *Repo) MarkEngaged(ctx context.Context, sessionID, listenerID uuid.UUID) (bool, error) {
+	tag, err := r.pool.Exec(ctx,
+		`UPDATE sessions SET engaged_at = now()
+		  WHERE id=$1 AND listener_id=$2 AND engaged_at IS NULL`, sessionID, listenerID)
+	if err != nil {
+		return false, fmt.Errorf("repo: mark engaged: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// IncrementGhostCount records that a listener accepted but failed to engage.
+func (r *Repo) IncrementGhostCount(ctx context.Context, listenerID uuid.UUID) error {
+	_, err := r.pool.Exec(ctx,
+		`UPDATE listeners SET ghost_count = ghost_count + 1, updated_at = now()
+		  WHERE account_id = $1`, listenerID)
+	if err != nil {
+		return fmt.Errorf("repo: increment ghost count: %w", err)
+	}
+	return nil
 }
 
 // IncrementSessionCount bumps a listener's lifetime completed-session counter.
@@ -146,6 +195,98 @@ func (r *Repo) SaveFeedback(ctx context.Context, sessionID, raterID, rateeID uui
 		return fmt.Errorf("repo: save feedback: %w", err)
 	}
 	return nil
+}
+
+// aiListenerID is the seeded system account that stands in as the listener for
+// AI-companion sessions (migration 0018).
+var aiListenerID = uuid.MustParse("00000000-0000-0000-0000-0000000a1c0a")
+
+// CreateAISession opens an ai-mode session for a seeker (the listener is the
+// system AI account). No escrow/matcher — billing is metered separately.
+func (r *Repo) CreateAISession(ctx context.Context, seekerID uuid.UUID) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := r.pool.QueryRow(ctx,
+		`INSERT INTO sessions (seeker_id, listener_id, mode, status)
+		 VALUES ($1,$2,'ai','active') RETURNING id`,
+		seekerID, aiListenerID).Scan(&id)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("repo: create ai session: %w", err)
+	}
+	return id, nil
+}
+
+// EndAISession marks an AI session ended (simple lifecycle — no settlement,
+// which the metered Charge already handled).
+func (r *Repo) EndAISession(ctx context.Context, sessionID uuid.UUID) error {
+	_, err := r.End(ctx, sessionID)
+	return err
+}
+
+// Participants returns a session's seeker and listener ids.
+func (r *Repo) Participants(ctx context.Context, sessionID uuid.UUID) (seeker, listener uuid.UUID, err error) {
+	s, err := r.Get(ctx, sessionID)
+	if err != nil {
+		return uuid.Nil, uuid.Nil, err
+	}
+	return s.SeekerID, s.ListenerID, nil
+}
+
+// RecordOutcome captures the per-session outcome signals (the moat data).
+// Upserts one row per session; idempotent.
+func (r *Repo) RecordOutcome(ctx context.Context, sessionID, seekerID, listenerID uuid.UUID, engaged bool, durationSec *int, mode string) error {
+	_, err := r.pool.Exec(ctx,
+		`INSERT INTO outcomes (session_id, seeker_id, listener_id, engaged, duration_sec, mode)
+		 VALUES ($1,$2,$3,$4,$5,$6)
+		 ON CONFLICT (session_id) DO UPDATE
+		   SET engaged=EXCLUDED.engaged, duration_sec=EXCLUDED.duration_sec`,
+		sessionID, seekerID, listenerID, engaged, durationSec, mode)
+	if err != nil {
+		return fmt.Errorf("repo: record outcome: %w", err)
+	}
+	return nil
+}
+
+// MergeFeedbackOutcome folds a seeker's feedback (helped / would-reconnect /
+// resolved) into the session's outcome row.
+func (r *Repo) MergeFeedbackOutcome(ctx context.Context, sessionID uuid.UUID, helped, wouldReconnect, resolved bool) error {
+	_, err := r.pool.Exec(ctx,
+		`UPDATE outcomes SET helped=$2, would_reconnect=$3, resolved=$4 WHERE session_id=$1`,
+		sessionID, helped, wouldReconnect, resolved)
+	return err
+}
+
+// IncrementOffered / IncrementAccepted track a listener's acceptance rate
+// (reliability) — a no-op for accounts without a listeners row.
+func (r *Repo) IncrementOffered(ctx context.Context, listenerID uuid.UUID) error {
+	_, err := r.pool.Exec(ctx,
+		`UPDATE listeners SET offered_count = offered_count + 1, updated_at = now() WHERE account_id = $1`, listenerID)
+	return err
+}
+
+func (r *Repo) IncrementAccepted(ctx context.Context, listenerID uuid.UUID) error {
+	_, err := r.pool.Exec(ctx,
+		`UPDATE listeners SET accepted_count = accepted_count + 1, updated_at = now() WHERE account_id = $1`, listenerID)
+	return err
+}
+
+// AffinityListeners returns the set of listener ids a seeker would reconnect with
+// (from past outcomes) — used to boost relationship continuity in ranking.
+func (r *Repo) AffinityListeners(ctx context.Context, seekerID uuid.UUID) (map[uuid.UUID]bool, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT DISTINCT listener_id FROM outcomes WHERE seeker_id=$1 AND would_reconnect=true`, seekerID)
+	if err != nil {
+		return nil, fmt.Errorf("repo: affinity: %w", err)
+	}
+	defer rows.Close()
+	set := map[uuid.UUID]bool{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		set[id] = true
+	}
+	return set, rows.Err()
 }
 
 // RecomputeListenerRating refreshes a listener's aggregate rating from all the

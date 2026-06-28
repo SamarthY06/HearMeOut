@@ -4,6 +4,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -12,12 +14,14 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/hearmeout/hearmeout/services/server/internal/admin"
+	"github.com/hearmeout/hearmeout/services/server/internal/aicompanion"
 	"github.com/hearmeout/hearmeout/services/server/internal/auth"
 	"github.com/hearmeout/hearmeout/services/server/internal/calls"
 	"github.com/hearmeout/hearmeout/services/server/internal/chatlog"
 	hmocrypto "github.com/hearmeout/hearmeout/services/server/internal/crypto"
 	"github.com/hearmeout/hearmeout/services/server/internal/devices"
 	"github.com/hearmeout/hearmeout/services/server/internal/discovery"
+	"github.com/hearmeout/hearmeout/services/server/internal/payments"
 	"github.com/hearmeout/hearmeout/services/server/internal/platform/cache"
 	"github.com/hearmeout/hearmeout/services/server/internal/platform/config"
 	"github.com/hearmeout/hearmeout/services/server/internal/platform/db"
@@ -25,13 +29,18 @@ import (
 	"github.com/hearmeout/hearmeout/services/server/internal/platform/httpserver"
 	"github.com/hearmeout/hearmeout/services/server/internal/platform/objectstore"
 	"github.com/hearmeout/hearmeout/services/server/internal/platform/observability"
+	"github.com/hearmeout/hearmeout/services/server/internal/platform/queue"
 	"github.com/hearmeout/hearmeout/services/server/internal/profile"
 	"github.com/hearmeout/hearmeout/services/server/internal/push"
 	"github.com/hearmeout/hearmeout/services/server/internal/realtime"
+	"github.com/hearmeout/hearmeout/services/server/internal/reports"
 	"github.com/hearmeout/hearmeout/services/server/internal/safety"
+	"github.com/hearmeout/hearmeout/services/server/internal/schedule"
 	"github.com/hearmeout/hearmeout/services/server/internal/session"
 	"github.com/hearmeout/hearmeout/services/server/internal/transcript"
 	"github.com/hearmeout/hearmeout/services/server/internal/verification"
+	"github.com/hearmeout/hearmeout/services/server/internal/waitlist"
+	"github.com/hearmeout/hearmeout/services/server/internal/wallet"
 )
 
 func main() {
@@ -99,8 +108,11 @@ func main() {
 		logger.Warn("object storage DISABLED (no S3_ENDPOINT) - selfie verification upload unavailable")
 	}
 
-	// Account-level identity verification. Auto-verify outside production so
-	// local testing is not blocked; the gate still exercises the full path.
+	// Asymmetric verification:
+	//   LISTENERS (go online) -> strong identity verification (selfie/liveness +
+	//   social), reviewed in the admin plane. verifyGate enforces it.
+	//   SEEKERS (search/browse) -> light "phone + email" (keeps anonymity).
+	//   emailGate enforces a confirmed email.
 	verificationRepo := verification.NewRepo(pool.Pool)
 	verifyGate := verification.RequireVerified(verificationRepo)
 	var verificationStore verification.Store
@@ -108,6 +120,10 @@ func main() {
 		verificationStore = selfieStore
 	}
 	verificationHandler := verification.NewHandler(verificationRepo, verificationStore, authMW, cfg.Env != "prod")
+
+	emailSvc := verification.NewEmailService(pool.Pool, rdb.Client, logger, verification.MockEmailSender{Log: logger}, cfg.Env != "prod")
+	emailHandler := verification.NewEmailHandler(emailSvc, authMW)
+	emailGate := verification.RequireEmail(emailSvc)
 
 	// Conversation encryption at rest. Empty key disables encryption (dev only);
 	// config.validate() requires it outside dev.
@@ -120,29 +136,74 @@ func main() {
 		logger.Warn("conversation encryption DISABLED (no CONVERSATION_ENCRYPTION_KEY) - dev only")
 	}
 
-	// Safety scanner: OpenAI when a key is present, else the rule-based fallback.
+	// Safety scanner provider. "local" = self-hosted analysis service (private,
+	// no third-party API), falling back to rules if it's unreachable. Otherwise
+	// OpenAI when a key is present, else the rule-based fallback.
 	var safetyScanner safety.Scanner
-	if cfg.OpenAIAPIKey != "" {
+	switch {
+	case cfg.SafetyProvider == "local":
+		safetyScanner = safety.NewLocalScanner(cfg.AnalysisURL, cfg.AnalysisIngestToken, safety.NewRuleScanner(), logger, time.Duration(cfg.AnalysisTimeoutSec)*time.Second)
+		logger.Info("safety scanner", "provider", "local", "url", cfg.AnalysisURL)
+	case cfg.SafetyProvider == "openai" || (cfg.SafetyProvider == "" && cfg.OpenAIAPIKey != ""):
 		safetyScanner = safety.NewOpenAIScanner(cfg.OpenAIAPIKey, cfg.OpenAIModel)
 		logger.Info("safety scanner", "provider", "openai", "model", cfg.OpenAIModel)
-	} else {
+	default:
 		safetyScanner = safety.NewRuleScanner()
-		logger.Warn("safety scanner using RULE FALLBACK (no OPENAI_API_KEY) - dev only")
+		logger.Warn("safety scanner using RULE FALLBACK - dev only")
 	}
 	safetyRepo := safety.NewRepo(pool.Pool)
 
 	sessionRepo := session.NewRepo(pool.Pool)
 	matcher := session.NewMatcher(rdb.Client)
+	matcher.SetPresenceTTL(int64(cfg.PresenceTTLSec))
 	sessionSvc := session.NewService(sessionRepo, matcher, profileRepo, ev)
-	sessionHandler := session.NewHandler(sessionSvc, authMW, verifyGate, profileRepo)
+	sessionHandler := session.NewHandler(sessionSvc, authMW, verifyGate, emailGate, profileRepo)
+	// Wallet escrow: hold the session fee at request, settle to the listener on
+	// end, release on no-match/cancel.
+	walletRepo := wallet.NewRepo(pool.Pool)
+	payoutHandler := wallet.NewPayoutHandler(walletRepo, authMW)
+	go runWeeklyPayoutWorker(ctx, walletRepo, logger)
+	sessionSvc.SetEscrow(walletRepo, int64(cfg.SessionFeePaise))
+	sessionSvc.SetGhostWindow(time.Duration(cfg.GhostWindowSec) * time.Second)
+
+	// Waitlist: gates the seek action (listening is never gated). Inert unless
+	// WAITLIST_ENABLED. The admission worker promotes the queue to maintain capacity.
+	waitlistSvc := waitlist.NewService(waitlist.NewRepo(pool.Pool), cfg.WaitlistEnabled)
+	sessionSvc.SetAdmission(waitlistSvc)
+	if cfg.WaitlistEnabled {
+		go runAdmissionWorker(ctx, waitlistSvc, logger)
+	}
+	// Razorpay top-ups: order creation (when keys are set) + a signature-verified
+	// webhook that credits the wallet.
+	var rzpClient *payments.Client
+	if cfg.RazorpayKeyID != "" && cfg.RazorpayKeySecret != "" {
+		rzpClient = payments.NewClient(cfg.RazorpayKeyID, cfg.RazorpayKeySecret, cfg.RazorpayBaseURL)
+	}
+	paymentsHandler := payments.NewHandler(payments.NewRepo(pool.Pool), rzpClient, walletRepo, cfg.RazorpayWebhookSec, authMW)
 	// Background dispatch sweeper: reassign timed-out offers and fail requests
 	// that exhaust their deadline.
 	go sessionSvc.RunSweeper(context.Background(), 3*time.Second)
 
+	// Scheduling: agree a future time, then a worker prompts both parties to
+	// connect via the normal reconnect flow at that time (push deferred to FCM).
+	scheduleSvc := schedule.NewService(schedule.NewRepo(pool.Pool), ev, nil)
+	scheduleHandler := schedule.NewHandler(scheduleSvc, authMW)
+	go scheduleSvc.RunWorker(context.Background(), 20*time.Second)
+
+	// Reports + blocks: user safety reporting; blocks are excluded from matching.
+	reportsSvc := reports.NewService(reports.NewRepo(pool.Pool), sessionRepo)
+	reportsHandler := reports.NewHandler(reportsSvc, authMW)
+	sessionSvc.SetBlockLookup(reportsSvc)
+
+	// AI companion: speech-to-speech fallback (metered per-minute from the wallet).
+	// The LiveKit agent (services/agent) joins the room as the AI participant.
+	aiSvc := aicompanion.NewService(walletRepo, sessionRepo, cfg.AIEnabled, int64(cfg.AIRatePaisePerMin))
+	aiHandler := aicompanion.NewHandler(aiSvc, authMW)
+
 	// Auto-verify new listeners outside production for easy testing.
 	profileHandler := profile.NewHandler(profileRepo, authMW, cfg.Env != "prod")
 
-	discoveryHandler := discovery.NewHandler(discovery.NewRepo(pool.Pool), matcher, authMW, verifyGate, true)
+	discoveryHandler := discovery.NewHandler(discovery.NewRepo(pool.Pool), matcher, authMW, emailGate, true)
 
 	membership := realtime.MembershipFunc(func(ctx context.Context, id uuid.UUID) (uuid.UUID, uuid.UUID, error) {
 		s, err := sessionRepo.Get(ctx, id)
@@ -154,9 +215,10 @@ func main() {
 		}
 		return s.SeekerID, s.ListenerID, nil
 	})
+	chatStore := realtime.NewChatStore(rdb.Client)
 	realtimeSvc := realtime.NewService(
 		realtime.NewTokenMinter(cfg.CentrifugoTokenHMAC),
-		realtime.NewChatStore(rdb.Client),
+		chatStore,
 		ev,
 		membership,
 	)
@@ -165,6 +227,27 @@ func main() {
 	chatRepo := chatlog.NewRepo(pool.Pool, sealer)
 	realtimeSvc.SetPersister(chatlog.NewSink(chatRepo, safetyRepo))
 	realtimeSvc.SetSafety(safetyScanner, sessionSvc, logger)
+	realtimeSvc.SetEngagement(sessionSvc)
+	// Two-tier moderation: Tier-1 PII redaction stays synchronous on the chat hot
+	// path; the slow semantic scan runs off it via a Redis-Streams-backed worker
+	// pool that scales horizontally and survives load/back-pressure.
+	// MinIdle must exceed the max scan time (LLM on CPU can take tens of seconds)
+	// so a slow-but-alive scan is never reclaimed and run twice (handlers aren't
+	// idempotent — double terminate/flag/notice). 3x the analysis timeout.
+	modMinIdle := time.Duration(cfg.AnalysisTimeoutSec*3) * time.Second
+	modQueue := queue.New(rdb.Client, "moderation:chat", "moderators", &queue.Options{Batch: 32, MinIdle: modMinIdle})
+	asyncMod := realtime.NewAsyncModerator(modQueue, safetyScanner, sessionSvc, ev, safetyRepo, logger)
+	// Give the scanner recent conversation context (last 10 msgs) so it catches
+	// intent/PII that spans messages.
+	asyncMod.SetHistory(func(ctx context.Context, sessionID, excludeID uuid.UUID) []string {
+		return chatStore.RecentBodies(ctx, sessionID, excludeID, 10)
+	})
+	realtimeSvc.SetAsyncModeration(asyncMod)
+	for i := 0; i < cfg.ModerationWorkers; i++ {
+		go func(n int) {
+			_ = asyncMod.Run(context.Background(), fmt.Sprintf("mod-%d", n))
+		}(i)
+	}
 	realtimeHandler := realtime.NewHandler(realtimeSvc, authMW)
 
 	callLookup := calls.SessionLookupFunc(func(ctx context.Context, id uuid.UUID) (calls.SessionInfo, error) {
@@ -208,11 +291,21 @@ func main() {
 	)
 	callsHandler := calls.NewHandler(callsSvc, authMW)
 	callTelemetry := calls.NewTelemetry(callLookup, rdb.Client, metrics, authMW)
+	callTelemetry.SetEngagement(sessionSvc)
 
 	// Analysis plane: persist call transcripts + moderate them (same scanner as
 	// chat). The Python analysis worker posts segments to the internal ingest API.
 	transcriptRepo := transcript.NewRepo(pool.Pool, sealer)
 	transcriptSvc := transcript.NewService(transcriptRepo, safetyScanner, safetyRepo, ev, sessionSvc)
+	// Move transcript moderation off the ingest path too, onto its own worker pool
+	// so the analysis plane's POSTs stay fast under call load.
+	transcriptModQueue := queue.New(rdb.Client, "moderation:transcript", "transcript-mods", &queue.Options{Batch: 32, MinIdle: modMinIdle})
+	transcriptSvc.SetAsyncModeration(transcriptModQueue)
+	for i := 0; i < cfg.ModerationWorkers; i++ {
+		go func(n int) {
+			_ = transcriptModQueue.Run(context.Background(), fmt.Sprintf("tmod-%d", n), transcriptSvc.HandleModerationJob)
+		}(i)
+	}
 	transcriptHandler := transcript.NewHandler(transcriptSvc, cfg.AnalysisIngestToken)
 	if cfg.AnalysisIngestToken != "" {
 		logger.Info("transcription ingest enabled")
@@ -238,6 +331,7 @@ func main() {
 		Logger:          logger,
 		Metrics:         metrics,
 		ShutdownTimeout: cfg.ShutdownTimeout,
+		RateLimiter:     httpserver.NewRateLimiter(rdb.Client, cfg.RateLimitPerMin, cfg.RateLimitAuthPerMin, cfg.TrustProxy),
 		ReadinessChecks: map[string]httpserver.ReadinessCheck{
 			"postgres": pool.HealthCheck,
 			"redis":    rdb.HealthCheck,
@@ -247,6 +341,8 @@ func main() {
 			sessionHandler.RegisterRoutes(mux)
 			profileHandler.RegisterRoutes(mux)
 			verificationHandler.RegisterRoutes(mux)
+			emailHandler.RegisterRoutes(mux)
+			payoutHandler.RegisterRoutes(mux)
 			discoveryHandler.RegisterRoutes(mux)
 			realtimeHandler.RegisterRoutes(mux)
 			callsHandler.RegisterRoutes(mux)
@@ -254,6 +350,12 @@ func main() {
 			devicesHandler.RegisterRoutes(mux)
 			adminHandler.RegisterRoutes(mux)
 			transcriptHandler.RegisterRoutes(mux)
+			wallet.NewHandler(walletRepo, authMW, cfg.DevEndpoints).RegisterRoutes(mux)
+			paymentsHandler.RegisterRoutes(mux)
+			waitlist.NewHandler(waitlistSvc, authMW).RegisterRoutes(mux)
+			scheduleHandler.RegisterRoutes(mux)
+			reportsHandler.RegisterRoutes(mux)
+			aiHandler.RegisterRoutes(mux)
 		},
 	})
 
@@ -262,4 +364,55 @@ func main() {
 		os.Exit(1)
 	}
 	logger.Info("server stopped cleanly")
+}
+
+// runAdmissionWorker periodically promotes the waitlist to keep the active-seeker
+// pool at capacity until ctx is cancelled.
+// runWeeklyPayoutWorker batches payouts for listeners on the weekly cadence.
+// Ticks daily and runs the batch ~weekly (the batch itself only pays listeners
+// with a positive balance + UPI set). The actual bank transfer (RazorpayX) is
+// fulfilled from the pending payout records in Phase B.
+func runWeeklyPayoutWorker(ctx context.Context, repo *wallet.Repo, logger *slog.Logger) {
+	t := time.NewTicker(24 * time.Hour)
+	defer t.Stop()
+	day := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			day++
+			if day%7 != 0 {
+				continue // run the batch once a week
+			}
+			n, err := repo.RunWeeklyPayouts(ctx)
+			if err != nil {
+				logger.Warn("weekly payout batch failed", "err", err)
+				continue
+			}
+			if n > 0 {
+				logger.Info("weekly payouts queued", "count", n)
+			}
+		}
+	}
+}
+
+func runAdmissionWorker(ctx context.Context, svc *waitlist.Service, logger *slog.Logger) {
+	t := time.NewTicker(10 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			admitted, err := svc.AutoAdmitTick(ctx)
+			if err != nil {
+				logger.Warn("admission tick failed", "err", err)
+				continue
+			}
+			if len(admitted) > 0 {
+				logger.Info("waitlist admitted", "count", len(admitted))
+			}
+		}
+	}
 }

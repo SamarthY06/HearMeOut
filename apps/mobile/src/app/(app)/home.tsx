@@ -1,6 +1,9 @@
 import { useRouter } from 'expo-router';
+import * as ImagePicker from 'expo-image-picker';
+import * as FileSystem from 'expo-file-system';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Alert, AppState, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Button';
 import { Screen } from '@/components/Screen';
 import { SegmentedControl } from '@/components/SegmentedControl';
@@ -9,7 +12,8 @@ import { Txt } from '@/components/Text';
 import { api, ApiRequestError } from '@/lib/api';
 import { TOPICS } from '@/lib/options';
 import { realtime } from '@/lib/realtime';
-import { isSessionOffered, type GenderPref, type Role, type SessionMode, type SessionOfferedEvent } from '@/lib/types';
+import { useT } from '@/lib/i18n';
+import { isScheduleConnect, isSessionOffered, type GenderPref, type Role, type SessionMode, type SessionOfferedEvent } from '@/lib/types';
 import { useAuth } from '@/store/auth';
 import { colors, font, radius, spacing } from '@/theme';
 
@@ -24,14 +28,16 @@ const GENDER_PREFS: { value: GenderPref; label: string }[] = [
 
 export default function HomeScreen() {
   const [mode, setMode] = useState<Role>('seeker');
+  const { t } = useT();
+  useScheduleConnect();
   return (
-    <Screen>
+    <Screen gradient>
       <Header />
       <View style={styles.modeSwitch}>
         <SegmentedControl<Role>
           segments={[
-            { value: 'seeker', label: 'Hear me, please.' },
-            { value: 'listener', label: "I'm listening." },
+            { value: 'seeker', label: t('home.seekerTab') },
+            { value: 'listener', label: t('home.listenerTab') },
           ]}
           value={mode}
           onChange={setMode}
@@ -42,17 +48,65 @@ export default function HomeScreen() {
   );
 }
 
+// useScheduleConnect listens for the scheduler's due-time prompt. When a
+// scheduled session comes due, the seeker is offered a one-tap reconnect with
+// the pinned listener (reusing the normal preferred-listener flow); the listener
+// is nudged to come online and accept.
+function useScheduleConnect() {
+  const account = useAuth((s) => s.account);
+  const router = useRouter();
+  useEffect(() => {
+    if (!account?.id) return;
+    const channel = `user:${account.id}`;
+    let active = true;
+    (async () => {
+      await realtime.connect();
+      if (!active) return;
+      realtime.subscribe(channel, (data) => {
+        if (!isScheduleConnect(data)) return;
+        const iAmSeeker = data.seekerId === account.id;
+        if (iAmSeeker) {
+          Alert.alert('Time to talk', 'Your scheduled session is ready.', [
+            { text: 'Later', style: 'cancel' },
+            {
+              text: 'Reconnect',
+              onPress: async () => {
+                try {
+                  const res = await api.requestSession(data.mode, { preferredListenerId: data.listenerId });
+                  router.push({ pathname: '/(app)/searching', params: { requestId: res.request_id, mode: data.mode } });
+                } catch {
+                  Alert.alert('They are not online yet', 'Try again in a moment.');
+                }
+              },
+            },
+          ]);
+        } else {
+          Alert.alert('Scheduled session', 'Someone you scheduled with is ready — go online to connect.');
+        }
+      });
+    })();
+    return () => {
+      active = false;
+      realtime.unsubscribe(channel);
+    };
+  }, [account?.id, router]);
+}
+
 function Header() {
   const account = useAuth((s) => s.account);
   const logout = useAuth((s) => s.logout);
   const router = useRouter();
   return (
     <View style={styles.header}>
-      <View>
-        <Txt variant="muted">You are</Txt>
-        <Txt variant="heading">{account?.alias ?? 'Anonymous'}</Txt>
+      <View style={styles.headerLeft}>
+        <Avatar name={account?.alias ?? 'You'} size={46} />
+        <View>
+          <Txt variant="muted">You are</Txt>
+          <Txt variant="heading">{account?.alias ?? 'Anonymous'}</Txt>
+        </View>
       </View>
       <Pressable
+        hitSlop={10}
         onPress={() => {
           void logout();
           router.replace('/(auth)/phone');
@@ -66,30 +120,34 @@ function Header() {
 
 function SeekerPane() {
   const router = useRouter();
+  const { t } = useT();
   // When set, the intake sheet is open for this mode.
   const [intakeMode, setIntakeMode] = useState<SessionMode | null>(null);
 
   return (
     <>
       <View style={styles.body}>
-        <Txt variant="title">How are you feeling?</Txt>
+        <Txt style={styles.bigTitle}>{t('home.feeling')}</Txt>
         <Txt variant="muted" style={styles.lead}>
-          Tell us a little, and we&apos;ll find you a kind listener - anonymously.
+          {t('home.lead')}
         </Txt>
 
         <View style={styles.actions}>
-          <Button label="Quick match - chat" onPress={() => setIntakeMode('chat')} />
-          <Button label="Quick match - call" variant="secondary" onPress={() => setIntakeMode('call')} />
-          <Button label="Browse listeners" variant="ghost" onPress={() => router.push('/(app)/browse')} />
+          <Button label={t('home.quickChat')} onPress={() => setIntakeMode('chat')} />
+          <Button label={t('home.quickCall')} variant="secondary" onPress={() => setIntakeMode('call')} />
+          <Button label={t('home.browse')} variant="ghost" onPress={() => router.push('/(app)/browse')} />
         </View>
       </View>
 
       <View style={styles.footerLinks}>
         <Pressable onPress={() => router.push('/(app)/connections')}>
-          <Txt variant="muted">Your people</Txt>
+          <Txt variant="muted">{t('home.yourPeople')}</Txt>
+        </Pressable>
+        <Pressable onPress={() => router.push('/(app)/wallet')}>
+          <Txt variant="muted">{t('home.wallet')}</Txt>
         </Pressable>
         <Pressable onPress={() => router.push('/(app)/preferences')}>
-          <Txt variant="muted">Preferences</Txt>
+          <Txt variant="muted">{t('home.preferences')}</Txt>
         </Pressable>
       </View>
 
@@ -124,8 +182,42 @@ function IntakeSheet({ mode, onClose }: { mode: SessionMode; onClose: () => void
         params: { requestId: res.request_id, mode },
       });
     } catch (e) {
+      if (e instanceof ApiRequestError && e.code === 'waitlisted') {
+        onClose();
+        router.push('/(app)/waitlist');
+        return;
+      }
+      if (e instanceof ApiRequestError && e.code === 'insufficient_balance') {
+        onClose();
+        router.push('/(app)/wallet');
+        return;
+      }
       if (e instanceof ApiRequestError && e.code === 'no_listeners') {
-        Alert.alert('No one is free right now', 'Please try again in a little while.');
+        // Offer the AI companion as the no-human-free fallback (if enabled).
+        let aiEnabled = false;
+        try {
+          aiEnabled = (await api.aiConfig()).enabled;
+        } catch {
+          /* treat as unavailable */
+        }
+        if (aiEnabled) {
+          Alert.alert(
+            'No one is free right now',
+            'Would you like to talk to our AI companion in the meantime?',
+            [
+              { text: 'Not now', style: 'cancel' },
+              {
+                text: 'Talk to AI',
+                onPress: () => {
+                  onClose();
+                  router.push('/(app)/ai-session');
+                },
+              },
+            ],
+          );
+        } else {
+          Alert.alert('No one is free right now', 'Please try again in a little while.');
+        }
       } else {
         Alert.alert('Could not start', e instanceof Error ? e.message : 'Try again');
       }
@@ -190,39 +282,102 @@ function ListenerPane() {
   return <ListenerAvailable />;
 }
 
+// Max liveness video size accepted client-side (server caps at 12MB too).
+const MAX_VIDEO_BYTES = 10 * 1024 * 1024;
+
 function ListenerSetup() {
   const refreshAccount = useAuth((s) => s.refreshAccount);
   const [bio, setBio] = useState('');
+  const [social, setSocial] = useState('');
+  const [video, setVideo] = useState<{ uri: string; mime: 'video/mp4' | 'video/quicktime' } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const become = async () => {
+  // Record a short, low-res liveness video (proves a real, present person — a
+  // downloaded photo can't pass this). Capped in length + size so storage and
+  // upload stay small.
+  const recordVideo = async () => {
+    try {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Camera needed', 'Allow camera access to record your verification video.');
+        return;
+      }
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['videos'],
+        videoMaxDuration: 6,
+        cameraType: ImagePicker.CameraType.front,
+        quality: 0.5,
+      });
+      if (result.canceled || !result.assets[0]) return;
+      const uri = result.assets[0].uri;
+      const info = await FileSystem.getInfoAsync(uri);
+      if (info.exists && typeof info.size === 'number' && info.size > MAX_VIDEO_BYTES) {
+        Alert.alert('Video too large', 'Please record a shorter clip (a few seconds).');
+        return;
+      }
+      setVideo({ uri, mime: uri.toLowerCase().endsWith('.mov') ? 'video/quicktime' : 'video/mp4' });
+    } catch (e) {
+      Alert.alert('Could not record', e instanceof Error ? e.message : 'Try again');
+    }
+  };
+
+  const apply = async () => {
+    if (social.trim().length < 3 || !video) {
+      Alert.alert('Almost there', 'Add your social profile and record the short verification video.');
+      return;
+    }
     setBusy(true);
     try {
       await api.becomeListener(bio.trim());
+      const { status } = await api.submitLiveness(video.uri, video.mime, social.trim());
       await refreshAccount();
+      if (status !== 'verified') {
+        Alert.alert(
+          'Submitted for review',
+          "Thanks! Our team verifies listeners to keep people safe. You'll be able to go online once you're approved.",
+        );
+      }
     } catch (e) {
-      Alert.alert('Could not set up', e instanceof Error ? e.message : 'Try again');
+      Alert.alert('Could not submit', e instanceof ApiRequestError ? e.message : 'Try again');
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <View style={styles.body}>
+    <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
       <Txt variant="title">Become a listener</Txt>
       <Txt variant="muted" style={styles.lead}>
-        Offer a kind, anonymous ear to people who need to talk. Write a short note so seekers know
-        what to expect.
+        Listeners are verified so the space stays genuine and safe. Add a short bio, your social
+        profile, and a quick selfie video. You stay anonymous to seekers — verification is private.
       </Txt>
       <TextField
         label="Short bio"
         value={bio}
         onChangeText={setBio}
-        placeholder="I&apos;m here to listen, no judgment."
+        placeholder="I'm here to listen, no judgment."
         maxLength={160}
       />
-      <Button label="Start listening" onPress={become} loading={busy} style={styles.actions} />
-    </View>
+      <TextField
+        label="Social profile (Instagram / LinkedIn link or @handle)"
+        value={social}
+        onChangeText={setSocial}
+        placeholder="@yourhandle or profile link"
+        autoCapitalize="none"
+      />
+      <Button
+        label={video ? '✓ Video recorded — re-record' : 'Record a 5-second verification video'}
+        variant={video ? 'ghost' : 'secondary'}
+        onPress={recordVideo}
+      />
+      <Button
+        label="Apply to listen"
+        onPress={apply}
+        loading={busy}
+        disabled={social.trim().length < 3 || !video}
+        style={styles.actions}
+      />
+    </ScrollView>
   );
 }
 
@@ -294,6 +449,34 @@ function ListenerAvailable() {
     };
   }, [online]);
 
+  // Presence heartbeat: while online + foregrounded, ping every 15s so the server
+  // knows we're alive. Backgrounding stops the beats -> the server drops us within
+  // the presence TTL (so seekers never match a dead listener). If presence lapsed
+  // (e.g. long background), go back offline so the user re-announces.
+  useEffect(() => {
+    if (!online) return;
+    let stop = false;
+    const beat = async () => {
+      if (stop || AppState.currentState !== 'active') return;
+      try {
+        const r = await api.heartbeat();
+        if (!r.available) setOnline(false);
+      } catch {
+        /* transient; next beat retries */
+      }
+    };
+    const id = setInterval(beat, 15000);
+    void beat();
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') void beat();
+    });
+    return () => {
+      stop = true;
+      clearInterval(id);
+      sub.remove();
+    };
+  }, [online]);
+
   const toggle = async (value: boolean) => {
     setBusy(true);
     try {
@@ -360,6 +543,9 @@ function ListenerAvailable() {
       </View>
 
       <View style={styles.footerLinks}>
+        <Pressable onPress={() => router.push('/(app)/earnings')}>
+          <Txt variant="muted">Earnings</Txt>
+        </Pressable>
         <Pressable onPress={() => router.push('/(app)/preferences')}>
           <Txt variant="muted">Preferences</Txt>
         </Pressable>
@@ -410,6 +596,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: spacing.md,
   },
+  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  bigTitle: { fontSize: font.display, lineHeight: 42, fontWeight: '800', color: colors.text },
   modeSwitch: { paddingBottom: spacing.sm },
   body: { flex: 1, justifyContent: 'center', gap: spacing.md },
   lead: { lineHeight: 22 },

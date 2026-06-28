@@ -62,6 +62,24 @@ services:
       dockerfile: services/server/Dockerfile
     environment:
       ENV: dev
+      DEV_ENDPOINTS_ENABLED: "true"
+      SESSION_FEE_PAISE: "5000"
+      # Waitlist gating is off by default; the dedicated waitlist e2e flips it on
+      # via the host env (WAITLIST_ENABLED=true docker compose up -d server).
+      WAITLIST_ENABLED: "${WAITLIST_ENABLED:-false}"
+      RAZORPAY_WEBHOOK_SECRET: "whsec_dev"
+      # Razorpay test keys come from the gitignored .env (compose substitutes them).
+      RAZORPAY_KEY_ID: "${RAZORPAY_KEY_ID:-}"
+      RAZORPAY_KEY_SECRET: "${RAZORPAY_KEY_SECRET:-}"
+      # Rate limits (per IP per min). Defaults match prod; raise for load testing.
+      RATE_LIMIT_PER_MIN: "${RATE_LIMIT_PER_MIN:-120}"
+      RATE_LIMIT_AUTH_PER_MIN: "${RATE_LIMIT_AUTH_PER_MIN:-20}"
+      # Engage-or-ghost window (sec). Lower it for ghost e2e tests.
+      SESSION_GHOST_WINDOW_SEC: "${SESSION_GHOST_WINDOW_SEC:-45}"
+      # AI companion (speech-to-speech fallback). Off by default; enable for AI e2e.
+      AI_ENABLED: "${AI_ENABLED:-false}"
+      AI_RATE_PAISE_PER_MIN: "${AI_RATE_PAISE_PER_MIN:-1000}"
+      AI_MODEL: "${AI_MODEL:-gpt-realtime-mini}"
       HTTP_ADDR: ":8080"
       DATABASE_URL: postgres://hmo:hmo@postgres:5432/hearmeout?sslmode=disable
       REDIS_ADDR: redis:6379
@@ -74,8 +92,14 @@ services:
       ADMIN_JWT_KEY: devadminkey
       ADMIN_BOOTSTRAP_USER: admin
       ADMIN_BOOTSTRAP_PASSWORD: changeme
-      # Analysis plane: shared token the transcription worker uses for ingest.
+      # Analysis plane: shared token the transcription worker uses for ingest +
+      # the URL the server calls for self-hosted moderation.
       ANALYSIS_INGEST_TOKEN: devanalysistoken
+      ANALYSIS_URL: http://analysis:8090
+      ANALYSIS_TIMEOUT_SEC: "45"
+      # Safety provider: "local" (self-hosted analysis service, private), "openai",
+      # or empty (auto). Overridable from the host for the local-moderation e2e.
+      SAFETY_PROVIDER: ${SAFETY_PROVIDER:-}
       # AI safety: OpenAI key is read from the root .env file (gitignored, never
       # committed). When empty the server falls back to the rule-based scanner.
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -114,12 +138,36 @@ services:
       LIVEKIT_API_KEY: devkey
       LIVEKIT_API_SECRET: devsecret0000000000000000000000000000
       STT_ENGINE: mock # set to 'whisper' (and install requirements-whisper.txt) for real audio
+      # Self-hosted moderation: mock | llm. The real engines
+      # use a Redis verdict cache + an OpenAI-compatible LLM endpoint (swap Ollama
+      # for vLLM/llama.cpp in prod).
+      MODERATION_ENGINE: ${MODERATION_ENGINE:-mock}
+      REDIS_URL: redis://redis:6379
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434}
+      LLM_MODEL: ${LLM_MODEL:-qwen2.5:3b-instruct}
+      # Fallback to a small cloud model (gpt-5.4-nano) when the self-hosted
+      # primary fails/times out under load. Key from root .env (gitignored).
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      FALLBACK_LLM_MODEL: ${FALLBACK_LLM_MODEL:-gpt-5.4-nano}
     ports: ["8090:8090"]
     depends_on:
       server:
         condition: service_started
       livekit:
         condition: service_started
+      redis:
+        condition: service_healthy
+
+  # Local LLM serving (OpenAI-compatible) for semantic moderation + AI companion.
+  # Pull the model once: docker exec hearmeout-ollama-1 ollama pull qwen2.5:3b-instruct
+  # Swap for vLLM (continuous batching) on the prod VM for higher throughput.
+  ollama:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-1}  # dev/laptop=1; raise on the prod VM
+      OLLAMA_KEEP_ALIVE: 30m
+    ports: ["11434:11434"]
+    volumes: ["ollama:/root/.ollama"]
 
   prometheus:
     image: prom/prometheus
@@ -136,3 +184,4 @@ services:
 volumes:
   pgdata:
   miniodata:
+  ollama:

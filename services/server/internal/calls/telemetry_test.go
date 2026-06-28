@@ -31,6 +31,41 @@ func (f *fakeMetrics) IncICE(ok bool) {
 }
 func (f *fakeMetrics) IncNonRelay() { f.nonRelay++ }
 
+type fakeEngager struct{ calls [][2]uuid.UUID }
+
+func (f *fakeEngager) MarkEngaged(_ context.Context, sessionID, accountID uuid.UUID) {
+	f.calls = append(f.calls, [2]uuid.UUID{sessionID, accountID})
+}
+
+// A connected call must mark the LISTENER engaged (not whoever reported it), so
+// the listener_id-guarded MarkEngaged actually flips engagement.
+func TestTelemetry_MarksEngagementOnConnect(t *testing.T) {
+	rdb := testRedis(t)
+	seeker, listener := uuid.New(), uuid.New()
+	eng := &fakeEngager{}
+	tel := NewTelemetry(lookupOf(SessionInfo{Seeker: seeker, Listener: listener, Mode: "call", Status: "active"}, nil), rdb, &fakeMetrics{}, nil)
+	tel.SetEngagement(eng)
+	ctx := context.Background()
+	sid := uuid.New()
+
+	// The seeker reports a connected call -> engagement is marked for the LISTENER.
+	if err := tel.Record(ctx, sid, seeker, CallStats{IceState: "connected"}); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if len(eng.calls) != 1 || eng.calls[0] != [2]uuid.UUID{sid, listener} {
+		t.Fatalf("engage calls = %v, want one call (sid, listener)", eng.calls)
+	}
+
+	// A still-connecting report must NOT mark engagement.
+	eng.calls = nil
+	if err := tel.Record(ctx, sid, seeker, CallStats{IceState: "checking"}); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if len(eng.calls) != 0 {
+		t.Errorf("non-connected state should not engage, got %v", eng.calls)
+	}
+}
+
 func testRedis(t *testing.T) *redis.Client {
 	t.Helper()
 	addr := os.Getenv("HMO_TEST_REDIS_ADDR")

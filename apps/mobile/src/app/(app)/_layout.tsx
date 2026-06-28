@@ -21,17 +21,11 @@ export default function AppLayout() {
   if (hydrated && tokens && account && !account.onboarded) {
     return <Redirect href="/(onboard)/wizard" />;
   }
-  // Everyone must pass identity verification before browsing or connecting.
-  if (
-    hydrated &&
-    tokens &&
-    account &&
-    account.onboarded &&
-    account.verification_status !== 'verified' &&
-    !onCrisis
-  ) {
-    return <Redirect href="/(onboard)/pending" />;
-  }
+  // Seekers enter the app once onboarded (the wizard confirms their email — the
+  // light "phone + email" gate). Strong identity verification (selfie/liveness +
+  // social) is required only to BECOME A LISTENER and go online; that's enforced
+  // server-side on the availability endpoint and surfaced in the listener flow.
+  void onCrisis;
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }} />
   );

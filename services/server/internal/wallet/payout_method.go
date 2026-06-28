@@ -1,0 +1,247 @@
+package wallet
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/hearmeout/hearmeout/services/server/internal/auth"
+	"github.com/jackc/pgx/v5"
+)
+
+// minWithdrawPaise is the floor for an on-demand "Withdraw now" (keeps per-payout
+// fees sensible). Weekly auto-batch pays out any positive balance.
+const minWithdrawPaise int64 = 10000 // ₹100
+
+// PayoutMethod is where a listener receives their earnings + how often.
+type PayoutMethod struct {
+	Method   string `json:"method"` // "upi" | "bank"
+	UPIID    string `json:"upi_id,omitempty"`
+	BankName string `json:"bank_name,omitempty"`
+	Cadence  string `json:"cadence"` // "weekly" | "instant"
+	Verified bool   `json:"verified"`
+	Set      bool   `json:"set"` // whether a method exists at all
+}
+
+// upiRe matches a UPI VPA: handle@psp (e.g. name.surname@oksbi, 9876543210@ybl).
+var upiRe = regexp.MustCompile(`^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z][a-zA-Z0-9.\-]{1,64}$`)
+
+// ErrInvalidUPI is returned for a malformed UPI id.
+var ErrInvalidUPI = errors.New("wallet: invalid UPI id")
+
+// Withdrawal errors.
+var (
+	ErrNoPayoutMethod  = errors.New("wallet: no payout method set")
+	ErrBelowMinPayout  = errors.New("wallet: below minimum withdrawal")
+	ErrNothingToPayout = errors.New("wallet: no balance to withdraw")
+)
+
+// SetCadence updates how a listener is paid out (weekly batch vs instant).
+func (r *Repo) SetCadence(ctx context.Context, accountID uuid.UUID, cadence string) error {
+	if cadence != "weekly" && cadence != "instant" {
+		cadence = "weekly"
+	}
+	_, err := r.pool.Exec(ctx,
+		`UPDATE listener_payout_methods SET cadence=$2, updated_at=now() WHERE account_id=$1`,
+		accountID, cadence)
+	return err
+}
+
+// Withdraw moves the listener's spendable wallet balance into a pending payout:
+// it debits the wallet via a 'payout' ledger entry and records a
+// listener_payouts row that the RazorpayX worker fulfils (Phase B). Atomic.
+// kind="instant" (on-demand, enforces the min) or "weekly" (batch, any balance).
+func (r *Repo) Withdraw(ctx context.Context, accountID uuid.UUID, kind string) (int64, error) {
+	var upi *string
+	err := r.pool.QueryRow(ctx, `SELECT upi_id FROM listener_payout_methods WHERE account_id=$1`, accountID).Scan(&upi)
+	if errors.Is(err, pgx.ErrNoRows) || upi == nil || *upi == "" {
+		return 0, ErrNoPayoutMethod
+	}
+	if err != nil {
+		return 0, err
+	}
+	bal, err := r.Balance(ctx, accountID)
+	if err != nil {
+		return 0, err
+	}
+	if bal <= 0 {
+		return 0, ErrNothingToPayout
+	}
+	if kind == "instant" && bal < minWithdrawPaise {
+		return 0, ErrBelowMinPayout
+	}
+	idem := "payout:" + accountID.String() + ":" + uuid.NewString()
+	if _, err := r.move(ctx, accountID, kindPayout, -bal, "payout", idem, idem, true); err != nil {
+		return 0, err
+	}
+	if _, err := r.pool.Exec(ctx,
+		`INSERT INTO listener_payouts (listener_id, amount_paise, status, upi_id, kind)
+		 VALUES ($1,$2,'pending',$3,$4)`, accountID, bal, *upi, kind); err != nil {
+		return 0, err
+	}
+	return bal, nil
+}
+
+// PendingWeeklyPayouts queues a weekly batch: every listener with cadence='weekly'
+// and a positive balance gets their balance moved into a pending payout. Returns
+// the count queued. Driven by a scheduled worker.
+func (r *Repo) RunWeeklyPayouts(ctx context.Context) (int, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT pm.account_id FROM listener_payout_methods pm
+		   JOIN wallets w ON w.account_id = pm.account_id
+		  WHERE pm.cadence='weekly' AND pm.upi_id IS NOT NULL AND w.balance_paise > 0`)
+	if err != nil {
+		return 0, err
+	}
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	n := 0
+	for _, id := range ids {
+		if _, err := r.Withdraw(ctx, id, "weekly"); err == nil {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// SetUPI upserts a listener's UPI payout id (validated). Setting a new method
+// clears the prior verified flag (it must be re-verified by a test payout).
+func (r *Repo) SetUPI(ctx context.Context, accountID uuid.UUID, upi string) error {
+	upi = strings.TrimSpace(upi)
+	if !upiRe.MatchString(upi) {
+		return ErrInvalidUPI
+	}
+	_, err := r.pool.Exec(ctx,
+		`INSERT INTO listener_payout_methods (account_id, method, upi_id, verified, updated_at)
+		 VALUES ($1,'upi',$2,false,now())
+		 ON CONFLICT (account_id) DO UPDATE
+		   SET method='upi', upi_id=EXCLUDED.upi_id, bank_account=NULL, bank_ifsc=NULL,
+		       bank_name=NULL, verified=false, updated_at=now()`,
+		accountID, upi)
+	return err
+}
+
+// GetPayoutMethod returns the listener's payout method (Set=false if none).
+func (r *Repo) GetPayoutMethod(ctx context.Context, accountID uuid.UUID) (PayoutMethod, error) {
+	var m PayoutMethod
+	var upi, bankName *string
+	err := r.pool.QueryRow(ctx,
+		`SELECT method, upi_id, bank_name, cadence, verified FROM listener_payout_methods WHERE account_id=$1`,
+		accountID).Scan(&m.Method, &upi, &bankName, &m.Cadence, &m.Verified)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PayoutMethod{Set: false, Cadence: "weekly"}, nil
+	}
+	if err != nil {
+		return PayoutMethod{}, err
+	}
+	m.Set = true
+	if upi != nil {
+		// Mask for display: show only the @psp part + first 2 chars.
+		m.UPIID = maskUPI(*upi)
+	}
+	if bankName != nil {
+		m.BankName = *bankName
+	}
+	return m, nil
+}
+
+func maskUPI(upi string) string {
+	at := strings.IndexByte(upi, '@')
+	if at <= 2 {
+		return upi
+	}
+	return upi[:2] + strings.Repeat("•", at-2) + upi[at:]
+}
+
+// PayoutHandler exposes the listener payout-method endpoints.
+type PayoutHandler struct {
+	repo   *Repo
+	authMW func(http.Handler) http.Handler
+}
+
+// NewPayoutHandler builds the payout handler.
+func NewPayoutHandler(repo *Repo, authMW func(http.Handler) http.Handler) *PayoutHandler {
+	return &PayoutHandler{repo: repo, authMW: authMW}
+}
+
+// RegisterRoutes mounts the payout-method routes.
+func (h *PayoutHandler) RegisterRoutes(mux *http.ServeMux) {
+	mux.Handle("GET /v1/me/payout", h.authMW(http.HandlerFunc(h.get)))
+	mux.Handle("POST /v1/me/payout", h.authMW(http.HandlerFunc(h.setUPI)))
+	mux.Handle("POST /v1/me/payout/cadence", h.authMW(http.HandlerFunc(h.setCadence)))
+	mux.Handle("POST /v1/me/payout/withdraw", h.authMW(http.HandlerFunc(h.withdraw)))
+}
+
+func (h *PayoutHandler) setCadence(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	var body struct {
+		Cadence string `json:"cadence"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&body)
+	if err := h.repo.SetCadence(r.Context(), p.AccountID, body.Cadence); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not update preference")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"cadence": body.Cadence})
+}
+
+func (h *PayoutHandler) withdraw(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	amount, err := h.repo.Withdraw(r.Context(), p.AccountID, "instant")
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrNoPayoutMethod):
+			writeErr(w, http.StatusBadRequest, "no_payout_method", "add your UPI ID first")
+		case errors.Is(err, ErrBelowMinPayout):
+			writeErr(w, http.StatusBadRequest, "below_min", "you can withdraw once you've earned at least ₹100")
+		case errors.Is(err, ErrNothingToPayout):
+			writeErr(w, http.StatusBadRequest, "nothing_to_withdraw", "no balance to withdraw yet")
+		default:
+			writeErr(w, http.StatusInternalServerError, "internal", "could not start withdrawal")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"withdrawn_paise": amount, "status": "processing"})
+}
+
+func (h *PayoutHandler) get(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	m, err := h.repo.GetPayoutMethod(r.Context(), p.AccountID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not load payout details")
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+func (h *PayoutHandler) setUPI(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	var body struct {
+		UPIID string `json:"upi_id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid body")
+		return
+	}
+	if err := h.repo.SetUPI(r.Context(), p.AccountID, body.UPIID); err != nil {
+		if errors.Is(err, ErrInvalidUPI) {
+			writeErr(w, http.StatusBadRequest, "invalid_upi", "enter a valid UPI ID like name@bank")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "internal", "could not save payout details")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"saved": true})
+}

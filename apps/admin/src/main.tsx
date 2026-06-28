@@ -9,6 +9,7 @@ import { Sessions } from './pages/Sessions';
 import { SessionDetail } from './pages/SessionDetail';
 import { Verifications } from './pages/Verifications';
 import { Flags } from './pages/Flags';
+import { Reports } from './pages/Reports';
 import { Audit } from './pages/Audit';
 import { Settings } from './pages/Settings';
 import './styles.css';
@@ -27,6 +28,7 @@ const router = createBrowserRouter([
       { path: 'sessions', element: <Sessions /> },
       { path: 'sessions/:id', element: <SessionDetail /> },
       { path: 'flags', element: <Flags /> },
+      { path: 'reports', element: <Reports /> },
       { path: 'verifications', element: <Verifications /> },
       { path: 'audit', element: <Audit /> },
       { path: 'settings', element: <Settings /> },

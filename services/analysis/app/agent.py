@@ -19,7 +19,10 @@ import time
 
 from fastapi import FastAPI, Request, Response
 
+from fastapi import HTTPException
+
 from . import config
+from . import moderation as mod_mod
 from . import stt as stt_mod
 from .ingest import IngestClient
 
@@ -28,6 +31,17 @@ log = logging.getLogger("analysis.agent")
 
 cfg = config.load()
 app = FastAPI(title="Hear Me Out Analysis Agent")
+
+# Self-hosted moderation engine (mock | presidio | llm), built lazily on first use
+# so the heavy engines load only when selected.
+_moderator: mod_mod.ModerationEngine | None = None
+
+
+def _get_moderator() -> mod_mod.ModerationEngine:
+    global _moderator
+    if _moderator is None:
+        _moderator = mod_mod.build(cfg.moderation_engine)
+    return _moderator
 
 # Rooms we're already transcribing (avoid duplicate joiners).
 _active_rooms: set[str] = set()
@@ -39,7 +53,39 @@ _TARGET_SR = 16000
 
 @app.get("/healthz")
 def healthz() -> dict[str, str]:
-    return {"status": "ok", "stt": cfg.stt_engine, "control_plane": cfg.control_plane_url}
+    return {
+        "status": "ok",
+        "stt": cfg.stt_engine,
+        "moderation": cfg.moderation_engine,
+        "control_plane": cfg.control_plane_url,
+    }
+
+
+@app.post("/moderate")
+async def moderate(request: Request) -> dict:
+    """Classify one piece of text in our own infra and return a verdict.
+
+    Authenticated by the shared analysis-plane token (same as ingest). The Go
+    server's safety.LocalScanner calls this; the response matches safety.Verdict.
+    """
+    if cfg.ingest_token:
+        got = request.headers.get("Authorization", "").removeprefix("Bearer ")
+        if got != cfg.ingest_token:
+            raise HTTPException(status_code=401, detail="invalid service token")
+    body = await request.json()
+    text = (body or {}).get("text", "")
+    lang = (body or {}).get("lang")
+    # Recent conversation window (oldest first) so the model catches intent / PII
+    # that spans messages. Strings only; bounded defensively.
+    context = [c for c in (body or {}).get("context", []) if isinstance(c, str)][-50:]
+    if not isinstance(text, str) or not text.strip():
+        raise HTTPException(status_code=400, detail="text required")
+    # scan() is blocking (the LLM HTTP call). Offload it to a thread so it never
+    # blocks the event loop — that's what lets one worker serve many concurrent
+    # /moderate requests. (The LLM serialises inference per its parallelism; the
+    # queue + replicas absorb the rest.)
+    verdict = await asyncio.to_thread(_get_moderator().scan, text, context, lang)
+    return verdict.to_dict()
 
 
 @app.post("/webhooks/livekit")
@@ -104,7 +150,10 @@ async def _read_audio(track, participant, session_id, engine, client, started) -
     from livekit import rtc
     import numpy as np
 
-    stream = rtc.AudioStream(track)
+    # Request 16 kHz mono — LiveKit resamples in the SDK (tracks are 48 kHz by
+    # default), so frames arrive at exactly the rate Whisper wants and the window
+    # math below is correct.
+    stream = rtc.AudioStream(track, sample_rate=_TARGET_SR, num_channels=1)
     buf: list = []
     samples_buffered = 0
     async for ev in stream:

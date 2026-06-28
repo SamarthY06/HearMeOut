@@ -1,4 +1,11 @@
-import { StyleSheet, Text, TextInput, View, type KeyboardTypeOptions } from 'react-native';
+import {
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type KeyboardTypeOptions,
+  type TextInputProps,
+} from 'react-native';
 import { colors, font, radius, spacing } from '@/theme';
 
 interface Props {
@@ -10,6 +17,8 @@ interface Props {
   maxLength?: number;
   autoFocus?: boolean;
   multiline?: boolean;
+  autoCapitalize?: TextInputProps['autoCapitalize'];
+  editable?: boolean;
 }
 
 export function TextField({
@@ -21,12 +30,14 @@ export function TextField({
   maxLength,
   autoFocus,
   multiline,
+  autoCapitalize,
+  editable = true,
 }: Props) {
   return (
     <View style={styles.wrap}>
       {label ? <Text style={styles.label}>{label}</Text> : null}
       <TextInput
-        style={[styles.input, multiline && styles.multiline]}
+        style={[styles.input, multiline && styles.multiline, !editable && styles.disabled]}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
@@ -35,6 +46,8 @@ export function TextField({
         maxLength={maxLength}
         autoFocus={autoFocus}
         multiline={multiline}
+        autoCapitalize={autoCapitalize}
+        editable={editable}
         textAlignVertical={multiline ? 'top' : 'center'}
         selectionColor={colors.primary}
       />
@@ -56,4 +69,5 @@ const styles = StyleSheet.create({
     fontSize: font.body,
   },
   multiline: { height: 110, paddingTop: spacing.md, paddingBottom: spacing.md },
+  disabled: { opacity: 0.6 },
 });

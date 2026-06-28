@@ -88,8 +88,9 @@ func NewOpenAIScanner(apiKey, model string) *OpenAIScanner {
 }
 
 // Scan classifies text. It runs the free moderation pass and the structured
-// classifier, then merges them under the shared policy guardrail.
-func (s *OpenAIScanner) Scan(ctx context.Context, text string) (Verdict, error) {
+// classifier, then merges them under the shared policy guardrail. History is
+// accepted for interface parity; the OpenAI path classifies single messages.
+func (s *OpenAIScanner) Scan(ctx context.Context, text string, _ []string) (Verdict, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return Allowed(), nil
@@ -99,7 +100,7 @@ func (s *OpenAIScanner) Scan(ctx context.Context, text string) (Verdict, error) 
 	if err != nil {
 		// Fail safe: degrade to the rule scanner so we still catch the obvious
 		// stuff, and report the error for logging/alerting.
-		fb, _ := s.fallback.Scan(ctx, text)
+		fb, _ := s.fallback.Scan(ctx, text, nil)
 		return fb, err
 	}
 

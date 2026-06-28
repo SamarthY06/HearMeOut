@@ -7,7 +7,7 @@ import (
 )
 
 func TestRuleScanner_Benign(t *testing.T) {
-	v, err := NewRuleScanner().Scan(context.Background(), "thanks for listening, i feel a bit better")
+	v, err := NewRuleScanner().Scan(context.Background(), "thanks for listening, i feel a bit better", nil)
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
@@ -17,7 +17,7 @@ func TestRuleScanner_Benign(t *testing.T) {
 }
 
 func TestRuleScanner_SelfHarmIsCrisis(t *testing.T) {
-	v, _ := NewRuleScanner().Scan(context.Background(), "i want to kill myself")
+	v, _ := NewRuleScanner().Scan(context.Background(), "i want to kill myself", nil)
 	if v.Action != ActionCrisis {
 		t.Errorf("self-harm action = %q, want crisis", v.Action)
 	}
@@ -28,7 +28,7 @@ func TestRuleScanner_SelfHarmIsCrisis(t *testing.T) {
 }
 
 func TestRuleScanner_ContactRedacts(t *testing.T) {
-	v, _ := NewRuleScanner().Scan(context.Background(), "call me on 9876543210 later")
+	v, _ := NewRuleScanner().Scan(context.Background(), "call me on 9876543210 later", nil)
 	if v.Action != ActionRedact {
 		t.Fatalf("contact action = %q, want redact", v.Action)
 	}
@@ -38,7 +38,7 @@ func TestRuleScanner_ContactRedacts(t *testing.T) {
 }
 
 func TestRuleScanner_ScamHighTerminates(t *testing.T) {
-	v, _ := NewRuleScanner().Scan(context.Background(), "send money to my upi account number now")
+	v, _ := NewRuleScanner().Scan(context.Background(), "send money to my upi account number now", nil)
 	if v.Action != ActionTerminate {
 		t.Errorf("high-severity scam action = %q, want terminate", v.Action)
 	}

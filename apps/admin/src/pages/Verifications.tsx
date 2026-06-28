@@ -47,12 +47,19 @@ export function Verifications() {
               </div>
             </div>
             {v.selfie_url ? (
-              <a href={v.selfie_url} target="_blank" rel="noreferrer" className="selfie-link">
-                <img className="selfie" src={v.selfie_url} alt={`${v.alias} selfie`} />
-              </a>
+              v.doc_type === 'video_selfie' ? (
+                <video className="selfie" src={v.selfie_url} controls playsInline />
+              ) : (
+                <a href={v.selfie_url} target="_blank" rel="noreferrer" className="selfie-link">
+                  <img className="selfie" src={v.selfie_url} alt={`${v.alias} selfie`} />
+                </a>
+              )
             ) : (
-              <div className="selfie selfie-missing">No selfie on file</div>
+              <div className="selfie selfie-missing">No {v.doc_type === 'video_selfie' ? 'video' : 'selfie'} on file</div>
             )}
+            {v.social_handle ? (
+              <p className="muted small">Social: <strong>{v.social_handle}</strong></p>
+            ) : null}
             {v.about ? <p className="bio">{v.about}</p> : null}
             {v.bio ? <p className="muted small">{v.bio}</p> : null}
             <div className="muted xsmall">submitted {new Date(v.created_at).toLocaleString()}</div>

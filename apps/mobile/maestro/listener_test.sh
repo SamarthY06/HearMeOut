@@ -25,6 +25,12 @@ LHEX=$(hexof "$LISTENER_PHONE"); SHEX=$(hexof "$SEEKER_PHONE")
 echo "===== HearMeOut LISTENER-side E2E ====="
 echo "Emulator (listener): $LISTENER_PHONE   Seeker bot: $SEEKER_PHONE"
 
+if [ "${REUSE_EMULATOR:-0}" = "1" ]; then
+  echo "==> REUSE_EMULATOR=1: using the running (visible) emulator + installed app."
+  EMU_PID=""; adb start-server 2>/dev/null
+  [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')" = "1" ] || { echo "no running emulator"; exit 1; }
+  adb shell pm grant com.hearmeout.app android.permission.RECORD_AUDIO 2>/dev/null || true
+else
 echo "==> Cleaning emulators..."; pkill -9 -f "qemu-system-aarch64" 2>/dev/null || true; adb kill-server 2>/dev/null || true; sleep 2
 echo "==> Starting emulator..."
 emulator -avd hmo_test -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -no-metrics 2>/tmp/emu_out.log &
@@ -37,6 +43,7 @@ done
 
 echo "==> Installing APK..."; adb uninstall com.hearmeout.app 2>/dev/null || true; adb install -r "$APK_PATH"
 adb shell pm grant com.hearmeout.app android.permission.RECORD_AUDIO 2>/dev/null || true
+fi
 
 echo "==> Seeding selfie image..."
 SELFIE_SRC="/tmp/hmo_seed_selfie.jpg"; SELFIE_PNG="$REPO_DIR/apps/mobile/assets/images/icon.png"
@@ -56,9 +63,12 @@ docker exec "$RD" redis-cli FLUSHDB >/dev/null
 
 echo "==> Pre-creating the seeker bot (verified seeker)..."
 docker exec -i "$PG" psql -U hmo -d hearmeout -v ON_ERROR_STOP=1 >/dev/null <<SQL
-WITH acct AS (INSERT INTO accounts (phone_hash, role, verification_status) VALUES (decode('$SHEX','hex'), 'seeker', 'verified') RETURNING id)
+WITH acct AS (INSERT INTO accounts (phone_hash, role, verification_status, email, email_verified) VALUES (decode('$SHEX','hex'), 'seeker', 'verified', 'seeker-bot@test.app', true) RETURNING id)
 INSERT INTO profiles (account_id, alias, gender, languages, topics, onboarded)
 SELECT id, 'SeekerBot', 'male'::gender_type, ARRAY['English'], ARRAY['Stress'], true FROM acct;
+INSERT INTO wallets(account_id, balance_paise)
+SELECT id, 100000 FROM accounts WHERE phone_hash=decode('$SHEX','hex')
+ON CONFLICT (account_id) DO UPDATE SET balance_paise=100000;
 SQL
 
 # The emulator user is pre-onboarded + verified but NOT yet a listener, so the
@@ -104,7 +114,8 @@ API_BASE="http://localhost:8080" SEEKER_PHONE="$SEEKER_PHONE" HMAC_SECRET="$HMAC
   node "$SCRIPT_DIR/seeker_bot.mjs" >/tmp/hmo_seeker.log 2>&1 &
 BOT_PID=$!
 
-echo "==> Launching app..."; adb shell pm clear com.hearmeout.app 2>/dev/null || true; sleep 1
+echo "==> Launching app..."; adb shell pm clear com.hearmeout.app 2>/dev/null || true
+adb shell pm grant com.hearmeout.app android.permission.RECORD_AUDIO 2>/dev/null || true; sleep 1
 adb shell am start -n com.hearmeout.app/.MainActivity 2>/dev/null || adb shell monkey -p com.hearmeout.app 1 2>/dev/null || true
 sleep 3
 

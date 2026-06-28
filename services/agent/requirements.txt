@@ -1,0 +1,5 @@
+# AI Companion agent — speech-to-speech via OpenAI Realtime over LiveKit.
+# Pinned loosely; lock on the VM. Validate there (needs OPENAI_API_KEY w/ Realtime).
+livekit-agents>=0.12
+livekit-plugins-openai>=0.10
+python-dotenv>=1.0

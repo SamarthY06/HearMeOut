@@ -105,6 +105,18 @@ export interface Flag {
   resolved: boolean;
   created_at: string;
 }
+
+export interface Report {
+  id: string;
+  session_id: string;
+  reporter_alias?: string | null;
+  reported_id?: string | null;
+  reported_alias?: string | null;
+  reason: string;
+  details: string;
+  status: string;
+  created_at: string;
+}
 export interface TranscriptSegment {
   id: string;
   session_id: string;
@@ -152,6 +164,8 @@ export interface Verification {
   is_listener?: boolean;
   status: string;
   selfie_url?: string;
+  doc_type?: string;       // 'selfie' | 'video_selfie'
+  social_handle?: string | null;
   created_at: string;
 }
 export interface AuditEntry {
@@ -176,6 +190,12 @@ export const api = {
   sessionDetail: (id: string) => req<SessionDetail>(`/v1/admin/sessions/${id}`),
   flags: (openOnly: boolean) => req<{ flags: Flag[] }>(`/v1/admin/flags${openOnly ? '?open=true' : ''}`),
   resolveFlag: (id: string) => req<{ status: string }>(`/v1/admin/flags/${id}/resolve`, { method: 'POST' }),
+  reports: (openOnly: boolean) => req<{ reports: Report[] }>(`/v1/admin/reports${openOnly ? '?open=true' : ''}`),
+  resolveReport: (id: string, status: string, resolution: string) =>
+    req<{ status: string }>(`/v1/admin/reports/${id}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({ status, resolution }),
+    }),
   verifications: () => req<{ verifications: Verification[] }>('/v1/admin/verifications'),
   verifyListener: (id: string) => req<{ status: string }>(`/v1/admin/listeners/${id}/verify`, { method: 'POST' }),
   rejectListener: (id: string) => req<{ status: string }>(`/v1/admin/listeners/${id}/reject`, { method: 'POST' }),

@@ -88,6 +88,14 @@ function findOffer(accountId) {
 async function main() {
   const { token, accountId } = await login();
   await api('/v1/listener/availability', { method: 'POST', token, body: { available: true } });
+  // Presence heartbeat: stay in the matching pool (the server prunes listeners
+  // that stop beating within PRESENCE_TTL_SEC). The 'presence_ghost' behavior
+  // deliberately stops beating to simulate a killed app.
+  if (BEHAVIOR !== 'presence_ghost') {
+    setInterval(() => {
+      api('/v1/listener/heartbeat', { method: 'POST', token }).catch(() => {});
+    }, 15000).unref?.();
+  }
   log(`available (behavior=${BEHAVIOR}), waiting for an offer...`);
 
   let session = null;
@@ -114,6 +122,13 @@ async function main() {
         const res = await api(`/v1/requests/${offer.id}/accept`, { method: 'POST', token });
         session = res.session;
         log('ACCEPTED -> session', session.id);
+        if (BEHAVIOR === 'ghost') {
+          // Accept but NEVER engage (no message, no call). The server's ghost
+          // sweeper should refund the seeker after the engage window.
+          log('GHOST: accepted but will not engage');
+          await sleep(120000);
+          return;
+        }
       } catch (e) {
         log('accept failed (will retry):', String(e));
       }

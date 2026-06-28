@@ -10,9 +10,13 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { BlurView } from 'expo-blur';
+import * as Haptics from 'expo-haptics';
 import { Screen } from '@/components/Screen';
 import { Txt } from '@/components/Text';
 import { QuickExit } from '@/components/QuickExit';
+import { ReportSheet } from '@/components/ReportSheet';
+import { AudioWaveform } from '@/components/AudioWaveform';
 import { api } from '@/lib/api';
 import { callManager } from '@/lib/call';
 import { realtime } from '@/lib/realtime';
@@ -20,6 +24,7 @@ import {
   isCallStarted,
   isSafetyNotice,
   isSessionTerminated,
+  isSessionGhosted,
   type ChatMessage,
   type SessionMode,
 } from '@/lib/types';
@@ -49,6 +54,7 @@ export default function SessionScreen() {
   const [muted, setMuted] = useState(false);
   const [peerOnCall, setPeerOnCall] = useState(false);
   const [ended, setEnded] = useState<EndedReason>(null);
+  const [reporting, setReporting] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const seenIds = useRef<Set<string>>(new Set());
@@ -96,6 +102,16 @@ export default function SessionScreen() {
         });
         if (userChannel) {
           realtime.subscribe(userChannel, (data) => {
+            if (isSessionGhosted(data)) {
+              if (data.sessionId === sessionId) {
+                Alert.alert(
+                  "Listener didn't respond",
+                  "You haven't been charged — let's find someone else.",
+                  [{ text: 'OK', onPress: () => router.replace('/(app)/home') }],
+                );
+              }
+              return;
+            }
             if (!isSafetyNotice(data)) return;
             if (data.type === 'safety.crisis') {
               router.push('/(app)/crisis');
@@ -210,6 +226,15 @@ export default function SessionScreen() {
               <Txt style={styles.callBtnLabel}>Call</Txt>
             </Pressable>
           )}
+          <Pressable
+            style={styles.menuBtn}
+            onPress={() => setReporting(true)}
+            hitSlop={10}
+            accessibilityLabel="Report"
+            testID="report-button"
+          >
+            <Txt style={styles.menuDots}>⋮</Txt>
+          </Pressable>
           <Pressable style={styles.endBtn} onPress={leave}>
             <Txt style={styles.endLabel}>End</Txt>
           </Pressable>
@@ -266,6 +291,8 @@ export default function SessionScreen() {
         </View>
       </KeyboardAvoidingView>
 
+      {/* Overlays render LAST so they sit on top of the chat input (z-order). */}
+      {reporting && <ReportSheet sessionId={sessionId} onClose={() => setReporting(false)} />}
       {ended && <EndedOverlay reported={ended.reported} onClose={() => router.replace('/(app)/home')} />}
       {feedbackOpen && !ended && (
         <FeedbackOverlay peer={peer} onSubmit={submitFeedback} onSkip={() => router.replace('/(app)/home')} />
@@ -364,26 +391,37 @@ function CallBar({
   muted: boolean;
   onToggleMute: () => void;
 }) {
-  const label =
-    state === 'connected'
-      ? peerOnCall
-        ? 'On call'
-        : 'Connected'
-      : state === 'reconnecting'
-        ? 'Reconnecting...'
-        : state === 'ended'
-          ? 'Call ended'
-          : 'Connecting...';
+  const connected = state === 'connected';
+  const label = connected
+    ? peerOnCall
+      ? 'On call'
+      : 'Connected'
+    : state === 'reconnecting'
+      ? 'Reconnecting…'
+      : state === 'ended'
+        ? 'Call ended'
+        : 'Connecting…';
+  const toggle = () => {
+    Haptics.selectionAsync().catch(() => {});
+    onToggleMute();
+  };
   return (
-    <View style={styles.callBar}>
-      <View style={[styles.dot, state === 'connected' && styles.dotOn]} />
+    <BlurView intensity={28} tint="dark" style={styles.callBar}>
+      <View style={[styles.dot, connected && styles.dotOn]} />
       <Txt variant="body" style={styles.callLabel}>
         {label}
       </Txt>
-      <Pressable style={styles.muteBtn} onPress={onToggleMute} disabled={state !== 'connected'}>
-        <Txt style={styles.muteLabel}>{muted ? 'Unmute' : 'Mute'}</Txt>
+      {connected && <AudioWaveform active={!muted && peerOnCall} />}
+      <Pressable
+        style={[styles.muteBtn, muted && styles.muteBtnOn]}
+        onPress={toggle}
+        disabled={!connected}
+      >
+        <Txt style={[styles.muteLabel, muted && styles.muteLabelOn]}>
+          {muted ? 'Unmute' : 'Mute'}
+        </Txt>
       </Pressable>
-    </View>
+    </BlurView>
   );
 }
 
@@ -412,20 +450,24 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
   },
   endLabel: { color: colors.text, fontWeight: '700' },
+  menuBtn: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, justifyContent: 'center' },
+  menuDots: { color: colors.textMuted, fontSize: font.heading, fontWeight: '700' },
   callBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     marginHorizontal: spacing.lg,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.lg,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(38,49,79,0.45)',
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.borderSoft,
   },
-  dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.textMuted },
+  dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.textMuted },
   dotOn: { backgroundColor: colors.success },
-  callLabel: { flex: 1 },
+  callLabel: { flex: 1, fontWeight: '600' },
   muteBtn: {
     paddingVertical: spacing.xs,
     paddingHorizontal: spacing.md,
@@ -433,7 +475,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.primary,
   },
+  muteBtnOn: { backgroundColor: colors.primary, borderColor: colors.primary },
   muteLabel: { color: colors.primary, fontWeight: '700' },
+  muteLabelOn: { color: colors.bg },
   messages: { padding: spacing.lg, gap: spacing.sm, flexGrow: 1 },
   empty: { textAlign: 'center', marginTop: spacing.xxl, paddingHorizontal: spacing.lg },
   bubble: {

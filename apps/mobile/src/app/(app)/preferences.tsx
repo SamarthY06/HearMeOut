@@ -4,6 +4,8 @@ import { Alert, ScrollView, StyleSheet, View } from 'react-native';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Screen } from '@/components/Screen';
+import { SegmentedControl } from '@/components/SegmentedControl';
+import { useT, type Lang } from '@/lib/i18n';
 import { TextField } from '@/components/TextField';
 import { Txt } from '@/components/Text';
 import { api } from '@/lib/api';
@@ -18,6 +20,7 @@ function toggle(list: string[], item: string): string[] {
 
 export default function PreferencesScreen() {
   const router = useRouter();
+  const { lang, setLang } = useT();
   const refreshAccount = useAuth((s) => s.refreshAccount);
   const [name, setName] = useState('');
   const [gender, setGender] = useState<Gender | null>(null);
@@ -161,6 +164,16 @@ export default function PreferencesScreen() {
           />
         ))}
 
+        <Txt variant="heading" style={styles.langHeading}>Language / भाषा</Txt>
+        <SegmentedControl<Lang>
+          segments={[
+            { value: 'en', label: 'English' },
+            { value: 'hi', label: 'हिन्दी' },
+          ]}
+          value={lang}
+          onChange={setLang}
+        />
+
         <Button label="Save" onPress={save} loading={saving} style={styles.save} />
       </ScrollView>
     </Screen>
@@ -170,6 +183,7 @@ export default function PreferencesScreen() {
 const styles = StyleSheet.create({
   content: { gap: spacing.md, paddingVertical: spacing.lg },
   section: { fontWeight: '700', marginTop: spacing.md },
+  langHeading: { marginTop: spacing.lg },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   save: { marginTop: spacing.xl },
 });

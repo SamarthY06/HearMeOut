@@ -37,7 +37,7 @@ const (
 
 // Availability reports currently-available listener ids (Redis pool).
 type Availability interface {
-	AvailableIDs(ctx context.Context) (map[string]bool, error)
+	AvailableIDs(ctx context.Context, now int64) (map[string]bool, error)
 }
 
 // SelfieStore mints short-lived URLs the operator browser can use to view a
@@ -82,6 +82,56 @@ type Flag struct {
 	Snippet     string    `json:"snippet"`
 	Resolved    bool      `json:"resolved"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+// Report is a user-submitted safety report for the moderation queue.
+type Report struct {
+	ID            string    `json:"id"`
+	SessionID     string    `json:"session_id"`
+	ReporterAlias *string   `json:"reporter_alias,omitempty"`
+	ReportedID    *string   `json:"reported_id,omitempty"`
+	ReportedAlias *string   `json:"reported_alias,omitempty"`
+	Reason        string    `json:"reason"`
+	Details       string    `json:"details"`
+	Status        string    `json:"status"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+// Reports returns the user-report queue (open-first when openOnly).
+func (r *Repo) Reports(ctx context.Context, openOnly bool, limit int) ([]Report, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := r.pool.Query(ctx,
+		`SELECT rp.id, rp.session_id, pr.alias, rp.reported_id, pd.alias,
+		        rp.reason, COALESCE(rp.details,''), rp.status, rp.created_at
+		   FROM reports rp
+		   LEFT JOIN profiles pr ON pr.account_id = rp.reporter_id
+		   LEFT JOIN profiles pd ON pd.account_id = rp.reported_id
+		  WHERE ($1 = false OR rp.status = 'open')
+		  ORDER BY rp.created_at DESC
+		  LIMIT $2`, openOnly, limit)
+	if err != nil {
+		return nil, fmt.Errorf("admin: reports: %w", err)
+	}
+	defer rows.Close()
+	var out []Report
+	for rows.Next() {
+		var rp Report
+		if err := rows.Scan(&rp.ID, &rp.SessionID, &rp.ReporterAlias, &rp.ReportedID,
+			&rp.ReportedAlias, &rp.Reason, &rp.Details, &rp.Status, &rp.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, rp)
+	}
+	return out, rows.Err()
+}
+
+// ResolveReport sets a report's status (reviewing|resolved) + resolution note.
+func (r *Repo) ResolveReport(ctx context.Context, id, status, resolution string) error {
+	_, err := r.pool.Exec(ctx,
+		`UPDATE reports SET status=$2, resolution=$3 WHERE id=$1`, id, status, resolution)
+	return err
 }
 
 // SessionDetail is a full conversation view for auditing (chat + transcript +
@@ -229,7 +279,7 @@ func (r *Repo) Online(ctx context.Context) ([]OnlineUser, error) {
 	if r.avail == nil {
 		return []OnlineUser{}, nil
 	}
-	ids, err := r.avail.AvailableIDs(ctx)
+	ids, err := r.avail.AvailableIDs(ctx, time.Now().Unix())
 	if err != nil {
 		return nil, fmt.Errorf("admin: online ids: %w", err)
 	}
@@ -504,6 +554,8 @@ type VerificationRow struct {
 	IsListener bool      `json:"is_listener"`
 	Status     string    `json:"status"`
 	SelfieURL  string    `json:"selfie_url,omitempty"`
+	DocType    string    `json:"doc_type,omitempty"`      // selfie | video_selfie
+	Social     *string   `json:"social_handle,omitempty"` // listener genuineness signal
 	CreatedAt  time.Time `json:"created_at"`
 }
 
@@ -516,7 +568,7 @@ func (r *Repo) PendingVerifications(ctx context.Context, limit int) ([]Verificat
 	rows, err := r.pool.Query(ctx,
 		`SELECT DISTINCT ON (v.account_id)
 		        v.account_id, COALESCE(p.alias,''), p.gender, p.about, l.bio,
-		        (l.account_id IS NOT NULL) AS is_listener, v.doc_ref, v.created_at
+		        (l.account_id IS NOT NULL) AS is_listener, v.doc_ref, v.doc_type, v.social_handle, v.created_at
 		   FROM verifications v
 		   JOIN accounts a  ON a.id = v.account_id AND a.verification_status = 'pending'
 		   LEFT JOIN profiles  p ON p.account_id = v.account_id
@@ -537,7 +589,7 @@ func (r *Repo) PendingVerifications(ctx context.Context, limit int) ([]Verificat
 		var v VerificationRow
 		var id uuid.UUID
 		var docRef string
-		if err := rows.Scan(&id, &v.Alias, &v.Gender, &v.About, &v.Bio, &v.IsListener, &docRef, &v.CreatedAt); err != nil {
+		if err := rows.Scan(&id, &v.Alias, &v.Gender, &v.About, &v.Bio, &v.IsListener, &docRef, &v.DocType, &v.Social, &v.CreatedAt); err != nil {
 			return nil, fmt.Errorf("admin: scan verification: %w", err)
 		}
 		v.AccountID = id.String()
@@ -580,7 +632,7 @@ func (r *Repo) Stats(ctx context.Context) (Stats, error) {
 		return Stats{}, fmt.Errorf("admin: stats: %w", err)
 	}
 	if r.avail != nil {
-		if ids, aerr := r.avail.AvailableIDs(ctx); aerr == nil {
+		if ids, aerr := r.avail.AvailableIDs(ctx, time.Now().Unix()); aerr == nil {
 			s.OnlineListeners = len(ids)
 		}
 	}

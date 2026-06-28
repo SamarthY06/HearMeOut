@@ -2,6 +2,7 @@ package realtime
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -52,6 +53,32 @@ func (s *ChatStore) History(ctx context.Context, sessionID uuid.UUID, limit int)
 		out[i] = []byte(v)
 	}
 	return out, nil
+}
+
+// RecentBodies returns up to limit recent message bodies (oldest first) for a
+// session, excluding excludeID — the moderation context window so the scanner
+// can catch intent/PII that spans messages.
+func (s *ChatStore) RecentBodies(ctx context.Context, sessionID, excludeID uuid.UUID, limit int) []string {
+	raws, err := s.History(ctx, sessionID, limit+1)
+	if err != nil {
+		return nil
+	}
+	exclude := excludeID.String()
+	out := make([]string, 0, len(raws))
+	for _, r := range raws {
+		var m Message
+		if json.Unmarshal(r, &m) != nil {
+			continue
+		}
+		if m.ID == exclude || m.Body == "" {
+			continue
+		}
+		out = append(out, m.Body)
+	}
+	if len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out
 }
 
 // Clear deletes a session's chat history (called on session end + grace).

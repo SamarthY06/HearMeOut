@@ -42,6 +42,16 @@ echo "Bots:   ${BOTS:-<none>}"
 echo "Flow:   ${FLOW:-matching_flow.yaml}   PrecreateSeeker: ${PRECREATE_SEEKER:-1}"
 echo ""
 
+if [ "${REUSE_EMULATOR:-0}" = "1" ]; then
+  # ── Reuse an already-running (visible) emulator + its installed app ──
+  # Lets you WATCH the flow on a visible window. Skips kill/boot/install.
+  echo "==> REUSE_EMULATOR=1: using the running emulator (no boot/install)."
+  EMU_PID=""   # empty so the cleanup trap never kills the visible emulator
+  adb start-server 2>/dev/null
+  BOOT_VAL=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n' || true)
+  [ "$BOOT_VAL" = "1" ] || { echo "ERROR: no running emulator/device found"; exit 1; }
+  adb shell pm grant com.hearmeout.app android.permission.RECORD_AUDIO 2>/dev/null || true
+else
 # ── 1. Kill stale emulators ──────────────────────────────────────────
 echo "==> Cleaning up..."
 pkill -9 -f "qemu-system-aarch64" 2>/dev/null || true
@@ -68,6 +78,7 @@ echo "==> Installing APK..."
 adb uninstall com.hearmeout.app 2>/dev/null || true
 adb install -r "$APK_PATH"
 adb shell pm grant com.hearmeout.app android.permission.RECORD_AUDIO 2>/dev/null || true
+fi
 
 # ── 3b. Seed selfie image for onboarding ─────────────────────────────
 echo "==> Seeding selfie image..."
@@ -125,13 +136,59 @@ fi
 if [ "${PRECREATE_SEEKER:-1}" = "1" ]; then
 docker exec -i "$PG" psql -U hmo -d hearmeout -v ON_ERROR_STOP=1 >/dev/null <<SQL
 WITH acct AS (
-  INSERT INTO accounts (phone_hash, role, verification_status)
-  VALUES (decode('$SEEKER_HEX','hex'), 'seeker', 'verified') RETURNING id)
+  INSERT INTO accounts (phone_hash, role, verification_status, email, email_verified)
+  VALUES (decode('$SEEKER_HEX','hex'), 'seeker', 'verified', 'maestro-seeker@test.app', true) RETURNING id)
 INSERT INTO profiles (account_id, alias, gender, languages, topics, onboarded)
 SELECT id, 'MaestroSeeker', 'male'::gender_type, ARRAY['English'], ARRAY['Stress'], true FROM acct;
 SQL
 else
   echo "   (seeker will sign up via the app)"
+fi
+
+# Fund the seeker's wallet so the ₹50 paywall doesn't block matching flows.
+# Set FUND_SEEKER=0 to test the paywall / top-up UI itself.
+if [ "${FUND_SEEKER:-1}" = "1" ]; then
+  docker exec -i "$PG" psql -U hmo -d hearmeout >/dev/null 2>&1 -c \
+    "INSERT INTO wallets(account_id, balance_paise) SELECT id, 100000 FROM accounts WHERE phone_hash=decode('$SEEKER_HEX','hex') ON CONFLICT (account_id) DO UPDATE SET balance_paise=100000;" || true
+fi
+
+# ── Waitlist gating (WAITLIST_GATE=1): restart the server with the flag on,
+# start FULL (capacity 0) so the seeker is gated, then open capacity mid-flow so
+# the waitlist screen flips to admitted. Reverted on exit.
+if [ "${WAITLIST_GATE:-0}" = "1" ]; then
+  echo "==> Enabling waitlist gate (capacity 0)..."
+  ( cd "$REPO_DIR" && WAITLIST_ENABLED=true docker compose -f docker-compose.yml -f docker-compose.cloud.yml up -d --force-recreate server >/dev/null 2>&1 )
+  sleep 6
+  docker exec -i "$PG" psql -U hmo -d hearmeout >/dev/null 2>&1 -c \
+    "UPDATE admission_settings SET max_active_seekers=0 WHERE id; DELETE FROM waitlist WHERE account_id IN (SELECT id FROM accounts WHERE phone_hash=decode('$SEEKER_HEX','hex'));" || true
+  revert_waitlist() {
+    echo "==> Reverting waitlist gate..."
+    docker exec -i "$PG" psql -U hmo -d hearmeout >/dev/null 2>&1 -c "UPDATE admission_settings SET max_active_seekers=25 WHERE id;" || true
+    ( cd "$REPO_DIR" && docker compose -f docker-compose.yml -f docker-compose.cloud.yml up -d server >/dev/null 2>&1 )
+  }
+  trap revert_waitlist EXIT
+  # Open capacity EVENT-DRIVEN: wait until the seeker actually appears as PENDING
+  # on the waitlist (i.e. they hit the gate and the w01 screenshot is up), pause
+  # briefly, then open capacity so the screen polls into the admitted state. This
+  # avoids fragile time-coupling with emulator/flow speed.
+  (
+    for _ in $(seq 1 90); do
+      P=$(docker exec -i "$PG" psql -U hmo -d hearmeout -tA 2>/dev/null -c \
+        "SELECT 1 FROM waitlist w JOIN accounts a ON a.id=w.account_id \
+         WHERE a.phone_hash=decode('$SEEKER_HEX','hex') AND w.admitted_at IS NULL LIMIT 1;" | tr -d '[:space:]')
+      if [ "$P" = "1" ]; then
+        # Hold the gated state long enough for Maestro to assert "You're on the
+        # waitlist" + screenshot (its tap-settle is slow due to the orb animation)
+        # BEFORE we open capacity and the screen polls into "You're in".
+        echo "   [waitlist] seeker is pending — holding gated state, opening capacity in 30s"
+        sleep 30
+        docker exec -i "$PG" psql -U hmo -d hearmeout >/dev/null 2>&1 -c \
+          "UPDATE admission_settings SET max_active_seekers=25 WHERE id;"
+        break
+      fi
+      sleep 1
+    done
+  ) &
 fi
 
 # ── 6. Seeker OTP watcher + HTTP server (for Maestro) ────────────────
@@ -182,6 +239,9 @@ sleep 4
 # ── 8. Clear app data + launch ───────────────────────────────────────
 echo "==> Launching app..."
 adb shell pm clear com.hearmeout.app 2>/dev/null || true
+# pm clear revokes runtime grants — re-grant mic AFTER clearing so the call's
+# permission dialog never blocks the flow.
+adb shell pm grant com.hearmeout.app android.permission.RECORD_AUDIO 2>/dev/null || true
 sleep 1
 adb shell am start -n com.hearmeout.app/.MainActivity 2>/dev/null || \
   adb shell monkey -p com.hearmeout.app 1 2>/dev/null || true

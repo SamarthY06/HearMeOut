@@ -7,13 +7,38 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/hearmeout/hearmeout/services/server/internal/waitlist"
+	"github.com/hearmeout/hearmeout/services/server/internal/wallet"
 )
+
+// waitlistErr aliases the waitlist sentinel so Request can map it to ErrWaitlisted.
+var waitlistErr = waitlist.ErrWaitlisted
 
 // Domain errors.
 var (
-	ErrInvalidMode = errors.New("session: invalid mode")
-	ErrForbidden   = errors.New("session: not a participant")
+	ErrInvalidMode         = errors.New("session: invalid mode")
+	ErrForbidden           = errors.New("session: not a participant")
+	ErrInsufficientBalance = errors.New("session: insufficient wallet balance")
+	ErrWaitlisted          = errors.New("session: seeker is waitlisted")
 )
+
+// Admission gates the seek action behind a waitlist (implemented by
+// *waitlist.Service). Optional; nil disables gating. Admit is the skip-the-line
+// path used when an account starts listening.
+type Admission interface {
+	RequireAdmitted(ctx context.Context, accountID uuid.UUID) error
+	Admit(ctx context.Context, accountID uuid.UUID) error
+}
+
+// Escrow holds/settles/releases a seeker's session fee (implemented by
+// *wallet.Repo). Optional; nil disables payments (e.g. in tests / free mode).
+type Escrow interface {
+	Balance(ctx context.Context, accountID uuid.UUID) (int64, error)
+	Hold(ctx context.Context, seeker uuid.UUID, amount int64, refType, refID string) error
+	Rekey(ctx context.Context, fromType, fromID, toType, toID string) error
+	Settle(ctx context.Context, refType, refID string, listener uuid.UUID) error
+	Release(ctx context.Context, refType, refID string) error
+}
 
 // Result is a session plus the counterpart's alias for display.
 type Result struct {
@@ -43,12 +68,17 @@ type Publisher interface {
 // Service coordinates matching, the offer/accept dispatch loop, and session
 // persistence.
 type Service struct {
-	repo     *Repo
-	matcher  *Matcher
-	reqs     *reqStore
-	prefs    PreferenceLookup
-	notifier Publisher
-	now      func() time.Time
+	repo        *Repo
+	matcher     *Matcher
+	reqs        *reqStore
+	prefs       PreferenceLookup
+	notifier    Publisher
+	escrow      Escrow
+	fee         int64
+	admission   Admission
+	blocks      BlockLookup
+	ghostWindow time.Duration
+	now         func() time.Time
 }
 
 // NewService wires the session service. prefs and notifier may be nil.
@@ -63,6 +93,25 @@ func NewService(repo *Repo, matcher *Matcher, prefs PreferenceLookup, notifier P
 	}
 }
 
+// SetEscrow attaches wallet escrow + the per-session fee (paise). When set, a
+// seeker's fee is held at request, settled to the listener on resolve/end, and
+// released back on no-match / cancel.
+func (s *Service) SetEscrow(e Escrow, feePaise int64) {
+	s.escrow = e
+	s.fee = feePaise
+}
+
+// SetAdmission attaches waitlist gating for the seek action. nil = no gating.
+func (s *Service) SetAdmission(a Admission) { s.admission = a }
+
+// BlockLookup returns the set of accounts hidden from a user (blocks). Optional.
+type BlockLookup interface {
+	Blocked(ctx context.Context, accountID uuid.UUID) (map[uuid.UUID]bool, error)
+}
+
+// SetBlockLookup attaches block-aware matching (blocked listeners are excluded).
+func (s *Service) SetBlockLookup(b BlockLookup) { s.blocks = b }
+
 // SetAvailability toggles a listener's presence in the matching pool. When going
 // online their match attributes (languages, topics, gender, rating, experience)
 // are denormalised into Redis so seekers can be ranked without touching Postgres.
@@ -70,12 +119,23 @@ func (s *Service) SetAvailability(ctx context.Context, listenerID uuid.UUID, ava
 	if !available {
 		return s.matcher.SetUnavailable(ctx, listenerID)
 	}
+	// Listening is the skip-the-line path: going online admits you as a seeker too
+	// (dual-mode — a listener never waits to also seek). Best-effort.
+	if s.admission != nil {
+		_ = s.admission.Admit(ctx, listenerID)
+	}
 	var p Prefs
 	if s.prefs != nil {
 		langs, topics, gender, rating, sessions, _ := s.prefs.ListenerMatchInfo(ctx, listenerID)
 		p = Prefs{Langs: langs, Topics: topics, Gender: gender, Rating: rating, Sessions: sessions}
 	}
 	return s.matcher.SetAvailable(ctx, listenerID, p, s.now().Unix())
+}
+
+// Heartbeat refreshes a listener's presence. Returns whether they are still in
+// the pool (false => they lapsed/toggled off and should re-go-online).
+func (s *Service) Heartbeat(ctx context.Context, listenerID uuid.UUID) (bool, error) {
+	return s.matcher.Heartbeat(ctx, listenerID, s.now().Unix())
 }
 
 // Request starts a search: it ranks available listeners (or pins a preferred one
@@ -86,6 +146,28 @@ func (s *Service) SetAvailability(ctx context.Context, listenerID uuid.UUID, ava
 func (s *Service) Request(ctx context.Context, seekerID uuid.UUID, mode, genderPref string, topics []string, intent *string, preferred *uuid.UUID) (RequestResult, error) {
 	if mode != "chat" && mode != "call" {
 		return RequestResult{}, ErrInvalidMode
+	}
+
+	// Waitlist gate (seek-only; listening is never gated).
+	if s.admission != nil {
+		if err := s.admission.RequireAdmitted(ctx, seekerID); err != nil {
+			if errors.Is(err, waitlistErr) {
+				return RequestResult{}, ErrWaitlisted
+			}
+			return RequestResult{}, err
+		}
+	}
+
+	// Fail fast if the wallet can't cover the fee (so the user is told to top up
+	// even when no listener is free). The Hold below re-checks atomically.
+	if s.escrow != nil && s.fee > 0 {
+		bal, err := s.escrow.Balance(ctx, seekerID)
+		if err != nil {
+			return RequestResult{}, err
+		}
+		if bal < s.fee {
+			return RequestResult{}, ErrInsufficientBalance
+		}
 	}
 
 	var langs, profTopics []string
@@ -101,7 +183,7 @@ func (s *Service) Request(ctx context.Context, seekerID uuid.UUID, mode, genderP
 		if *preferred == seekerID {
 			return RequestResult{}, ErrNoListeners // can't talk to yourself
 		}
-		avail, err := s.matcher.IsAvailable(ctx, *preferred)
+		avail, err := s.matcher.IsAvailable(ctx, *preferred, s.now().Unix())
 		if err != nil {
 			return RequestResult{}, err
 		}
@@ -110,14 +192,21 @@ func (s *Service) Request(ctx context.Context, seekerID uuid.UUID, mode, genderP
 		}
 		order = []string{preferred.String()}
 	} else {
-		cands, err := s.matcher.Candidates(ctx, seekerID)
+		cands, err := s.matcher.Candidates(ctx, seekerID, s.now().Unix())
 		if err != nil {
 			return RequestResult{}, err
 		}
 		if len(cands) == 0 {
 			return RequestResult{}, ErrNoListeners
 		}
-		ranked := Rank(MatchRequest{Langs: langs, Topics: topics, GenderPref: genderPref, Exclude: seekerID}, cands, s.now().Unix(), s.now().UnixNano())
+		// Relationship continuity: boost listeners this seeker would reconnect with.
+		affinity, _ := s.repo.AffinityListeners(ctx, seekerID)
+		// Safety: never match a listener the seeker has blocked (or vice versa).
+		var blocked map[uuid.UUID]bool
+		if s.blocks != nil {
+			blocked, _ = s.blocks.Blocked(ctx, seekerID)
+		}
+		ranked := Rank(MatchRequest{Langs: langs, Topics: topics, GenderPref: genderPref, Exclude: seekerID, Affinity: affinity, Blocked: blocked}, cands, s.now().Unix(), s.now().UnixNano())
 		if len(ranked) == 0 {
 			return RequestResult{}, ErrNoListeners
 		}
@@ -147,7 +236,21 @@ func (s *Service) Request(ctx context.Context, seekerID uuid.UUID, mode, genderP
 		req.Intent = *intent
 	}
 
+	// Hold the session fee up front (skipped when no escrow is configured).
+	if s.escrow != nil && s.fee > 0 {
+		if err := s.escrow.Hold(ctx, seekerID, s.fee, "request", req.ID); err != nil {
+			if errors.Is(err, wallet.ErrInsufficient) {
+				return RequestResult{}, ErrInsufficientBalance
+			}
+			return RequestResult{}, err
+		}
+	}
+
 	if err := s.offerNext(ctx, req); err != nil {
+		// No listener could be reached — return the held fee to the seeker's wallet.
+		if s.escrow != nil && s.fee > 0 {
+			_ = s.escrow.Release(ctx, "request", req.ID)
+		}
 		return RequestResult{}, err
 	}
 	return RequestResult{RequestID: req.ID, Status: req.Status}, nil
@@ -163,7 +266,7 @@ func (s *Service) offerNext(ctx context.Context, req *matchReq) error {
 			req.Idx++
 			continue
 		}
-		if avail, _ := s.matcher.IsAvailable(ctx, lid); !avail {
+		if avail, _ := s.matcher.IsAvailable(ctx, lid, s.now().Unix()); !avail {
 			req.Idx++
 			continue
 		}
@@ -185,6 +288,7 @@ func (s *Service) offerNext(ctx context.Context, req *matchReq) error {
 			return err
 		}
 		s.reqs.markActive(ctx, req.ID)
+		_ = s.repo.IncrementOffered(ctx, lid) // reliability: acceptance-rate denominator
 		s.publishOffer(ctx, req, lid)
 		return nil
 	}
@@ -242,6 +346,13 @@ func (s *Service) Accept(ctx context.Context, listenerID uuid.UUID, requestID st
 	_ = s.reqs.save(ctx, req)
 	s.reqs.unmarkActive(ctx, req.ID)
 	_ = s.matcher.Release(ctx, listenerID, req.ID)
+	_ = s.repo.IncrementAccepted(ctx, listenerID) // reliability: acceptance-rate numerator
+
+	// Re-key the held fee from the request onto the live session so settlement
+	// can find it on resolve/end.
+	if s.escrow != nil && s.fee > 0 {
+		_ = s.escrow.Rekey(ctx, "request", req.ID, "session", sess.ID.String())
+	}
 
 	s.publishMatched(ctx, seekerID, sess, listenerAlias)
 
@@ -352,12 +463,20 @@ func (s *Service) Cancel(ctx context.Context, seekerID uuid.UUID, requestID stri
 	req.Status = "cancelled"
 	_ = s.reqs.save(ctx, req)
 	s.reqs.unmarkActive(ctx, req.ID)
+	// Return the held fee to the seeker's wallet (no session happened).
+	if s.escrow != nil && s.fee > 0 {
+		_ = s.escrow.Release(ctx, "request", req.ID)
+	}
 	return nil
 }
 
 // Sweep advances offers that timed out and fails requests past their deadline.
 // Safe to call repeatedly from a single background goroutine.
 func (s *Service) Sweep(ctx context.Context) {
+	// Drop listeners whose heartbeat lapsed (app killed/backgrounded) so seekers
+	// never match a dead listener.
+	_ = s.matcher.PruneStale(ctx, s.now().Unix())
+
 	ids, err := s.reqs.activeIDs(ctx)
 	if err != nil {
 		return
@@ -396,7 +515,72 @@ func (s *Service) Sweep(ctx context.Context) {
 	}
 }
 
-// RunSweeper drives Sweep on an interval until ctx is cancelled.
+// defaultGhostWindow is how long a listener has to engage after accepting before
+// the session is auto-treated as a ghost (refund the seeker, penalize the listener).
+const defaultGhostWindow = 45 * time.Second
+
+// SetGhostWindow overrides the engage-or-ghost window (0 keeps the default).
+func (s *Service) SetGhostWindow(d time.Duration) {
+	if d > 0 {
+		s.ghostWindow = d
+	}
+}
+
+func (s *Service) ghostWindowOrDefault() time.Duration {
+	if s.ghostWindow > 0 {
+		return s.ghostWindow
+	}
+	return defaultGhostWindow
+}
+
+// SweepGhosts auto-cleans accept-then-ghost sessions: the seeker is refunded and
+// nudged to re-search, the listener is dropped from the pool and marked a ghost.
+// This means a seeker never sits charged in a dead session waiting to give up.
+func (s *Service) SweepGhosts(ctx context.Context) {
+	cutoff := s.now().Add(-s.ghostWindowOrDefault())
+	sessions, err := s.repo.GhostCandidates(ctx, cutoff)
+	if err != nil {
+		return
+	}
+	for _, sess := range sessions {
+		s.ghostSession(ctx, sess)
+	}
+}
+
+// ghostSession ends one un-engaged session and applies the ghost consequences.
+func (s *Service) ghostSession(ctx context.Context, sess Session) {
+	ended, err := s.repo.End(ctx, sess.ID)
+	if err != nil || ended.Status != "ended" {
+		return
+	}
+	if s.escrow != nil && s.fee > 0 {
+		_ = s.escrow.Release(ctx, "session", sess.ID.String())
+	}
+	_ = s.repo.IncrementGhostCount(ctx, sess.ListenerID)
+	// The listener was unresponsive — take them out of the pool until they
+	// re-announce availability.
+	_ = s.matcher.SetUnavailable(ctx, sess.ListenerID)
+	s.publishGhosted(ctx, sess)
+}
+
+func (s *Service) publishGhosted(ctx context.Context, sess Session) {
+	if s.notifier == nil {
+		return
+	}
+	mk := func(rematch bool) json.RawMessage {
+		b, _ := json.Marshal(map[string]any{
+			"type":      "session.ghosted",
+			"sessionId": sess.ID.String(),
+			"rematch":   rematch,
+		})
+		return b
+	}
+	// The seeker should re-search; the listener just leaves.
+	_ = s.notifier.Publish(ctx, "user:"+sess.SeekerID.String(), mk(true))
+	_ = s.notifier.Publish(ctx, "user:"+sess.ListenerID.String(), mk(false))
+}
+
+// RunSweeper drives Sweep + SweepGhosts on an interval until ctx is cancelled.
 func (s *Service) RunSweeper(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -406,6 +590,7 @@ func (s *Service) RunSweeper(ctx context.Context, interval time.Duration) {
 			return
 		case <-t.C:
 			s.Sweep(ctx)
+			s.SweepGhosts(ctx)
 		}
 	}
 }
@@ -473,10 +658,31 @@ func (s *Service) End(ctx context.Context, accountID, sessionID uuid.UUID) (Sess
 		return Session{}, err
 	}
 	if ended.Status == "ended" {
-		_ = s.repo.IncrementSessionCount(ctx, sess.ListenerID)
+		// Capture the outcome (the moat data) for every ended session.
+		_ = s.repo.RecordOutcome(ctx, sessionID, sess.SeekerID, sess.ListenerID, sess.EngagedAt != nil, ended.DurationSec, sess.Mode)
+		if sess.EngagedAt != nil {
+			// The listener showed up — count the session and settle the fee to them.
+			_ = s.repo.IncrementSessionCount(ctx, sess.ListenerID)
+			if s.escrow != nil && s.fee > 0 {
+				_ = s.escrow.Settle(ctx, "session", sessionID.String(), sess.ListenerID)
+			}
+		} else {
+			// Accepted but never engaged (ghost): refund the seeker, mark a ghost.
+			if s.escrow != nil && s.fee > 0 {
+				_ = s.escrow.Release(ctx, "session", sessionID.String())
+			}
+			_ = s.repo.IncrementGhostCount(ctx, sess.ListenerID)
+		}
 	}
 	_ = s.SetAvailability(ctx, sess.ListenerID, true)
 	return ended, nil
+}
+
+// MarkEngaged records that a participant acted in a session. Only the listener's
+// activity counts toward engagement (settlement gating) — the repo guards on
+// listener_id. Best-effort; safe to call on every message / call-connect.
+func (s *Service) MarkEngaged(ctx context.Context, sessionID, accountID uuid.UUID) {
+	_, _ = s.repo.MarkEngaged(ctx, sessionID, accountID)
 }
 
 // TerminateForSafety ends a session because the safety system flagged a
@@ -577,9 +783,17 @@ func (s *Service) SubmitFeedback(ctx context.Context, sessionID, raterID uuid.UU
 	if err := s.repo.SaveFeedback(ctx, sessionID, raterID, ratee, sentiment, wouldReconnect, tags); err != nil {
 		return err
 	}
-	// Only a seeker's rating of a listener feeds the public listener rating.
+	// Only a seeker's rating of a listener feeds the public listener rating + the
+	// outcome/affinity data (helped + would-reconnect drives future matching).
 	if raterID == sess.SeekerID {
 		_ = s.repo.RecomputeListenerRating(ctx, sess.ListenerID)
+		resolved := false
+		for _, t := range tags {
+			if t == "resolved" {
+				resolved = true
+			}
+		}
+		_ = s.repo.MergeFeedbackOutcome(ctx, sessionID, sentiment > 0, wouldReconnect, resolved)
 	}
 	return nil
 }

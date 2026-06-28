@@ -1,0 +1,58 @@
+appId: com.hearmeout.app
+tags: [waitlist, e2e]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# Waitlist gating on-device: a funded, verified seeker tries to match while the
+# waitlist is FULL (capacity 0) -> routed to the waitlist screen showing their
+# position. The harness then opens capacity; the screen polls and flips to
+# "You're in". Run with:
+#   WAITLIST_GATE=1 PRECREATE_SEEKER=1 BOTS="" FLOW=waitlist_flow.yaml bash matching_test.sh
+
+- extendedWaitUntil:
+    visible: "Hear Me Out"
+    timeout: 20000
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+
+# Try to seek while the waitlist is full -> routed to the waitlist screen.
+- tapOn: "Quick match - chat"
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+- extendedWaitUntil:
+    visible: "You're on the waitlist"
+    timeout: 15000
+- takeScreenshot: w01-waitlisted
+
+# The harness opens capacity mid-flow; the screen polls (5s) and flips to admitted.
+- extendedWaitUntil:
+    visible: "You're in"
+    timeout: 45000
+- takeScreenshot: w02-admitted
+- tapOn: "Enter Hear Me Out"
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 10000

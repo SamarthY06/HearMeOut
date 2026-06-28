@@ -48,6 +48,15 @@ func (f *fakePublisher) Publish(_ context.Context, channel string, data json.Raw
 
 func (f *fakePublisher) count() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.published) }
 
+func (f *fakePublisher) lastChannel() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.published) == 0 {
+		return ""
+	}
+	return f.published[len(f.published)-1].Channel
+}
+
 func memberOf(seeker, listener uuid.UUID) MembershipFunc {
 	return func(_ context.Context, _ uuid.UUID) (uuid.UUID, uuid.UUID, error) {
 		return seeker, listener, nil
@@ -87,6 +96,39 @@ func TestStore_AppendHistoryCapTTL(t *testing.T) {
 	}
 	if h, _ := store.History(ctx, sid, 10); len(h) != 0 {
 		t.Errorf("after clear len = %d, want 0", len(h))
+	}
+}
+
+type fakeEngager struct{ calls [][2]uuid.UUID }
+
+func (f *fakeEngager) MarkEngaged(_ context.Context, sessionID, accountID uuid.UUID) {
+	f.calls = append(f.calls, [2]uuid.UUID{sessionID, accountID})
+}
+
+// Sending a message records engagement for the sender (the session service then
+// keeps only the listener's). A rejected (non-member) send must not.
+func TestService_MarksEngagementOnSend(t *testing.T) {
+	rdb := testRedis(t)
+	seeker, listener := uuid.New(), uuid.New()
+	svc := NewService(NewTokenMinter("s"), NewChatStore(rdb), &fakePublisher{}, memberOf(seeker, listener))
+	eng := &fakeEngager{}
+	svc.SetEngagement(eng)
+	ctx := context.Background()
+	sid := uuid.New()
+
+	if _, err := svc.SendMessage(ctx, sid, listener, "L", "hi there", "c1"); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if len(eng.calls) != 1 || eng.calls[0] != [2]uuid.UUID{sid, listener} {
+		t.Fatalf("engage calls = %v, want one (sid, listener)", eng.calls)
+	}
+
+	eng.calls = nil
+	if _, err := svc.SendMessage(ctx, sid, uuid.New(), "x", "hi", ""); err != ErrNotMember {
+		t.Fatalf("non-member send = %v, want ErrNotMember", err)
+	}
+	if len(eng.calls) != 0 {
+		t.Errorf("rejected send should not engage, got %v", eng.calls)
 	}
 }
 

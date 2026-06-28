@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -64,19 +65,122 @@ func makeAccount(t *testing.T, pool *pgxpool.Pool, role, alias string) uuid.UUID
 	return id
 }
 
+func TestRank_AffinityBoost(t *testing.T) {
+	// Two equally-matched listeners (identical base score). The relationship-
+	// continuity bonus deterministically lifts the one the seeker would reconnect
+	// with above the seeded tie-break shuffle.
+	a := uuid.New()
+	b := uuid.New()
+	cands := []Candidate{
+		{ID: a, Prefs: Prefs{Langs: []string{"en"}, Topics: []string{"anxiety"}, Rating: 4, Sessions: 5}},
+		{ID: b, Prefs: Prefs{Langs: []string{"en"}, Topics: []string{"anxiety"}, Rating: 4, Sessions: 5}},
+	}
+	req := MatchRequest{Langs: []string{"en"}, Topics: []string{"anxiety"}, Affinity: map[uuid.UUID]bool{b: true}}
+	// Across several seeds, b (affinity) must always rank first despite equal base.
+	for seed := int64(1); seed <= 5; seed++ {
+		if got := Rank(req, cands, 100, seed); got[0] != b {
+			t.Errorf("seed %d: want b first (reconnect boost), got %v", seed, got)
+		}
+	}
+}
+
+func TestMatcher_PresenceExpiry(t *testing.T) {
+	_, rdb := testDeps(t)
+	m := NewMatcher(rdb)
+	m.SetPresenceTTL(45)
+	ctx := context.Background()
+	lid := uuid.New()
+	now := int64(1_000_000)
+
+	if err := m.SetAvailable(ctx, lid, Prefs{Langs: []string{"hi"}}, now); err != nil {
+		t.Fatalf("SetAvailable: %v", err)
+	}
+	if ok, _ := m.IsAvailable(ctx, lid, now); !ok {
+		t.Fatal("fresh listener should be available")
+	}
+	if cands, _ := m.Candidates(ctx, uuid.Nil, now); len(cands) != 1 {
+		t.Fatalf("candidates = %d, want 1", len(cands))
+	}
+
+	// 46s later, no heartbeat: lapsed -> excluded everywhere.
+	stale := now + 46
+	if ok, _ := m.IsAvailable(ctx, lid, stale); ok {
+		t.Error("lapsed listener should NOT be available")
+	}
+	if cands, _ := m.Candidates(ctx, uuid.Nil, stale); len(cands) != 0 {
+		t.Errorf("lapsed candidates = %d, want 0 (dead listener excluded)", len(cands))
+	}
+
+	// A heartbeat refreshes presence -> available again.
+	present, err := m.Heartbeat(ctx, lid, stale)
+	if err != nil {
+		t.Fatalf("Heartbeat: %v", err)
+	}
+	if !present {
+		t.Error("heartbeat should report still-present")
+	}
+	if ok, _ := m.IsAvailable(ctx, lid, stale); !ok {
+		t.Error("listener should be available again after heartbeat")
+	}
+}
+
+func TestMatcher_HeartbeatOnlyRefreshesExisting(t *testing.T) {
+	_, rdb := testDeps(t)
+	m := NewMatcher(rdb)
+	ctx := context.Background()
+	lid := uuid.New()
+
+	// Heartbeat for a non-member must NOT add them (XX), never resurrects.
+	present, err := m.Heartbeat(ctx, lid, 1000)
+	if err != nil {
+		t.Fatalf("Heartbeat: %v", err)
+	}
+	if present {
+		t.Error("heartbeat for a non-member must report not-present")
+	}
+	if ok, _ := m.IsAvailable(ctx, lid, 1000); ok {
+		t.Error("non-member must not be added by a heartbeat")
+	}
+}
+
+func TestMatcher_PruneStale(t *testing.T) {
+	_, rdb := testDeps(t)
+	m := NewMatcher(rdb)
+	m.SetPresenceTTL(45)
+	ctx := context.Background()
+	fresh, dead := uuid.New(), uuid.New()
+	now := int64(2_000_000)
+
+	_ = m.SetAvailable(ctx, fresh, Prefs{Langs: []string{"hi"}}, now)
+	_ = m.SetAvailable(ctx, dead, Prefs{Langs: []string{"hi"}}, now-100) // lapsed
+
+	if err := m.PruneStale(ctx, now); err != nil {
+		t.Fatalf("PruneStale: %v", err)
+	}
+	if ok, _ := m.IsAvailable(ctx, dead, now); ok {
+		t.Error("dead listener should be pruned")
+	}
+	if ok, _ := m.IsAvailable(ctx, fresh, now); !ok {
+		t.Error("fresh listener should survive prune")
+	}
+	if n, _ := rdb.HLen(ctx, prefsHashKey).Result(); n != 1 {
+		t.Errorf("prefs hash len = %d, want 1 (dead prefs cleaned)", n)
+	}
+}
+
 func TestMatcher_ClaimSemantics(t *testing.T) {
 	_, rdb := testDeps(t)
 	m := NewMatcher(rdb)
 	ctx := context.Background()
 	lid := uuid.New()
 
-	if cands, _ := m.Candidates(ctx, uuid.Nil); len(cands) != 0 {
+	if cands, _ := m.Candidates(ctx, uuid.Nil, time.Now().Unix()); len(cands) != 0 {
 		t.Errorf("empty pool candidates = %d, want 0", len(cands))
 	}
-	if err := m.SetAvailable(ctx, lid, Prefs{Langs: []string{"hi"}, Topics: []string{"stress"}}, 1); err != nil {
+	if err := m.SetAvailable(ctx, lid, Prefs{Langs: []string{"hi"}, Topics: []string{"stress"}}, time.Now().Unix()); err != nil {
 		t.Fatalf("SetAvailable: %v", err)
 	}
-	ok, _ := m.IsAvailable(ctx, lid)
+	ok, _ := m.IsAvailable(ctx, lid, time.Now().Unix())
 	if !ok {
 		t.Fatal("expected listener available")
 	}
@@ -96,14 +200,14 @@ func TestMatcher_RankPrefersBetterScore(t *testing.T) {
 
 	weak := uuid.New()   // shares language only
 	strong := uuid.New() // shares language + topic
-	if err := m.SetAvailable(ctx, weak, Prefs{Langs: []string{"hi"}, Topics: []string{"work"}}, 1); err != nil {
+	if err := m.SetAvailable(ctx, weak, Prefs{Langs: []string{"hi"}, Topics: []string{"work"}}, time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.SetAvailable(ctx, strong, Prefs{Langs: []string{"hi"}, Topics: []string{"anxiety"}}, 1); err != nil {
+	if err := m.SetAvailable(ctx, strong, Prefs{Langs: []string{"hi"}, Topics: []string{"anxiety"}}, time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
 
-	cands, err := m.Candidates(ctx, uuid.Nil)
+	cands, err := m.Candidates(ctx, uuid.Nil, time.Now().Unix())
 	if err != nil {
 		t.Fatalf("Candidates: %v", err)
 	}
@@ -166,7 +270,7 @@ func TestSession_RequestEndReconnect(t *testing.T) {
 	if ended.Status != "ended" || ended.EndedAt == nil || ended.DurationSec == nil {
 		t.Errorf("unexpected ended session: %+v", ended)
 	}
-	if ok, _ := svc.matcher.IsAvailable(ctx, listener); !ok {
+	if ok, _ := svc.matcher.IsAvailable(ctx, listener, time.Now().Unix()); !ok {
 		t.Error("listener should be available again after end")
 	}
 

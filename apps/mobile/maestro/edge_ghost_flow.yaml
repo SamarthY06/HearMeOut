@@ -1,0 +1,47 @@
+appId: com.hearmeout.app
+tags: [edge, reliability, ghost, e2e]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# EDGE: a listener ACCEPTS but then ghosts — never sends a message or joins the
+# call. The server's ghost sweeper detects the un-engaged session after the
+# engage window, REFUNDS the seeker, and tells them so they can re-search. The
+# seeker never sits charged in a dead session.
+# Run with a short ghost window + a ghost bot:
+#   SESSION_GHOST_WINDOW_SEC=15 \
+#   BOTS="+918099900044|female|GhostBot|ghost|0|0" \
+#   REUSE_EMULATOR=1 FLOW=edge_ghost_flow.yaml bash matching_test.sh
+
+- extendedWaitUntil: { visible: "Hear Me Out", timeout: 20000 }
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil: { visible: "Enter your code", timeout: 15000 }
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn: { text: "Allow", optional: true }
+- extendedWaitUntil: { visible: "How are you feeling?", timeout: 20000 }
+
+- tapOn: "Quick match - chat"
+- extendedWaitUntil: { visible: "Who would you like to talk to?", timeout: 8000 }
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+
+# Matched to the ghost listener, who never engages.
+- extendedWaitUntil: { visible: "Talking with", timeout: 40000 }
+- takeScreenshot: ghost01-matched
+
+# After the engage window, the ghost sweeper refunds + notifies the seeker.
+- extendedWaitUntil:
+    visible: ".*Listener didn't respond.*|.*haven't been charged.*"
+    timeout: 40000
+- takeScreenshot: ghost02-refunded
+- tapOn: { text: "OK", optional: true }

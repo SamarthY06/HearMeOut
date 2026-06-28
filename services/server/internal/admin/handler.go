@@ -45,6 +45,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /v1/admin/sessions/{id}", h.mw(h.sessionDetail))
 	mux.Handle("GET /v1/admin/flags", h.mw(h.flags))
 	mux.Handle("POST /v1/admin/flags/{id}/resolve", h.mw(h.resolveFlag))
+	mux.Handle("GET /v1/admin/reports", h.mw(h.reports))
+	mux.Handle("POST /v1/admin/reports/{id}/resolve", h.mw(h.resolveReport))
 	mux.Handle("GET /v1/admin/verifications", h.mw(h.verifications))
 	mux.Handle("POST /v1/admin/listeners/{id}/verify", h.mw(h.verifyListener))
 	mux.Handle("POST /v1/admin/listeners/{id}/reject", h.mw(h.rejectListener))
@@ -206,6 +208,42 @@ func (h *Handler) resolveFlag(w http.ResponseWriter, r *http.Request) {
 	p := principal(r.Context())
 	h.repo.Audit(r.Context(), p.ID, "resolve_flag", id.String(), clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]any{"status": "resolved"})
+}
+
+func (h *Handler) reports(w http.ResponseWriter, r *http.Request) {
+	openOnly := r.URL.Query().Get("open") == "true"
+	reps, err := h.repo.Reports(r.Context(), openOnly, 100)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not load reports")
+		return
+	}
+	if reps == nil {
+		reps = []Report{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"reports": reps})
+}
+
+func (h *Handler) resolveReport(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid report id")
+		return
+	}
+	var body struct {
+		Status     string `json:"status"`     // reviewing | resolved
+		Resolution string `json:"resolution"` // operator note
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14)).Decode(&body)
+	if body.Status != "reviewing" && body.Status != "resolved" {
+		body.Status = "resolved"
+	}
+	if err := h.repo.ResolveReport(r.Context(), id.String(), body.Status, body.Resolution); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not update report")
+		return
+	}
+	p := principal(r.Context())
+	h.repo.Audit(r.Context(), p.ID, "resolve_report", id.String(), clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"status": body.Status})
 }
 
 func (h *Handler) verifications(w http.ResponseWriter, r *http.Request) {

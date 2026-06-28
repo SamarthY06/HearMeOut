@@ -1,11 +1,9 @@
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  type ViewStyle,
-} from 'react-native';
-import { colors, font, radius, spacing } from '@/theme';
+import { ActivityIndicator, Pressable, StyleSheet, Text, type ViewStyle } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import { colors, elevation, font, motion, radius, spacing } from '@/theme';
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 type Variant = 'primary' | 'secondary' | 'danger' | 'ghost';
 
@@ -27,15 +25,31 @@ export function Button({
   style,
 }: Props) {
   const isDisabled = disabled || loading;
+  const scale = useSharedValue(1);
+  const aStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+
+  const handlePress = () => {
+    if (variant === 'ghost') Haptics.selectionAsync().catch(() => {});
+    else Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    onPress();
+  };
+
   return (
-    <Pressable
-      onPress={onPress}
+    <AnimatedPressable
+      onPress={handlePress}
+      onPressIn={() => {
+        scale.value = withSpring(0.96, motion.spring.snappy);
+      }}
+      onPressOut={() => {
+        scale.value = withSpring(1, motion.spring.gentle);
+      }}
       disabled={isDisabled}
-      style={({ pressed }) => [
+      style={[
         styles.base,
         variantStyle[variant],
+        variant !== 'ghost' && elevation.sm,
         isDisabled && styles.disabled,
-        pressed && !isDisabled && styles.pressed,
+        aStyle,
         style,
       ]}
     >
@@ -44,14 +58,14 @@ export function Button({
       ) : (
         <Text style={[styles.label, variant === 'ghost' && styles.ghostLabel]}>{label}</Text>
       )}
-    </Pressable>
+    </AnimatedPressable>
   );
 }
 
 const styles = StyleSheet.create({
   base: {
     height: 54,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.lg,
@@ -59,7 +73,6 @@ const styles = StyleSheet.create({
   label: { color: colors.bg, fontSize: font.body, fontWeight: '700' },
   ghostLabel: { color: colors.primary },
   disabled: { opacity: 0.5 },
-  pressed: { opacity: 0.85 },
 });
 
 const variantStyle: Record<Variant, ViewStyle> = {

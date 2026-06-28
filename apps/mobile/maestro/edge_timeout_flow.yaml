@@ -1,0 +1,42 @@
+appId: com.hearmeout.app
+tags: [edge, reliability, e2e]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# EDGE: the first listener is offered but NEVER RESPONDS (idle). After the 30s
+# offer window the dispatcher re-routes the offer to the next listener, who
+# accepts. The seeker waits through the timeout and still gets matched.
+# Run with (idle bot ranks first via higher rating/sessions, accept bot second):
+#   BOTS="+918099900043|female|IdleBot|idle|5.0|20;+918099900044|female|AcceptBot|accept|0|0" \
+#   REUSE_EMULATOR=1 FLOW=edge_timeout_flow.yaml bash matching_test.sh
+
+- extendedWaitUntil: { visible: "Hear Me Out", timeout: 20000 }
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil: { visible: "Enter your code", timeout: 15000 }
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn: { text: "Allow", optional: true }
+- extendedWaitUntil: { visible: "How are you feeling?", timeout: 20000 }
+
+- tapOn: "Quick match - chat"
+- extendedWaitUntil: { visible: "Who would you like to talk to?", timeout: 8000 }
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+
+# The idle listener holds the offer for 30s without answering; the dispatcher
+# then re-routes to AcceptBot. Allow > offer TTL (30s) for the re-dispatch.
+- extendedWaitUntil:
+    visible: "Talking with"
+    timeout: 70000
+- assertVisible: "AcceptBot"
+- takeScreenshot: edge-timeout-reassigned

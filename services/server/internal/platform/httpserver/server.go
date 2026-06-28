@@ -19,6 +19,8 @@ type Options struct {
 	Metrics         *observability.Metrics
 	ShutdownTimeout time.Duration
 	ReadinessChecks map[string]ReadinessCheck
+	// RateLimiter bounds per-IP traffic (optional; nil disables).
+	RateLimiter *RateLimiter
 	// Register mounts application routes on the mux (optional).
 	Register func(mux *http.ServeMux)
 }
@@ -40,11 +42,16 @@ func New(opts Options) *Server {
 		opts.Register(mux)
 	}
 
-	handler := chain(mux,
+	mws := []middleware{
 		recoverMiddleware(opts.Logger),
 		metricsMiddleware(opts.Metrics),
 		requestLogMiddleware(opts.Logger),
-	)
+	}
+	if opts.RateLimiter != nil {
+		// Rate limit outermost (after recover) so abusive traffic is shed early.
+		mws = append([]middleware{recoverMiddleware(opts.Logger), opts.RateLimiter.Middleware()}, mws[1:]...)
+	}
+	handler := chain(mux, mws...)
 
 	return &Server{
 		httpServer: &http.Server{

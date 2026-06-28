@@ -98,6 +98,17 @@ export interface MatchRequestResult {
   status: string; // 'searching'
 }
 
+// A future agreed session (scheduling fallback).
+export interface ScheduledSession {
+  id: string;
+  seeker_id: string;
+  listener_id: string;
+  proposed_by: string;
+  scheduled_at: string; // ISO
+  mode: SessionMode;
+  status: string; // proposed|accepted|cancelled|fulfilled|no_show
+}
+
 // Poll-friendly snapshot of an in-flight search (reliable fallback to realtime).
 export interface RequestView {
   status: string; // searching|offered|matched|failed|cancelled
@@ -153,6 +164,18 @@ export interface SessionTerminatedEvent {
 export interface SafetyNoticeEvent {
   type: 'safety.crisis' | 'safety.warning';
   message: string;
+}
+
+// Emitted when a listener accepted but never engaged and the session was
+// auto-swept: the seeker is refunded and (rematch) nudged to search again.
+export interface SessionGhostedEvent {
+  type: 'session.ghosted';
+  sessionId: string;
+  rematch: boolean;
+}
+
+export function isSessionGhosted(e: unknown): e is SessionGhostedEvent {
+  return typeof e === 'object' && e !== null && (e as { type?: string }).type === 'session.ghosted';
 }
 
 export type SessionChannelEvent = ChatMessage | SessionTerminatedEvent;
@@ -228,4 +251,17 @@ export function isSessionMatched(e: unknown): e is SessionMatchedEvent {
 
 export function isMatchFailed(e: unknown): e is MatchFailedEvent {
   return (e as { type?: string })?.type === 'match.failed';
+}
+
+// Scheduling events on the user channel.
+export interface ScheduleConnectEvent {
+  type: 'schedule.connect';
+  scheduleId: string;
+  seekerId: string;
+  listenerId: string;
+  mode: SessionMode;
+}
+
+export function isScheduleConnect(e: unknown): e is ScheduleConnectEvent {
+  return (e as { type?: string })?.type === 'schedule.connect';
 }

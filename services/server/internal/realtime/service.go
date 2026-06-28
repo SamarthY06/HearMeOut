@@ -49,8 +49,9 @@ type Persister interface {
 }
 
 // Scanner classifies a message for safety risks (implemented by safety.Scanner).
+// history is the recent conversation window (oldest first; may be nil).
 type Scanner interface {
-	Scan(ctx context.Context, text string) (safety.Verdict, error)
+	Scan(ctx context.Context, text string, history []string) (safety.Verdict, error)
 }
 
 // Terminator ends a session for a safety violation (implemented by
@@ -91,8 +92,16 @@ type Service struct {
 	persist    Persister
 	scanner    Scanner
 	terminator Terminator
+	engage     Engager
+	tier2      *AsyncModerator
 	log        SafetyLogger
 	now        func() time.Time
+}
+
+// Engager records session engagement (implemented by session.Service). Used to
+// gate settlement: a listener who chats has "shown up".
+type Engager interface {
+	MarkEngaged(ctx context.Context, sessionID, accountID uuid.UUID)
 }
 
 // NewService wires the realtime service.
@@ -102,6 +111,14 @@ func NewService(minter *TokenMinter, store *ChatStore, pub Publisher, member Mem
 
 // SetPersister attaches durable encrypted storage (best-effort on send).
 func (s *Service) SetPersister(p Persister) { s.persist = p }
+
+// SetEngagement attaches the engagement recorder (best-effort per message).
+func (s *Service) SetEngagement(e Engager) { s.engage = e }
+
+// SetAsyncModeration enables two-tier moderation: Tier-1 PII redaction stays
+// synchronous, while the (slow) semantic scan moves off the hot path into the
+// async moderator. When set, the inline semantic scan is skipped.
+func (s *Service) SetAsyncModeration(m *AsyncModerator) { s.tier2 = m }
 
 // SetSafety attaches the safety scanner, the terminator (auto-disconnect), and
 // a logger for scan failures. Any may be nil to disable that aspect.
@@ -179,22 +196,40 @@ func (s *Service) SendMessage(ctx context.Context, sessionID, senderID uuid.UUID
 		return Message{}, err
 	}
 
-	// Safety scan (synchronous, fail-safe). On scanner error we proceed with an
-	// "allow" verdict so an outage never blocks the conversation.
+	// Record engagement (only the listener's activity counts; gating happens in
+	// the session service). Best-effort.
+	if s.engage != nil {
+		s.engage.MarkEngaged(ctx, sessionID, senderID)
+	}
+
+	// Moderation. Two-tier when an async moderator is wired:
+	//   Tier-1 (sync, sub-ms): mask PII before the message is stored/delivered.
+	//   Tier-2 (async): the slow semantic scan runs off the hot path (enqueued
+	//                   below, after the message id exists).
+	// Without an async moderator we fall back to the legacy synchronous scan.
 	verdict := safety.Allowed()
-	if s.scanner != nil {
-		v, err := s.scanner.Scan(ctx, body)
+	deliverBody := body
+	terminate := false
+	if s.tier2 != nil {
+		if redacted, kinds := safety.RedactPII(body); len(kinds) > 0 {
+			deliverBody = redacted
+			verdict = safety.Verdict{
+				Flagged: true, Categories: []string{safety.CatPII}, Severity: 1,
+				Action: safety.ActionRedact, Redacted: redacted, Model: "pii-tier1",
+			}
+		}
+	} else if s.scanner != nil {
+		// Legacy synchronous, fail-safe path (single message, no history).
+		v, err := s.scanner.Scan(ctx, body, nil)
 		if err != nil && s.log != nil {
 			s.log.Warn("safety scan failed", "session", sessionID.String(), "err", err)
 		}
 		verdict = v
+		if verdict.Action == safety.ActionRedact && verdict.Redacted != "" {
+			deliverBody = verdict.Redacted
+		}
+		terminate = verdict.Action == safety.ActionTerminate
 	}
-
-	deliverBody := body
-	if verdict.Action == safety.ActionRedact && verdict.Redacted != "" {
-		deliverBody = verdict.Redacted
-	}
-	terminate := verdict.Action == safety.ActionTerminate
 
 	now := s.now()
 	msg := Message{
@@ -232,33 +267,50 @@ func (s *Service) SendMessage(ctx context.Context, sessionID, senderID uuid.UUID
 
 	s.notifySender(ctx, senderID, verdict)
 
+	// Tier-2: hand the delivered body to async semantic moderation (sub-ms
+	// enqueue). Best-effort — a queue hiccup must not fail the live chat.
+	if s.tier2 != nil {
+		if mid, err := uuid.Parse(msg.ID); err == nil {
+			_ = s.tier2.Enqueue(ctx, sessionID, senderID, mid, deliverBody)
+		}
+	}
+
 	if terminate && s.terminator != nil {
 		_ = s.terminator.TerminateForSafety(ctx, sessionID, senderID, safety.ActionTerminate, verdict.Categories)
 	}
 	return msg, nil
 }
 
+// safetyNotice builds the private, sender-only notice payload for a verdict, or
+// ok=false when the verdict warrants no notice. Shared by the synchronous send
+// path and the async Tier-2 moderator.
+func safetyNotice(v safety.Verdict) (map[string]any, bool) {
+	switch v.Action {
+	case safety.ActionCrisis:
+		return map[string]any{
+			"type":    "safety.crisis",
+			"message": "It sounds like you're going through something really hard. You're not alone - support is available right now.",
+		}, true
+	case safety.ActionRedact:
+		return map[string]any{
+			"type":    "safety.warning",
+			"message": "For your safety, contact details are hidden. Please keep conversations on the app.",
+		}, true
+	case safety.ActionWarn:
+		return map[string]any{
+			"type":    "safety.warning",
+			"message": "Please keep this a supportive, respectful conversation.",
+		}, true
+	default:
+		return nil, false
+	}
+}
+
 // notifySender delivers a private, sender-only notice for warn/redact/crisis
 // verdicts (on the sender's user channel). Best-effort.
 func (s *Service) notifySender(ctx context.Context, senderID uuid.UUID, v safety.Verdict) {
-	var payload map[string]any
-	switch v.Action {
-	case safety.ActionCrisis:
-		payload = map[string]any{
-			"type":    "safety.crisis",
-			"message": "It sounds like you're going through something really hard. You're not alone - support is available right now.",
-		}
-	case safety.ActionRedact:
-		payload = map[string]any{
-			"type":    "safety.warning",
-			"message": "For your safety, contact details are hidden. Please keep conversations on the app.",
-		}
-	case safety.ActionWarn:
-		payload = map[string]any{
-			"type":    "safety.warning",
-			"message": "Please keep this a supportive, respectful conversation.",
-		}
-	default:
+	payload, ok := safetyNotice(v)
+	if !ok {
 		return
 	}
 	raw, err := json.Marshal(payload)

@@ -1,0 +1,245 @@
+# HearMeOut — PRODUCTION compose (VM deployment).
+#
+# Standalone (does NOT include the dev base compose) so no dev-only services
+# (local livekit, coturn) leak in — voice uses LiveKit Cloud. Secrets come from
+# ./deploy/.env.production (gitignored; copy from .env.production.example).
+#
+#   cd deploy
+#   docker compose --env-file .env.production -f docker-compose.prod.yml up -d
+#   docker compose --env-file .env.production -f docker-compose.prod.yml run --rm migrate
+#
+# SECURITY MODEL
+#   - Caddy is the ONLY public entrypoint (80/443). It serves api.<domain> and
+#     hard-denies /v1/admin/* from the internet.
+#   - The server binds to 127.0.0.1:8080 on the VM (loopback only) — so the admin
+#     plane is reachable ONLY via an SSH tunnel from your laptop, never publicly.
+#   - Postgres/Redis/analysis/ollama/minio have NO host ports — Docker network only.
+
+name: hearmeout
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    environment:
+      DOMAIN: ${DOMAIN}            # e.g. hearmeout.in  (api.<DOMAIN> is served)
+    depends_on:
+      - server
+
+  server:
+    build:
+      context: ..
+      dockerfile: services/server/Dockerfile
+    restart: unless-stopped
+    # Loopback-only on the VM: public traffic comes via Caddy (Docker network);
+    # admin access comes via your SSH tunnel to this 127.0.0.1:8080.
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      ENV: prod
+      DEV_ENDPOINTS_ENABLED: "false"
+      HTTP_ADDR: ":8080"
+      TRUST_PROXY: "true"           # behind Caddy — honour X-Forwarded-*
+      SESSION_FEE_PAISE: "5000"
+      PRESENCE_TTL_SEC: "45"
+      RATE_LIMIT_PER_MIN: "120"
+      RATE_LIMIT_AUTH_PER_MIN: "20"
+
+      DATABASE_URL: postgres://hmo:${POSTGRES_PASSWORD}@postgres:5432/hearmeout?sslmode=disable
+      REDIS_ADDR: redis:6379
+
+      JWT_SIGNING_KEY: ${JWT_SIGNING_KEY}
+      PHONE_HMAC_SECRET: ${PHONE_HMAC_SECRET}
+      CONVERSATION_ENCRYPTION_KEY: ${CONVERSATION_ENCRYPTION_KEY}
+      CONVERSATION_KEY_ID: ${CONVERSATION_KEY_ID:-prod1}
+
+      CENTRIFUGO_API_URL: http://centrifugo:8000/api
+      CENTRIFUGO_API_KEY: ${CENTRIFUGO_API_KEY}
+      CENTRIFUGO_TOKEN_HMAC: ${CENTRIFUGO_TOKEN_HMAC}
+
+      # Admin plane (reached only via SSH tunnel). Rotate the password after first login.
+      ADMIN_JWT_KEY: ${ADMIN_JWT_KEY}
+      ADMIN_BOOTSTRAP_USER: ${ADMIN_BOOTSTRAP_USER}
+      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD}
+
+      # Voice: LiveKit Cloud.
+      LIVEKIT_URL: ${LIVEKIT_URL}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+
+      # Self-hosted moderation (private). Server calls the analysis service.
+      SAFETY_PROVIDER: local
+      ANALYSIS_URL: http://analysis:8090
+      ANALYSIS_INGEST_TOKEN: ${ANALYSIS_INGEST_TOKEN}
+      ANALYSIS_TIMEOUT_SEC: "45"
+      # Cloud fallback only when the in-house LLM fails.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5-nano}
+
+      # Payments (Razorpay). Webhook secret MUST match the dashboard webhook.
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET}
+
+      # AI companion (metered). Needs the agent + OpenAI Realtime.
+      AI_ENABLED: ${AI_ENABLED:-false}
+      AI_RATE_PAISE_PER_MIN: ${AI_RATE_PAISE_PER_MIN:-1500}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini-realtime-preview}
+
+      # SMS OTP (MSG91). Empty -> mock sender (dev only; set for real OTPs).
+      SMS_PROVIDER: ${SMS_PROVIDER:-}
+      MSG91_AUTH_KEY: ${MSG91_AUTH_KEY:-}
+      MSG91_TEMPLATE_ID: ${MSG91_TEMPLATE_ID:-}
+      MSG91_SENDER_ID: ${MSG91_SENDER_ID:-}
+
+      # Push (FCM). Path to the service-account JSON mounted below.
+      PUSH_PROVIDER: ${PUSH_PROVIDER:-}
+      FCM_CREDENTIALS_FILE: ${FCM_CREDENTIALS_FILE:-}
+      FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
+
+      # Object storage (selfies) — internal MinIO. Presigned GETs are viewed by
+      # the admin browser over the SSH tunnel (forward VM :9000 -> laptop :9000),
+      # so the public endpoint is localhost — selfies are NEVER public.
+      S3_ENDPOINT: minio:9000
+      S3_PUBLIC_ENDPOINT: http://localhost:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_BUCKET: hmo-verifications
+      S3_USE_SSL: "false"
+    volumes:
+      - ./secrets:/secrets:ro       # FCM JSON etc. (gitignored)
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      centrifugo: { condition: service_started }
+      minio: { condition: service_started }
+
+  # One-shot migration runner. `docker compose ... run --rm migrate`
+  migrate:
+    build:
+      context: ..
+      dockerfile: services/server/Dockerfile
+    profiles: ["tools"]
+    entrypoint: ["/app/migrate"]
+    environment:
+      DATABASE_URL: postgres://hmo:${POSTGRES_PASSWORD}@postgres:5432/hearmeout?sslmode=disable
+      MIGRATIONS_DIR: /app/db/migrations
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  analysis:
+    build:
+      context: ../services/analysis
+      dockerfile: Dockerfile
+      args:
+        WITH_WHISPER: "1"           # real STT
+    restart: unless-stopped
+    environment:
+      CONTROL_PLANE_URL: http://server:8080
+      ANALYSIS_INGEST_TOKEN: ${ANALYSIS_INGEST_TOKEN}
+      LIVEKIT_URL: ${LIVEKIT_URL}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+      STT_ENGINE: whisper
+      MODERATION_ENGINE: llm
+      REDIS_URL: redis://redis:6379
+      LLM_BASE_URL: http://ollama:11434
+      LLM_MODEL: ${LLM_MODEL:-qwen2.5:3b-instruct}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      FALLBACK_LLM_MODEL: ${FALLBACK_LLM_MODEL:-gpt-5.4-nano}
+    depends_on:
+      redis: { condition: service_healthy }
+      ollama: { condition: service_started }
+
+  # AI companion agent (speech-to-speech). Only useful with AI_ENABLED=true + a
+  # LiveKit Cloud + OpenAI Realtime key.
+  agent:
+    build:
+      context: ../services/agent
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    profiles: ["ai"]              # started only with --profile ai
+    environment:
+      LIVEKIT_URL: ${LIVEKIT_URL}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini-realtime-preview}
+    command: ["python", "companion.py", "start"]
+    depends_on:
+      - server
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    environment:
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-2}   # raise with VM cores
+      OLLAMA_KEEP_ALIVE: 30m
+    volumes:
+      - ollama:/root/.ollama
+
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hmo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: hearmeout
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "hmo"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7.4
+    restart: unless-stopped
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  centrifugo:
+    image: centrifugo/centrifugo:v5
+    restart: unless-stopped
+    command: ["centrifugo"]
+    environment:
+      CENTRIFUGO_ADMIN: "false"
+      CENTRIFUGO_API_KEY: ${CENTRIFUGO_API_KEY}
+      CENTRIFUGO_TOKEN_HMAC_SECRET_KEY: ${CENTRIFUGO_TOKEN_HMAC}
+      CENTRIFUGO_ALLOWED_ORIGINS: "*"
+      CENTRIFUGO_HEALTH: "true"
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: ["server", "/data"]
+    # Loopback-only on the VM: reachable solely via the admin SSH tunnel, never
+    # public (selfies are sensitive).
+    ports:
+      - "127.0.0.1:9000:9000"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY}
+    volumes:
+      - miniodata:/data
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+  ollama:
+  caddydata:
+  caddyconfig:

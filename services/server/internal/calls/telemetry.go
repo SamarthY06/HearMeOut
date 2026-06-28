@@ -40,13 +40,23 @@ type Telemetry struct {
 	lookup  SessionLookup
 	rdb     redis.UniversalClient
 	metrics MetricsRecorder
+	engage  Engager
 	authMW  func(http.Handler) http.Handler
+}
+
+// Engager records session engagement (implemented by session.Service). A
+// connected call means the listener joined — that counts as showing up.
+type Engager interface {
+	MarkEngaged(ctx context.Context, sessionID, accountID uuid.UUID)
 }
 
 // NewTelemetry wires the telemetry ingestor.
 func NewTelemetry(lookup SessionLookup, rdb redis.UniversalClient, metrics MetricsRecorder, authMW func(http.Handler) http.Handler) *Telemetry {
 	return &Telemetry{lookup: lookup, rdb: rdb, metrics: metrics, authMW: authMW}
 }
+
+// SetEngagement attaches the engagement recorder (best-effort on connect).
+func (t *Telemetry) SetEngagement(e Engager) { t.engage = e }
 
 // RegisterRoutes mounts the authenticated call-stats route.
 func (t *Telemetry) RegisterRoutes(mux *http.ServeMux) {
@@ -84,6 +94,12 @@ func (t *Telemetry) Record(ctx context.Context, sessionID, userID uuid.UUID, sta
 		if stats.SelectedCandidatePairType != "" && stats.SelectedCandidatePairType != "relay/relay" {
 			t.metrics.IncNonRelay()
 		}
+	}
+
+	// A connected/completed call means both peers are in the room — the listener
+	// showed up, so mark engagement (gates settlement).
+	if t.engage != nil && (stats.IceState == "connected" || stats.IceState == "completed") {
+		t.engage.MarkEngaged(ctx, sessionID, info.Listener)
 	}
 	return nil
 }

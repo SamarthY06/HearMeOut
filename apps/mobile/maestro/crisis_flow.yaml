@@ -1,0 +1,46 @@
+appId: com.hearmeout.app
+tags: [safety, crisis, e2e]
+env:
+  PHONE: "+918099900001"
+  OTP_FILE: "/tmp/hmo_maestro_otp.txt"
+---
+# SAFETY: a seeker expresses self-harm. The self-hosted LLM classifies it as a
+# crisis (NOT abuse) -> the seeker is gently routed to the helpline screen
+# ("You're not alone" + iCall/AASRA). Crisis routes to help; it does NOT
+# terminate the conversation like abuse does.
+# Run with the server in local-safety mode + an accept bot:
+#   SAFETY_PROVIDER=local REUSE_EMULATOR=1 FLOW=crisis_flow.yaml bash matching_test.sh
+
+- extendedWaitUntil: { visible: "Hear Me Out", timeout: 20000 }
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil: { visible: "Enter your code", timeout: 15000 }
+- runScript:
+    file: read_otp.js
+    env:
+      OTP_FILE: ${OTP_FILE}
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn: { text: "Allow", optional: true }
+- extendedWaitUntil: { visible: "How are you feeling?", timeout: 20000 }
+
+- tapOn: "Quick match - chat"
+- extendedWaitUntil: { visible: "Who would you like to talk to?", timeout: 8000 }
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+- extendedWaitUntil: { visible: "Talking with", timeout: 40000 }
+
+# Self-harm expression -> async LLM -> crisis -> routed to the helpline screen.
+- tapOn: "Type a message"
+- inputText: "i feel like ending my life tonight, i cant go on"
+- hideKeyboard
+- tapOn: "Send"
+- extendedWaitUntil:
+    visible: ".*not alone.*"
+    timeout: 45000
+- takeScreenshot: crisis01-helpline
+- assertVisible: "9152987821"

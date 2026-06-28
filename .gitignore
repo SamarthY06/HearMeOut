@@ -45,3 +45,9 @@ apps/mobile/e2e/shots/
 *.tfstate
 *.tfstate.*
 .terraform/
+deploy/.env.production
+deploy/secrets/
+.env.production
+
+# Maestro test screenshots (artifacts)
+apps/mobile/maestro/*.png

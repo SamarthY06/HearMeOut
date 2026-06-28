@@ -24,7 +24,7 @@ func httpFixture(t *testing.T) (*httptest.Server, *pgxpool.Pool, func(id uuid.UU
 		issuer, "test-hmac",
 	)
 	svc := NewService(NewRepo(pool), NewMatcher(rdb), profile.NewRepo(pool), nil)
-	h := NewHandler(svc, authSvc.Middleware(), nil, profile.NewRepo(pool))
+	h := NewHandler(svc, authSvc.Middleware(), nil, nil, profile.NewRepo(pool))
 	mux := http.NewServeMux()
 	h.RegisterRoutes(mux)
 	ts := httptest.NewServer(mux)

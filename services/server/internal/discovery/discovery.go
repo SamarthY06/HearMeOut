@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/hearmeout/hearmeout/services/server/internal/auth"
@@ -52,7 +53,7 @@ type Filters struct {
 
 // Availability reports which listeners can be reached right now (Redis pool).
 type Availability interface {
-	AvailableIDs(ctx context.Context) (map[string]bool, error)
+	AvailableIDs(ctx context.Context, now int64) (map[string]bool, error)
 }
 
 // Repo queries verified listeners from Postgres.
@@ -224,7 +225,7 @@ func (h *Handler) detail(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) availability(ctx context.Context) map[string]bool {
 	avail := map[string]bool{}
 	if h.avail != nil {
-		if a, aerr := h.avail.AvailableIDs(ctx); aerr == nil {
+		if a, aerr := h.avail.AvailableIDs(ctx, time.Now().Unix()); aerr == nil {
 			avail = a
 		}
 	}

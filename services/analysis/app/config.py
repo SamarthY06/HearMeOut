@@ -16,6 +16,7 @@ class Config:
     whisper_model: str
     whisper_device: str
     default_lang: str | None
+    moderation_engine: str  # mock | presidio | llm
 
 
 def load() -> Config:
@@ -29,4 +30,5 @@ def load() -> Config:
         whisper_model=os.getenv("WHISPER_MODEL", "base"),
         whisper_device=os.getenv("WHISPER_DEVICE", "cpu"),
         default_lang=os.getenv("STT_LANG") or None,
+        moderation_engine=os.getenv("MODERATION_ENGINE", "mock"),
     )

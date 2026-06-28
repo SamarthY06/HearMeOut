@@ -100,7 +100,9 @@ func (s *Service) GetCallToken(ctx context.Context, sessionID, userID uuid.UUID,
 	if userID != info.Seeker && userID != info.Listener {
 		return CallToken{}, ErrNotMember
 	}
-	if info.Mode != "call" {
+	// Voice sessions ("call") and AI-companion sessions ("ai") both use LiveKit
+	// rooms; chat-only sessions don't get a call token.
+	if info.Mode != "call" && info.Mode != "ai" {
 		return CallToken{}, ErrNotCall
 	}
 	if info.Status != "active" {
