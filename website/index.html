@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>HearMeOut: You deserve to be heard</title>
+<meta name="description" content="Anonymous, judgment-free emotional support. Talk to a real, verified listener over voice or chat, whenever you need. Calm, private, and made for India." />
+<meta name="theme-color" content="#0A0F24" />
+
+<!-- Open Graph / social -->
+<meta property="og:title" content="HearMeOut: You deserve to be heard" />
+<meta property="og:description" content="Anonymous emotional support. A real person to listen, whenever you need, voice or chat, fully private." />
+<meta property="og:type" content="website" />
+<meta property="og:url" content="https://hearmeout.me" />
+<meta name="twitter:card" content="summary_large_image" />
+
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='16' fill='%235BC0BE'/%3E%3Cpath d='M9 16c0-3.9 3.1-7 7-7s7 3.1 7 7-3.1 7-7 7' fill='none' stroke='%230A0F24' stroke-width='2.4' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='2.4' fill='%230A0F24'/%3E%3C/svg%3E" />
+
+<style>
+  :root{
+    --bg:#0A0F24; --bg2:#0E1838; --surface:#161E3A; --surface-alt:#1E2747;
+    --primary:#5BC0BE; --primary-dark:#3A9D9B; --accent:#FF8A5B; --accent-dark:#F2685B;
+    --text:#F5F7FB; --muted:#9DA3B4; --faint:#6B7390; --border:rgba(255,255,255,0.08);
+    --maxw:1140px; --r-lg:24px; --r-xl:30px;
+    --ease:cubic-bezier(.22,.61,.36,1);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{
+    font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+    background:var(--bg); color:var(--text); line-height:1.6;
+    -webkit-font-smoothing:antialiased; overflow-x:hidden;
+  }
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:0 24px}
+  section{position:relative;z-index:1}
+
+  /* ---------- ambient gradient mesh background ---------- */
+  .mesh{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+  .mesh::before,.mesh::after{
+    content:"";position:absolute;border-radius:50%;filter:blur(90px);opacity:.5;
+  }
+  .mesh::before{width:560px;height:560px;top:-180px;left:-120px;
+    background:radial-gradient(circle,rgba(91,192,190,.55),transparent 70%)}
+  .mesh::after{width:620px;height:620px;top:18%;right:-200px;
+    background:radial-gradient(circle,rgba(58,111,176,.45),transparent 70%)}
+  .mesh i{position:absolute;width:480px;height:480px;border-radius:50%;filter:blur(100px);
+    bottom:-220px;left:35%;opacity:.32;
+    background:radial-gradient(circle,rgba(255,138,91,.5),transparent 70%)}
+
+  /* ---------- nav ---------- */
+  header{position:sticky;top:0;z-index:50;backdrop-filter:blur(14px);
+    background:rgba(10,15,36,.55);border-bottom:1px solid transparent;transition:border-color .3s,background .3s}
+  header.scrolled{border-bottom:1px solid var(--border);background:rgba(10,15,36,.8)}
+  nav{display:flex;align-items:center;justify-content:space-between;height:72px}
+  .brand{display:flex;align-items:center;gap:11px;font-weight:800;font-size:19px;letter-spacing:-.02em}
+  .brand .logo{width:34px;height:34px;flex:none}
+  .navlinks{display:flex;align-items:center;gap:34px}
+  .navlinks a{color:var(--muted);font-weight:500;font-size:15px;transition:color .2s}
+  .navlinks a:hover{color:var(--text)}
+  .btn{display:inline-flex;align-items:center;gap:9px;font-weight:700;font-size:15px;
+    padding:12px 22px;border-radius:999px;cursor:pointer;border:none;transition:transform .25s var(--ease),box-shadow .25s,filter .2s;white-space:nowrap}
+  .btn-primary{background:linear-gradient(135deg,var(--primary),var(--primary-dark));color:#04121a;
+    box-shadow:0 10px 30px -8px rgba(91,192,190,.55)}
+  .btn-primary:hover{transform:translateY(-2px);filter:brightness(1.06);box-shadow:0 16px 40px -10px rgba(91,192,190,.7)}
+  .btn-ghost{background:rgba(255,255,255,.06);color:var(--text);border:1px solid var(--border)}
+  .btn-ghost:hover{background:rgba(255,255,255,.1)}
+  .nav-cta{display:flex;gap:12px;align-items:center}
+  @media(max-width:820px){.navlinks{display:none}}
+
+  /* ---------- hero ---------- */
+  .hero{padding:96px 0 60px;position:relative}
+  .hero-grid{display:grid;grid-template-columns:1.05fr .95fr;gap:48px;align-items:center}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;
+    color:var(--primary);background:rgba(91,192,190,.12);border:1px solid rgba(91,192,190,.25);
+    padding:7px 14px;border-radius:999px;margin-bottom:24px}
+  .eyebrow .dot{width:7px;height:7px;border-radius:50%;background:var(--primary);box-shadow:0 0 0 0 rgba(91,192,190,.7);animation:pulse 2.4s infinite}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(91,192,190,.6)}70%{box-shadow:0 0 0 10px rgba(91,192,190,0)}100%{box-shadow:0 0 0 0 rgba(91,192,190,0)}}
+  h1{font-size:clamp(40px,5.6vw,64px);line-height:1.04;font-weight:800;letter-spacing:-.03em;margin-bottom:22px}
+  h1 .grad{background:linear-gradient(120deg,var(--primary),#7fd6d4 40%,var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .lead{font-size:clamp(17px,2.1vw,20px);color:var(--muted);max-width:520px;margin-bottom:34px}
+  .cta-row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+  .store-badge{display:inline-flex;align-items:center;gap:12px;background:#000;border:1px solid var(--border);
+    padding:11px 20px;border-radius:14px;transition:transform .25s var(--ease),border-color .2s}
+  .store-badge:hover{transform:translateY(-2px);border-color:rgba(255,255,255,.25)}
+  .store-badge svg{width:26px;height:26px;flex:none}
+  .store-badge .sb-sm{font-size:11px;color:var(--muted);line-height:1.1}
+  .store-badge .sb-lg{font-size:17px;font-weight:700;line-height:1.1}
+  .trust{display:flex;gap:22px;margin-top:34px;flex-wrap:wrap;color:var(--faint);font-size:14px;font-weight:500}
+  .trust span{display:flex;align-items:center;gap:8px}
+  .trust svg{width:16px;height:16px;color:var(--primary)}
+  @media(max-width:880px){.hero-grid{grid-template-columns:1fr;gap:8px}.hero{padding:60px 0 40px}}
+
+  /* ---------- phone mock + breathing orb ---------- */
+  .phone-stage{position:relative;display:flex;justify-content:center;align-items:center;min-height:560px}
+  .orb{position:absolute;width:340px;height:340px;border-radius:50%;
+    background:radial-gradient(circle at 38% 34%,rgba(91,192,190,.9),rgba(58,111,176,.25) 60%,transparent 72%);
+    filter:blur(8px);animation:breathe 6s ease-in-out infinite;z-index:0}
+  @keyframes breathe{0%,100%{transform:scale(.92);opacity:.7}50%{transform:scale(1.08);opacity:1}}
+  .phone{position:relative;z-index:2;width:280px;height:570px;border-radius:42px;
+    background:linear-gradient(170deg,#10182f,#0b1124);border:1px solid rgba(255,255,255,.1);
+    box-shadow:0 40px 90px -30px rgba(0,0,0,.8),inset 0 1px 0 rgba(255,255,255,.06);
+    padding:14px;animation:float 7s ease-in-out infinite}
+  @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-14px)}}
+  .phone-screen{width:100%;height:100%;border-radius:30px;background:linear-gradient(180deg,#0A0F24,#0E1838);
+    overflow:hidden;display:flex;flex-direction:column;padding:26px 20px;position:relative}
+  .notch{position:absolute;top:14px;left:50%;transform:translateX(-50%);width:90px;height:22px;border-radius:999px;background:#05080f;z-index:3}
+  .ps-top{font-size:12px;color:var(--faint);text-align:center;margin-top:18px;font-weight:600}
+  .ps-orb{width:120px;height:120px;border-radius:50%;margin:30px auto 18px;
+    background:radial-gradient(circle at 40% 35%,#7fd6d4,#3A6FB0 70%);
+    box-shadow:0 0 40px rgba(91,192,190,.5);animation:breathe 5s ease-in-out infinite}
+  .ps-h{font-size:19px;font-weight:800;text-align:center;letter-spacing:-.02em}
+  .ps-sub{font-size:13px;color:var(--muted);text-align:center;margin-top:6px;line-height:1.5}
+  .ps-card{margin-top:auto;background:rgba(255,255,255,.05);border:1px solid var(--border);border-radius:18px;padding:14px}
+  .ps-row{display:flex;align-items:center;gap:10px}
+  .ps-av{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent-dark));flex:none}
+  .ps-name{font-size:13px;font-weight:700}.ps-meta{font-size:11px;color:var(--faint)}
+  .ps-btn{margin-top:12px;background:linear-gradient(135deg,var(--primary),var(--primary-dark));color:#04121a;
+    text-align:center;font-weight:700;font-size:14px;padding:11px;border-radius:12px}
+  @media(max-width:880px){.phone-stage{min-height:480px;margin-top:20px}.phone{width:248px;height:506px}}
+
+  /* ---------- generic section heads ---------- */
+  .sec{padding:90px 0}
+  .sec-head{text-align:center;max-width:640px;margin:0 auto 56px}
+  .sec-head .kicker{color:var(--primary);font-weight:700;font-size:14px;letter-spacing:.08em;text-transform:uppercase}
+  .sec-head h2{font-size:clamp(30px,4vw,44px);font-weight:800;letter-spacing:-.025em;margin:12px 0 14px;line-height:1.1}
+  .sec-head p{color:var(--muted);font-size:18px}
+
+  /* positioning strip */
+  .strip{text-align:center;padding:70px 0}
+  .strip p{font-size:clamp(24px,3.4vw,36px);font-weight:700;letter-spacing:-.02em;max-width:860px;margin:0 auto;line-height:1.3}
+  .strip .hl{color:var(--primary)}
+
+  /* steps */
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:24px}
+  .step{background:linear-gradient(180deg,var(--surface),rgba(22,30,58,.4));border:1px solid var(--border);
+    border-radius:var(--r-lg);padding:34px 28px;position:relative;transition:transform .3s var(--ease),border-color .3s}
+  .step:hover{transform:translateY(-6px);border-color:rgba(91,192,190,.35)}
+  .step .num{font-size:14px;font-weight:800;color:#04121a;background:var(--primary);width:30px;height:30px;
+    border-radius:50%;display:grid;place-items:center;margin-bottom:18px}
+  .step h3{font-size:20px;font-weight:700;margin-bottom:8px;letter-spacing:-.01em}
+  .step p{color:var(--muted);font-size:15px}
+  @media(max-width:820px){.steps{grid-template-columns:1fr}}
+
+  /* features */
+  .features{display:grid;grid-template-columns:repeat(3,1fr);gap:24px}
+  .feat{background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:var(--r-lg);
+    padding:30px;transition:transform .3s var(--ease),background .3s}
+  .feat:hover{transform:translateY(-6px);background:rgba(255,255,255,.055)}
+  .feat .ic{width:50px;height:50px;border-radius:14px;display:grid;place-items:center;margin-bottom:18px;
+    background:rgba(91,192,190,.12);border:1px solid rgba(91,192,190,.25)}
+  .feat .ic svg{width:24px;height:24px;color:var(--primary)}
+  .feat.warm .ic{background:rgba(255,138,91,.12);border-color:rgba(255,138,91,.28)}
+  .feat.warm .ic svg{color:var(--accent)}
+  .feat h3{font-size:19px;font-weight:700;margin-bottom:8px;letter-spacing:-.01em}
+  .feat p{color:var(--muted);font-size:15px}
+  @media(max-width:820px){.features{grid-template-columns:1fr}}
+
+  /* listener band */
+  .band{background:linear-gradient(135deg,rgba(91,192,190,.1),rgba(58,111,176,.06));
+    border:1px solid var(--border);border-radius:var(--r-xl);padding:56px;display:grid;
+    grid-template-columns:1.1fr .9fr;gap:40px;align-items:center;overflow:hidden;position:relative}
+  .band h2{font-size:clamp(28px,3.6vw,40px);font-weight:800;letter-spacing:-.025em;line-height:1.1;margin-bottom:16px}
+  .band p{color:var(--muted);font-size:17px;margin-bottom:26px}
+  .band ul{list-style:none;display:flex;flex-direction:column;gap:14px}
+  .band li{display:flex;gap:12px;align-items:flex-start;font-size:15px}
+  .band li svg{width:20px;height:20px;color:var(--primary);flex:none;margin-top:2px}
+  .earn-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:30px;text-align:center}
+  .earn-card .big{font-size:46px;font-weight:800;background:linear-gradient(120deg,var(--primary),var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .earn-card .cap{color:var(--muted);font-size:14px;margin-top:4px}
+  .earn-card .div{height:1px;background:var(--border);margin:22px 0}
+  .earn-card .pay{font-size:14px;color:var(--text);font-weight:600}
+  .earn-card .pay span{color:var(--muted);font-weight:400}
+  @media(max-width:820px){.band{grid-template-columns:1fr;padding:36px 26px}}
+
+  /* safety */
+  .safety{display:grid;grid-template-columns:repeat(2,1fr);gap:20px}
+  .scard{display:flex;gap:16px;padding:24px;background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:18px}
+  .scard .ic{width:44px;height:44px;border-radius:12px;flex:none;display:grid;place-items:center;background:rgba(91,192,190,.1)}
+  .scard .ic svg{width:22px;height:22px;color:var(--primary)}
+  .scard h4{font-size:16px;font-weight:700;margin-bottom:5px}
+  .scard p{color:var(--muted);font-size:14px}
+  @media(max-width:680px){.safety{grid-template-columns:1fr}}
+
+  /* faq */
+  .faq{max-width:780px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+  details{background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:16px;padding:4px 22px;transition:background .2s}
+  details[open]{background:rgba(255,255,255,.05)}
+  summary{cursor:pointer;list-style:none;padding:18px 0;font-weight:600;font-size:16px;display:flex;justify-content:space-between;align-items:center;gap:16px}
+  summary::-webkit-details-marker{display:none}
+  summary .chev{width:20px;height:20px;color:var(--muted);transition:transform .25s;flex:none}
+  details[open] summary .chev{transform:rotate(45deg)}
+  details p{color:var(--muted);font-size:15px;padding:0 0 20px}
+
+  /* final cta */
+  .final{text-align:center;padding:96px 24px;background:radial-gradient(ellipse at center,rgba(91,192,190,.1),transparent 70%)}
+  .final h2{font-size:clamp(32px,4.6vw,52px);font-weight:800;letter-spacing:-.03em;margin-bottom:18px;line-height:1.08}
+  .final p{color:var(--muted);font-size:19px;max-width:520px;margin:0 auto 32px}
+
+  /* footer */
+  footer{border-top:1px solid var(--border);padding:72px 0 44px;color:var(--faint);font-size:14px}
+  .crisis{background:rgba(230,71,93,.08);border:1px solid rgba(230,71,93,.25);border-radius:16px;
+    padding:20px 24px;font-size:14px;line-height:1.7;color:#f3b4bd;margin-bottom:56px}
+  .crisis b{color:#fff}
+  .foot-main{display:flex;justify-content:space-between;gap:48px 64px;flex-wrap:wrap;margin-bottom:44px}
+  .foot-brand{max-width:300px}
+  .foot-brand .brand{margin-bottom:14px}
+  .foot-brand p{color:var(--faint);font-size:14px;line-height:1.7}
+  .foot-cols{display:flex;gap:56px;flex-wrap:wrap}
+  .foot-col{display:flex;flex-direction:column;gap:13px}
+  .foot-col h5{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);font-weight:700;margin-bottom:3px}
+  .foot-col a{color:var(--faint);font-size:14px;transition:color .2s}
+  .foot-col a:hover{color:var(--text)}
+  .foot-bottom{border-top:1px solid var(--border);padding-top:30px;display:flex;justify-content:space-between;
+    align-items:flex-start;gap:16px 32px;flex-wrap:wrap;font-size:13px;line-height:1.7}
+  .foot-bottom .disc{max-width:560px;color:var(--faint)}
+  @media(max-width:640px){.foot-main{gap:36px}}
+  .crisis b{color:#fff}
+
+  /* hero social proof avatars */
+  .social{display:flex;align-items:center;gap:14px;margin-top:28px}
+  .avatars{display:flex}
+  .avatars img{width:42px;height:42px;border-radius:50%;border:2px solid var(--bg);object-fit:cover;margin-left:-12px;box-shadow:0 4px 12px rgba(0,0,0,.4)}
+  .avatars img:first-child{margin-left:0}
+  .social .st{font-size:14px;color:var(--muted);line-height:1.4}
+  .social .st b{color:var(--text);font-weight:700}
+
+  /* real-moments photo collage */
+  .moments-grid{display:grid;grid-template-columns:repeat(4,1fr);grid-auto-rows:185px;gap:16px}
+  .moments-grid figure{position:relative;border-radius:var(--r-lg);overflow:hidden;margin:0;
+    border:1px solid var(--border);transition:transform .4s var(--ease)}
+  .moments-grid figure:hover{transform:translateY(-5px)}
+  .moments-grid img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .8s var(--ease)}
+  .moments-grid figure:hover img{transform:scale(1.05)}
+  .moments-grid figcaption{position:absolute;inset:0;display:flex;align-items:flex-end;padding:20px;
+    background:linear-gradient(to top,rgba(7,11,26,.82) 8%,rgba(7,11,26,.1) 55%,transparent);
+    font-size:16px;font-weight:600;letter-spacing:-.01em;color:#fff;line-height:1.35}
+  .m-big{grid-column:span 2;grid-row:span 2}
+  .m-wide{grid-column:span 2}
+  @media(max-width:820px){
+    .moments-grid{grid-template-columns:repeat(2,1fr);grid-auto-rows:150px}
+    .m-big{grid-column:span 2;grid-row:span 1}.m-wide{grid-column:span 2}
+  }
+
+  /* listener band photo */
+  .band-photo{position:relative;border-radius:var(--r-lg);overflow:hidden;min-height:360px;border:1px solid var(--border)}
+  .band-photo>img{width:100%;height:100%;min-height:360px;object-fit:cover;display:block}
+  .band-photo .earn-card{position:absolute;right:18px;bottom:18px;width:210px;padding:22px;
+    background:rgba(12,18,40,.82);backdrop-filter:blur(12px);text-align:center;margin:0}
+  .band-photo .earn-card .big{font-size:38px}
+  @media(max-width:820px){.band-photo{min-height:300px}.band-photo>img{min-height:300px}}
+
+  /* reveal on scroll */
+  .reveal{opacity:0;transform:translateY(24px);transition:opacity .7s var(--ease),transform .7s var(--ease)}
+  .reveal.in{opacity:1;transform:none}
+</style>
+</head>
+<body>
+<div class="mesh"><i></i></div>
+
+<!-- ============ NAV ============ -->
+<header id="hdr">
+  <div class="wrap">
+    <nav>
+      <a class="brand" href="#top">
+        <svg class="logo" viewBox="0 0 32 32" fill="none"><circle cx="16" cy="16" r="16" fill="#5BC0BE"/><path d="M9 16c0-3.9 3.1-7 7-7s7 3.1 7 7-3.1 7-7 7" stroke="#0A0F24" stroke-width="2.4" stroke-linecap="round"/><circle cx="16" cy="16" r="2.4" fill="#0A0F24"/></svg>
+        HearMeOut
+      </a>
+      <div class="navlinks">
+        <a href="#how">How it works</a>
+        <a href="#features">Features</a>
+        <a href="#listeners">For listeners</a>
+        <a href="#safety">Safety</a>
+        <a href="#faq">FAQ</a>
+      </div>
+      <div class="nav-cta">
+        <a class="btn btn-primary" href="#get">Get the app</a>
+      </div>
+    </nav>
+  </div>
+</header>
+
+<a id="top"></a>
+<!-- ============ HERO ============ -->
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div class="reveal">
+      <span class="eyebrow"><span class="dot"></span> Anonymous · Made for India</span>
+      <h1>You deserve<br>to be <span class="grad">heard.</span></h1>
+      <p class="lead">Some days you just need someone to listen, no advice, no judgment, no names. HearMeOut connects you to a real, verified listener over voice or chat, in seconds.</p>
+      <div class="cta-row" id="get">
+        <a class="store-badge" href="#" aria-label="Get it on Google Play">
+          <svg viewBox="0 0 512 512" fill="none"><path d="M48 59.6v392.8c0 6.4 7.3 10 12.4 6.1L300 256 60.4 53.5C55.3 49.6 48 53.2 48 59.6Z" fill="#5BC0BE"/><path d="m360 196-60-44L72 357l216-101z" fill="#FF8A5B"/><path d="M464 240c11 6.6 11 25.4 0 32l-104 60-72-76 72-76 104 60z" fill="#FFD166"/><path d="M300 256 72 53.5 360 196l-60 60z" fill="#7fd6d4"/></svg>
+          <span><span class="sb-sm">Coming soon on</span><br><span class="sb-lg">Google Play</span></span>
+        </a>
+        <a class="btn btn-ghost" href="#how">See how it works</a>
+      </div>
+      <div class="social">
+        <div class="avatars">
+          <img src="assets/av1.jpg" alt="" width="42" height="42" />
+          <img src="assets/av2.jpg" alt="" width="42" height="42" />
+          <img src="assets/av3.jpg" alt="" width="42" height="42" />
+        </div>
+        <div class="st"><b>People are being heard right now.</b><br>Join a kinder way to feel less alone.</div>
+      </div>
+      <div class="trust">
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" stroke-linecap="round" stroke-linejoin="round"/></svg> Verified listeners</span>
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> Fully anonymous</span>
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round"/></svg> 24 / 7</span>
+      </div>
+    </div>
+
+    <div class="phone-stage reveal">
+      <div class="orb"></div>
+      <div class="phone">
+        <div class="notch"></div>
+        <div class="phone-screen">
+          <div class="ps-top">● Connected · anonymous</div>
+          <div class="ps-orb"></div>
+          <div class="ps-h">Take a breath.</div>
+          <div class="ps-sub">Someone’s here and ready<br>to listen, just for you.</div>
+          <div class="ps-card">
+            <div class="ps-row">
+              <div class="ps-av"></div>
+              <div><div class="ps-name">A kind listener</div><div class="ps-meta">★ 4.9 · usually replies in seconds</div></div>
+            </div>
+            <div class="ps-btn">Start talking</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ POSITIONING STRIP ============ -->
+<section class="strip wrap reveal">
+  <p>Not therapy. Not a hotline. <span class="hl">Just someone who genuinely listens</span>, whenever it gets heavy.</p>
+</section>
+
+<!-- ============ REAL MOMENTS ============ -->
+<section class="sec" style="padding-top:30px" id="moments">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker">Real moments</span>
+      <h2>Real people. Real conversations.</h2>
+      <p>Behind every chat is a person who felt a little lighter for having talked.</p>
+    </div>
+    <div class="moments-grid">
+      <figure class="m-big reveal"><img src="assets/lake.jpg" alt="Two friends in a warm, open conversation outdoors" loading="lazy" /><figcaption>“I finally said the thing I’d been holding in.”</figcaption></figure>
+      <figure class="m-wide reveal"><img src="assets/listen.jpg" alt="One person listening intently to another" loading="lazy" /><figcaption>“Someone actually listened, no advice, no judgment.”</figcaption></figure>
+      <figure class="reveal"><img src="assets/warm.jpg" alt="Two people sharing a warm, kind moment" loading="lazy" /><figcaption>“Just kindness.”</figcaption></figure>
+      <figure class="reveal"><img src="assets/winter.jpg" alt="Two friends connecting on a quiet evening" loading="lazy" /><figcaption>“I didn’t feel alone tonight.”</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<!-- ============ HOW IT WORKS ============ -->
+<section class="sec" id="how">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker">How it works</span>
+      <h2>Three taps to feeling lighter</h2>
+      <p>No forms, no profiles, no waiting rooms. Just open the app and talk.</p>
+    </div>
+    <div class="steps">
+      <div class="step reveal"><div class="num">1</div><h3>Share what’s on your mind</h3><p>Pick a mood or a topic, relationships, stress, loneliness, work, or just “a rough day.” Stay completely anonymous.</p></div>
+      <div class="step reveal"><div class="num">2</div><h3>Get matched in seconds</h3><p>We instantly connect you with an available, verified listener who’s a good fit, no scheduling, no friction.</p></div>
+      <div class="step reveal"><div class="num">3</div><h3>Talk it out, your way</h3><p>Voice or text, for as long as you need. When you’re done, you’re done, your conversation stays private.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FEATURES ============ -->
+<section class="sec" id="features">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker">Why HearMeOut</span>
+      <h2>Built for safety, made to feel calm</h2>
+      <p>Every detail, from anonymity to verification, is designed so you can open up without fear.</p>
+    </div>
+    <div class="features">
+      <div class="feat reveal">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+        <h3>Anonymous by design</h3><p>No real names, no photos required to seek support. What you say stays between you and your listener.</p>
+      </div>
+      <div class="feat reveal">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v4" stroke-linecap="round"/></svg></div>
+        <h3>Voice or chat</h3><p>Type when words are easier written, or talk when you just need a human voice. Switch anytime.</p>
+      </div>
+      <div class="feat reveal">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" stroke-linecap="round" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <h3>Verified listeners</h3><p>Every listener passes identity, liveness and social verification, so you’re always talking to a real, accountable person.</p>
+      </div>
+      <div class="feat reveal warm">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a4 4 0 0 1 4 4 4 4 0 0 1 0 8 4 4 0 0 1-8 0 4 4 0 0 1 0-8 4 4 0 0 1 4-4z"/><path d="M12 7v10M8.5 9.5l7 5M15.5 9.5l-7 5" stroke-linecap="round"/></svg></div>
+        <h3>AI companion, anytime</h3><p>Not ready to talk to a person? A warm, private AI companion is there 24/7, for the 3am thoughts too.</p>
+      </div>
+      <div class="feat reveal">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round"/></svg></div>
+        <h3>There in seconds</h3><p>No appointments. Open the app at any hour and someone caring is ready to hear you out.</p>
+      </div>
+      <div class="feat reveal warm">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 1 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z" stroke-linejoin="round"/></svg></div>
+        <h3>Kind, by default</h3><p>Real-time safety checks and a strong community code keep every conversation respectful and caring.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FOR LISTENERS ============ -->
+<section class="sec" id="listeners">
+  <div class="wrap">
+    <div class="band reveal">
+      <div>
+        <h2>Good at listening?<br>Get paid for your kindness.</h2>
+        <p>Turn your empathy into income. Support people who need it, on your own schedule, and get paid straight to your UPI.</p>
+        <ul>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round"/></svg> Earnings land in your wallet the moment a call ends</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round"/></svg> Withdraw instantly, or for free with weekly payouts</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round"/></svg> You choose when you’re available, zero pressure</li>
+        </ul>
+      </div>
+      <div class="band-photo">
+        <img src="assets/support.jpg" alt="A listener offering warm, supportive company" loading="lazy" />
+        <div class="earn-card">
+          <div class="cap">Earn around</div>
+          <div class="big">₹75<span style="font-size:18px;color:var(--muted);font-weight:600">/hr</span></div>
+          <div class="cap">just for being there</div>
+          <div class="div"></div>
+          <div class="pay">Paid to UPI <span>· instant or weekly</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SAFETY ============ -->
+<section class="sec" id="safety">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker">Trust &amp; safety</span>
+      <h2>Your safety is the whole point</h2>
+      <p>Opening up is brave. We work hard to make sure it’s also safe.</p>
+    </div>
+    <div class="safety">
+      <div class="scard reveal"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div><h4>Verified, accountable listeners</h4><p>Identity + liveness + social checks before anyone can listen.</p></div></div>
+      <div class="scard reveal"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01" stroke-linecap="round"/></svg></div><div><h4>Crisis support, built in</h4><p>If a conversation signals real danger, we surface professional helplines immediately.</p></div></div>
+      <div class="scard reveal"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div><div><h4>Private &amp; encrypted</h4><p>Conversations are protected and never tied to your real identity.</p></div></div>
+      <div class="scard reveal"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 4 6v6c0 5 8 10 8 10s8-5 8-10V6l-8-4z"/><path d="m9 12 2 2 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div><h4>Real-time moderation</h4><p>Automatic safety checks keep every chat respectful, report or block anytime.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FAQ ============ -->
+<section class="sec" id="faq">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker">FAQ</span>
+      <h2>Good questions</h2>
+    </div>
+    <div class="faq">
+      <details class="reveal"><summary>Is HearMeOut a replacement for therapy?<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg></summary><p>No. HearMeOut is peer emotional support, a kind human to talk to. It’s not medical or mental-health treatment. If you’re in crisis or need clinical care, we’ll point you to professional helplines.</p></details>
+      <details class="reveal"><summary>Am I really anonymous?<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg></summary><p>Yes. As a seeker you don’t share your name or photo. Listeners are verified for safety, but your conversations are never linked to your real identity.</p></details>
+      <details class="reveal"><summary>How much does it cost?<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg></summary><p>Talking is affordable and pay-as-you-go, you only pay for the time you use, topped up securely in the app. The AI companion has its own simple per-minute rate.</p></details>
+      <details class="reveal"><summary>Who are the listeners?<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg></summary><p>Everyday empathetic people who’ve passed identity, liveness and social verification. They’re not therapists, they’re trained to listen with warmth and without judgment.</p></details>
+      <details class="reveal"><summary>How do I become a listener?<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg></summary><p>Download the app, complete verification, add your UPI, and set yourself available. You earn for every session and can withdraw instantly or weekly.</p></details>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FINAL CTA ============ -->
+<section class="final reveal">
+  <div class="wrap">
+    <h2>Whatever you’re carrying,<br>you don’t have to carry it alone.</h2>
+    <p>Download HearMeOut and talk to someone who’ll truly listen, tonight.</p>
+    <div class="cta-row" style="justify-content:center">
+      <a class="store-badge" href="#" aria-label="Get it on Google Play">
+        <svg viewBox="0 0 512 512" fill="none"><path d="M48 59.6v392.8c0 6.4 7.3 10 12.4 6.1L300 256 60.4 53.5C55.3 49.6 48 53.2 48 59.6Z" fill="#5BC0BE"/><path d="m360 196-60-44L72 357l216-101z" fill="#FF8A5B"/><path d="M464 240c11 6.6 11 25.4 0 32l-104 60-72-76 72-76 104 60z" fill="#FFD166"/><path d="M300 256 72 53.5 360 196l-60 60z" fill="#7fd6d4"/></svg>
+        <span><span class="sb-sm">Coming soon on</span><br><span class="sb-lg">Google Play</span></span>
+      </a>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FOOTER ============ -->
+<footer>
+  <div class="wrap">
+    <div class="crisis">
+      <b>In immediate distress?</b> HearMeOut is peer support, not a crisis service. If you or someone else is in danger, please contact a professional helpline right away. In India, call <b>Tele-MANAS 14416</b> or <b>112</b> (emergency).
+    </div>
+
+    <div class="foot-main">
+      <div class="foot-brand">
+        <a class="brand" href="#top">
+          <svg class="logo" viewBox="0 0 32 32" fill="none"><circle cx="16" cy="16" r="16" fill="#5BC0BE"/><path d="M9 16c0-3.9 3.1-7 7-7s7 3.1 7 7-3.1 7-7 7" stroke="#0A0F24" stroke-width="2.4" stroke-linecap="round"/><circle cx="16" cy="16" r="2.4" fill="#0A0F24"/></svg>
+          HearMeOut
+        </a>
+        <p>A kinder way to feel less alone. Anonymous emotional support, whenever you need it.</p>
+      </div>
+
+      <div class="foot-cols">
+        <div class="foot-col">
+          <h5>Product</h5>
+          <a href="#how">How it works</a>
+          <a href="#features">Features</a>
+          <a href="#listeners">For listeners</a>
+          <a href="#safety">Safety</a>
+        </div>
+        <div class="foot-col">
+          <h5>Company</h5>
+          <a href="/privacy">Privacy Policy</a>
+          <a href="/terms">Terms of Service</a>
+          <a href="mailto:hello@hearmeout.me">Contact</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot-bottom">
+      <span>© <span id="yr"></span> HearMeOut. Made with care in India.</span>
+      <span class="disc">Peer emotional support. Not a substitute for professional medical or mental-health treatment.</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+  // sticky nav shadow
+  const hdr=document.getElementById('hdr');
+  addEventListener('scroll',()=>hdr.classList.toggle('scrolled',scrollY>12));
+  // reveal on scroll
+  const io=new IntersectionObserver((es)=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target);}}),{threshold:.14});
+  document.querySelectorAll('.reveal').forEach(el=>io.observe(el));
+  document.getElementById('yr').textContent=new Date().getFullYear();
+</script>
+</body>
+</html>
