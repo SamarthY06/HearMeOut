@@ -4,6 +4,14 @@
 # Only api.<domain> is exposed. The admin plane (/v1/admin/*) is HARD-DENIED from
 # the public internet — operators reach it solely via an SSH tunnel to the VM's
 # 127.0.0.1:8080. There is intentionally no admin.<domain>.
+#
+# The apex/marketing site (hearmeout.me) is served elsewhere (Cloudflare Pages),
+# so this proxy intentionally manages ONLY api.<domain>.
+
+{
+	email admin@{$DOMAIN}
+	acme_ca https://acme-v02.api.letsencrypt.org/directory   # production Let's Encrypt
+}
 
 api.{$DOMAIN} {
 	encode gzip
@@ -46,9 +54,4 @@ api.{$DOMAIN} {
 		output stdout
 		format console
 	}
-}
-
-# Bare apex -> redirect to a marketing page or the API host. Adjust as needed.
-{$DOMAIN} {
-	redir https://api.{$DOMAIN} 302
 }
