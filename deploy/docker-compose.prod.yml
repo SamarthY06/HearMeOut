@@ -109,7 +109,7 @@ services:
       # the admin browser over the SSH tunnel (forward VM :9000 -> laptop :9000),
       # so the public endpoint is localhost — selfies are NEVER public.
       S3_ENDPOINT: minio:9000
-      S3_PUBLIC_ENDPOINT: http://localhost:9000
+      S3_PUBLIC_ENDPOINT: localhost:9000   # host:port only (scheme comes from S3_USE_SSL); used for admin pre-signed URLs over the SSH tunnel
       S3_ACCESS_KEY: ${S3_ACCESS_KEY}
       S3_SECRET_KEY: ${S3_SECRET_KEY}
       S3_BUCKET: hmo-verifications
@@ -140,7 +140,10 @@ services:
       context: ../services/analysis
       dockerfile: Dockerfile
       args:
-        WITH_WHISPER: "1"           # real STT
+        # Real STT (PyTorch/Whisper) is heavy (~1.5GB RAM). Off by default so the
+        # stack fits a 4GB VM; set WITH_WHISPER=1 (+ STT_ENGINE=whisper, bigger VM
+        # or a dedicated worker) to enable real transcription.
+        WITH_WHISPER: ${WITH_WHISPER:-0}
     restart: unless-stopped
     environment:
       CONTROL_PLANE_URL: http://server:8080
