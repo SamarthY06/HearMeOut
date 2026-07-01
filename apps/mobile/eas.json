@@ -10,6 +10,9 @@
       "android": {
         "buildType": "apk"
       },
+      "ios": {
+        "simulator": true
+      },
       "env": {
         "EXPO_PUBLIC_API_URL": "http://10.0.2.2:8080",
         "EXPO_PUBLIC_CENTRIFUGO_URL": "ws://10.0.2.2:8000/connection/websocket"
@@ -20,9 +23,12 @@
       "android": {
         "buildType": "apk"
       },
+      "ios": {
+        "resourceClass": "m-medium"
+      },
       "env": {
-        "EXPO_PUBLIC_API_URL": "http://192.168.1.149:8080",
-        "EXPO_PUBLIC_CENTRIFUGO_URL": "ws://192.168.1.149:8000/connection/websocket"
+        "EXPO_PUBLIC_API_URL": "https://api.hearmeout.me",
+        "EXPO_PUBLIC_CENTRIFUGO_URL": "wss://api.hearmeout.me/connection/websocket"
       }
     },
     "production": {
@@ -30,13 +36,22 @@
       "android": {
         "buildType": "app-bundle"
       },
+      "ios": {
+        "resourceClass": "m-medium"
+      },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://api.hearmeout.app",
-        "EXPO_PUBLIC_CENTRIFUGO_URL": "wss://rt.hearmeout.app/connection/websocket"
+        "EXPO_PUBLIC_API_URL": "https://api.hearmeout.me",
+        "EXPO_PUBLIC_CENTRIFUGO_URL": "wss://api.hearmeout.me/connection/websocket"
       }
     }
   },
   "submit": {
-    "production": {}
+    "production": {
+      "ios": {
+        "appleId": "{{APPLE_ID}}",
+        "ascAppId": "{{ASC_APP_ID}}",
+        "appleTeamId": "{{APPLE_TEAM_ID}}"
+      }
+    }
   }
 }

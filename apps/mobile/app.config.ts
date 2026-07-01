@@ -15,7 +15,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   android: {
     package: 'com.hearmeout.app',
     versionCode: 1,
-    googleServicesFile: './google-services.json',
+    // On EAS builds this resolves to the GOOGLE_SERVICES_JSON file secret (kept out
+    // of git); locally it falls back to the on-disk file for dev.
+    googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
     adaptiveIcon: {
       backgroundColor: '#0B132B',
       foregroundImage: './assets/images/android-icon-foreground.png',
@@ -36,19 +38,33 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   ios: {
     bundleIdentifier: 'com.hearmeout.app',
+    buildNumber: '1',
     supportsTablet: false,
     infoPlist: {
       NSMicrophoneUsageDescription:
         'Hear Me Out uses your microphone for anonymous voice calls.',
       NSCameraUsageDescription:
         'Hear Me Out uses your camera once to take a verification selfie that keeps the community safe.',
-      UIBackgroundModes: ['audio', 'voip'],
+      NSPhotoLibraryUsageDescription:
+        'Hear Me Out can use a photo to verify your identity and keep the community safe.',
+      UIBackgroundModes: ['audio', 'voip', 'remote-notification'],
+    },
+    entitlements: {
+      'aps-environment': 'production',
     },
   },
   plugins: [
     'expo-router',
     'expo-dev-client',
     'expo-secure-store',
+    [
+      'expo-notifications',
+      {
+        icon: './assets/images/android-icon-monochrome.png',
+        color: '#5BC0BE',
+        sounds: [],
+      },
+    ],
     [
       'expo-image-picker',
       {
