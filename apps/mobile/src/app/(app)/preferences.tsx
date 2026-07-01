@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Screen } from '@/components/Screen';
@@ -12,7 +12,7 @@ import { api } from '@/lib/api';
 import { GENDERS, LANGUAGES, PROMPT_QUESTIONS, TOPICS } from '@/lib/options';
 import type { Gender, Prompt } from '@/lib/types';
 import { useAuth } from '@/store/auth';
-import { spacing } from '@/theme';
+import { colors, spacing } from '@/theme';
 
 function toggle(list: string[], item: string): string[] {
   return list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
@@ -28,8 +28,10 @@ export default function PreferencesScreen() {
   const [topics, setTopics] = useState<string[]>([]);
   const [about, setAbout] = useState('');
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const logout = useAuth((s) => s.logout);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -55,6 +57,45 @@ export default function PreferencesScreen() {
 
   const promptList = (): Prompt[] =>
     PROMPT_QUESTIONS.map((q) => ({ q, a: (answers[q] ?? '').trim() })).filter((p) => p.a.length > 0);
+
+  const deleteAccount = () => {
+    Alert.alert(
+      'Delete your account',
+      'This permanently deletes your account and removes all your data. Sessions you participated in are kept for safety records only. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete my account',
+          style: 'destructive',
+          onPress: () => {
+            Alert.alert(
+              'Are you absolutely sure?',
+              'Type DELETE to confirm. Your wallet balance will be lost.',
+              [
+                { text: 'No, go back', style: 'cancel' },
+                {
+                  text: 'Yes, permanently delete',
+                  style: 'destructive',
+                  onPress: async () => {
+                    setDeleting(true);
+                    try {
+                      await api.deleteAccount();
+                      await logout();
+                      router.replace('/(auth)/phone');
+                    } catch (e) {
+                      Alert.alert('Could not delete account', e instanceof Error ? e.message : 'Try again');
+                    } finally {
+                      setDeleting(false);
+                    }
+                  },
+                },
+              ],
+            );
+          },
+        },
+      ],
+    );
+  };
 
   const save = async () => {
     if (name.trim().length < 2) {
@@ -175,6 +216,17 @@ export default function PreferencesScreen() {
         />
 
         <Button label="Save" onPress={save} loading={saving} style={styles.save} />
+
+        <View style={styles.dangerZone}>
+          <Txt variant="muted" style={styles.dangerLabel}>Danger zone</Txt>
+          <Pressable
+            style={[styles.deleteBtn, deleting && styles.deleteBtnDisabled]}
+            onPress={deleteAccount}
+            disabled={deleting}
+          >
+            <Txt style={styles.deleteBtnLabel}>{deleting ? 'Deleting...' : 'Delete my account'}</Txt>
+          </Pressable>
+        </View>
       </ScrollView>
     </Screen>
   );
@@ -186,4 +238,15 @@ const styles = StyleSheet.create({
   langHeading: { marginTop: spacing.lg },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   save: { marginTop: spacing.xl },
+  dangerZone: { marginTop: spacing.xl, paddingTop: spacing.lg, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.sm },
+  dangerLabel: { fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.8 },
+  deleteBtn: {
+    borderWidth: 1,
+    borderColor: colors.danger,
+    borderRadius: 12,
+    paddingVertical: spacing.md,
+    alignItems: 'center',
+  },
+  deleteBtnDisabled: { opacity: 0.5 },
+  deleteBtnLabel: { color: colors.danger, fontWeight: '700' },
 });

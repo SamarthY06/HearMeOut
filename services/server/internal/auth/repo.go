@@ -104,6 +104,41 @@ func (r *Repo) getByPhoneHash(ctx context.Context, phoneHash []byte) (Account, e
 	return a, nil
 }
 
+// SoftDelete anonymises and tombstones an account so the user can no longer
+// authenticate. Session and report history is kept for the safety audit trail.
+// The phone_hash is scrambled so the same number can re-register as a new account.
+func (r *Repo) SoftDelete(ctx context.Context, id uuid.UUID) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("auth: delete: begin: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	// Scramble phone_hash + mark deleted. Subsequent GET /v1/me on any cached JWT
+	// will return account_not_found, signalling the client to clear local state.
+	if _, err := tx.Exec(ctx,
+		`UPDATE accounts SET phone_hash = gen_random_bytes(32), status = 'deleted', updated_at = now() WHERE id = $1`,
+		id); err != nil {
+		return fmt.Errorf("auth: delete: accounts: %w", err)
+	}
+	// Wipe PII from the profile row (kept to avoid FK violations from sessions).
+	if _, err := tx.Exec(ctx,
+		`UPDATE profiles SET alias = 'Deleted User', about = null, prompts = '[]'::jsonb,
+		                     languages = '{}', topics = '{}', city = null
+		 WHERE account_id = $1`,
+		id); err != nil {
+		return fmt.Errorf("auth: delete: profile: %w", err)
+	}
+	// Revoke push tokens and remove listener capability.
+	if _, err := tx.Exec(ctx, `DELETE FROM device_tokens WHERE account_id = $1`, id); err != nil {
+		return fmt.Errorf("auth: delete: device_tokens: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM listeners WHERE account_id = $1`, id); err != nil {
+		return fmt.Errorf("auth: delete: listeners: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
 // GetByID loads an account (with alias, gender, onboarded, listener capability).
 func (r *Repo) GetByID(ctx context.Context, id uuid.UUID) (Account, error) {
 	var a Account

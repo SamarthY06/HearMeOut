@@ -78,3 +78,10 @@ func (s *Service) Refresh(ctx context.Context, refresh string) (TokenPair, error
 func (s *Service) Me(ctx context.Context, id uuid.UUID) (Account, error) {
 	return s.repo.GetByID(ctx, id)
 }
+
+// DeleteMe soft-deletes and anonymises the account. Existing JWTs expire
+// naturally; GET /v1/me returns 404 immediately after deletion so the client
+// can clear local state and redirect to onboarding.
+func (s *Service) DeleteMe(ctx context.Context, id uuid.UUID) error {
+	return s.repo.SoftDelete(ctx, id)
+}

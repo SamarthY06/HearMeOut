@@ -341,6 +341,12 @@ export const api = {
       rating: number;
     }>('/v1/listener/earnings'),
 
+  // --- account ---
+  // Permanently deletes the account and anonymises all PII. Required by
+  // App Store Guideline 5.1.1(v) for any app with account creation.
+  deleteAccount: () =>
+    request<{ status: string }>('/v1/me', { method: 'DELETE' }),
+
   // --- waitlist ---
   waitlistStatus: () =>
     request<{ enabled: boolean; joined: boolean; admitted: boolean; position: number }>(

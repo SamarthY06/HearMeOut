@@ -21,6 +21,9 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/auth/otp/verify", h.verifyOTP)
 	mux.HandleFunc("POST /v1/auth/refresh", h.refresh)
 	mux.Handle("GET /v1/me", h.svc.Middleware()(http.HandlerFunc(h.me)))
+	// Required by App Store Guideline 5.1.1(v): any app with account creation
+	// must provide in-app account deletion.
+	mux.Handle("DELETE /v1/me", h.svc.Middleware()(http.HandlerFunc(h.deleteMe)))
 }
 
 type otpRequestBody struct {
@@ -111,6 +114,19 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"account": toDTO(acc)})
+}
+
+func (h *Handler) deleteMe(w http.ResponseWriter, r *http.Request) {
+	p, ok := PrincipalFrom(r.Context())
+	if !ok {
+		writeError(w, ErrInvalidToken)
+		return
+	}
+	if err := h.svc.DeleteMe(r.Context(), p.AccountID); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
 // --- helpers ---
