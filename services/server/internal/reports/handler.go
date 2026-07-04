@@ -63,7 +63,7 @@ func (h *Handler) report(w http.ResponseWriter, r *http.Request) {
 	// Reassuring, non-committal acknowledgement.
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id":      id.String(),
-		"message": "Thanks — our team will review this.",
+		"message": "Thanks, our team will review this.",
 	})
 }
 

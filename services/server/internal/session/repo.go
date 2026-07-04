@@ -204,6 +204,13 @@ var aiListenerID = uuid.MustParse("00000000-0000-0000-0000-0000000a1c0a")
 // CreateAISession opens an ai-mode session for a seeker (the listener is the
 // system AI account). No escrow/matcher — billing is metered separately.
 func (r *Repo) CreateAISession(ctx context.Context, seekerID uuid.UUID) (uuid.UUID, error) {
+	// The AI listener is seeded by migration 0018, but that row can be removed
+	// out of band (test truncation, an accounts cascade) leaving nothing to
+	// re-create it — which would fail the listener_id FK below with an opaque
+	// 500. Self-heal the system account so an AI session never breaks on it.
+	if err := r.ensureAIAccount(ctx); err != nil {
+		return uuid.Nil, fmt.Errorf("repo: create ai session: %w", err)
+	}
 	var id uuid.UUID
 	err := r.pool.QueryRow(ctx,
 		`INSERT INTO sessions (seeker_id, listener_id, mode, status)
@@ -213,6 +220,24 @@ func (r *Repo) CreateAISession(ctx context.Context, seekerID uuid.UUID) (uuid.UU
 		return uuid.Nil, fmt.Errorf("repo: create ai session: %w", err)
 	}
 	return id, nil
+}
+
+// ensureAIAccount idempotently upserts the system AI listener account+profile
+// (matches migration 0018). Safe to call on every AI session start.
+func (r *Repo) ensureAIAccount(ctx context.Context) error {
+	if _, err := r.pool.Exec(ctx,
+		`INSERT INTO accounts (id, phone_hash, role, verification_status)
+		 VALUES ($1, decode('00000000000000000000000000a1c0a0','hex'), 'listener', 'verified')
+		 ON CONFLICT (id) DO NOTHING`, aiListenerID); err != nil {
+		return err
+	}
+	if _, err := r.pool.Exec(ctx,
+		`INSERT INTO profiles (account_id, alias, onboarded)
+		 VALUES ($1, 'AI Companion', true)
+		 ON CONFLICT (account_id) DO NOTHING`, aiListenerID); err != nil {
+		return err
+	}
+	return nil
 }
 
 // EndAISession marks an AI session ended (simple lifecycle — no settlement,
