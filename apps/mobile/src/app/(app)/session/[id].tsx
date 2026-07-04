@@ -146,6 +146,9 @@ export default function SessionScreen() {
           onDisconnected: () => setCallState('ended'),
           onRemoteJoined: () => setPeerOnCall(true),
           onRemoteLeft: () => setPeerOnCall(false),
+          // Mic couldn't start (denied / no hardware): stay on the call so the
+          // user can still hear the other person; just flag mute.
+          onMicFailed: () => setMuted(true),
         });
       } catch (e) {
         if (active) {

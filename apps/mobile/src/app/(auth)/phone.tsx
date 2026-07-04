@@ -1,6 +1,14 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import {
+  Alert,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  StyleSheet,
+  TouchableWithoutFeedback,
+  View,
+} from 'react-native';
 import { Button } from '@/components/Button';
 import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
@@ -34,31 +42,39 @@ export default function PhoneScreen() {
 
   return (
     <Screen>
-      <View style={styles.container}>
-        <View style={styles.header}>
-          <Txt variant="title">Hear Me Out</Txt>
-          <Txt variant="muted" style={styles.subtitle}>
-            A safe, anonymous space to talk - or to listen. Enter your number to begin. We never
-            show it to anyone.
-          </Txt>
-        </View>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+          <View style={styles.container}>
+            <View style={styles.header}>
+              <Txt variant="title">Hear Me Out</Txt>
+              <Txt variant="muted" style={styles.subtitle}>
+                A safe, anonymous space to talk - or to listen. Enter your number to begin. We never
+                show it to anyone.
+              </Txt>
+            </View>
 
-        <TextField
-          label="Phone number"
-          value={phone}
-          onChangeText={setPhone}
-          placeholder="+91 98xxxxxxxx"
-          keyboardType="phone-pad"
-          autoFocus
-        />
+            <TextField
+              label="Phone number"
+              value={phone}
+              onChangeText={setPhone}
+              placeholder="+91 98xxxxxxxx"
+              keyboardType="phone-pad"
+              autoFocus
+            />
 
-        <Button label="Send code" onPress={onContinue} loading={loading} />
-      </View>
+            <Button label="Send code" onPress={onContinue} loading={loading} />
+          </View>
+        </TouchableWithoutFeedback>
+      </KeyboardAvoidingView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   container: { flex: 1, justifyContent: 'center', gap: spacing.xl },
   header: { gap: spacing.md },
   subtitle: { lineHeight: 22 },

@@ -9,6 +9,7 @@ interface CallCallbacks {
   onRemoteLeft?: () => void;
   onReconnecting?: () => void;
   onReconnected?: () => void;
+  onMicFailed?: (error: unknown) => void;
 }
 
 /**
@@ -51,7 +52,14 @@ export class CallManager {
     if (room.remoteParticipants && room.remoteParticipants.size > 0) {
       cb.onRemoteJoined?.();
     }
-    await room.localParticipant.setMicrophoneEnabled(true);
+    // Enabling the mic can fail (permission denied, no audio hardware e.g. on a
+    // simulator). That must NOT end the call: the user can still HEAR the other
+    // person. Surface it via onMicFailed so the UI can prompt to fix the mic.
+    try {
+      await room.localParticipant.setMicrophoneEnabled(true);
+    } catch (e) {
+      cb.onMicFailed?.(e);
+    }
   }
 
   async setMuted(muted: boolean): Promise<void> {

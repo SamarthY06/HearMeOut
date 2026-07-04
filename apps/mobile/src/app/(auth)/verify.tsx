@@ -1,6 +1,14 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import {
+  Alert,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  StyleSheet,
+  TouchableWithoutFeedback,
+  View,
+} from 'react-native';
 import { Button } from '@/components/Button';
 import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
@@ -37,29 +45,37 @@ export default function VerifyScreen() {
 
   return (
     <Screen>
-      <View style={styles.container}>
-        <View style={styles.header}>
-          <Txt variant="heading">Enter your code</Txt>
-          <Txt variant="muted">We sent a 6-digit code to {phone}.</Txt>
-        </View>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+          <View style={styles.container}>
+            <View style={styles.header}>
+              <Txt variant="heading">Enter your code</Txt>
+              <Txt variant="muted">We sent a 6-digit code to {phone}.</Txt>
+            </View>
 
-        <TextField
-          label="Verification code"
-          value={code}
-          onChangeText={setCode}
-          placeholder="123456"
-          keyboardType="number-pad"
-          maxLength={6}
-          autoFocus
-        />
+            <TextField
+              label="Verification code"
+              value={code}
+              onChangeText={setCode}
+              placeholder="123456"
+              keyboardType="number-pad"
+              maxLength={6}
+              autoFocus
+            />
 
-        <Button label="Verify & continue" onPress={onVerify} loading={loading} />
-      </View>
+            <Button label="Verify & continue" onPress={onVerify} loading={loading} />
+          </View>
+        </TouchableWithoutFeedback>
+      </KeyboardAvoidingView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   container: { flex: 1, justifyContent: 'center', gap: spacing.lg },
   header: { gap: spacing.sm },
 });
