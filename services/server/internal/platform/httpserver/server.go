@@ -119,9 +119,20 @@ func requestLogMiddleware(logger *slog.Logger) middleware {
 			start := time.Now()
 			sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(sw, r)
-			logger.Debug("http request",
-				"method", r.Method, "path", r.URL.Path,
-				"status", sw.status, "dur_ms", time.Since(start).Milliseconds())
+			// Skip liveness/readiness/metrics polls — they flood the log with noise.
+			switch r.URL.Path {
+			case "/healthz", "/readyz", "/metrics":
+				return
+			}
+			// Access logs at Info so they actually appear in production (which runs
+			// at Info); server errors escalate to Warn so they stand out.
+			level := slog.LevelInfo
+			if sw.status >= 500 {
+				level = slog.LevelWarn
+			}
+			logger.LogAttrs(r.Context(), level, "http request",
+				slog.String("method", r.Method), slog.String("path", r.URL.Path),
+				slog.Int("status", sw.status), slog.Int64("dur_ms", time.Since(start).Milliseconds()))
 		})
 	}
 }
