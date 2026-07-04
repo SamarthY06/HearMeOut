@@ -36,7 +36,7 @@ env:
     timeout: 20000
 
 # Try to seek while the waitlist is full -> routed to the waitlist screen.
-- tapOn: "Quick match - chat"
+- tapOn: "Quick chat"
 - extendedWaitUntil:
     visible: "Who would you like to talk to?"
     timeout: 8000

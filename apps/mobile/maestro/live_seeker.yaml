@@ -30,7 +30,7 @@ env:
 - extendedWaitUntil:
     visible: "How are you feeling?"
     timeout: 20000
-- tapOn: "Quick match - chat"
+- tapOn: "Quick chat"
 - extendedWaitUntil:
     visible: "Who would you like to talk to?"
     timeout: 8000

@@ -44,7 +44,7 @@ env:
 - extendedWaitUntil:
     visible: "About"
     timeout: 8000
-- assertVisible: "Hear me, please."
+- assertVisible: "Talk"
 - takeScreenshot: x02-profile
 - back
 - back

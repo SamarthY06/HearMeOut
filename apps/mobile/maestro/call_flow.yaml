@@ -48,10 +48,10 @@ env:
 - extendedWaitUntil:
     visible: "How are you feeling?"
     timeout: 20000
-- assertVisible: "Quick match - call"
+- assertVisible: "Quick call"
 - takeScreenshot: c01-home
 
-- tapOn: "Quick match - call"
+- tapOn: "Quick call"
 
 # -- 3. Intake --------------------------------------------------------
 

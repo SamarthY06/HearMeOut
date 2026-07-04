@@ -34,7 +34,7 @@ env:
 - extendedWaitUntil:
     visible: "How are you feeling?"
     timeout: 20000
-- tapOn: "I'm listening."
+- tapOn: "Listen"
 # Already a verified listener -> "Become a listener" is skipped. Handle both.
 - tapOn:
     text: "Start listening"

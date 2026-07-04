@@ -122,7 +122,7 @@ env:
     timeout: 8000
 
 # -- 5. Match (parallel bot listener) --------------------------------
-- tapOn: "Quick match - chat"
+- tapOn: "Quick chat"
 - extendedWaitUntil:
     visible: "Who would you like to talk to?"
     timeout: 8000

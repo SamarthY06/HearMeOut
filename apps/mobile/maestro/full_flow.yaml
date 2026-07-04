@@ -149,10 +149,10 @@ env:
     optional: true
 
 - extendedWaitUntil:
-    visible: "Hear me, please."
+    visible: "Talk"
     timeout: 20000
-- assertVisible: "Hear me, please."
-- assertVisible: "I'm listening."
+- assertVisible: "Talk"
+- assertVisible: "Listen"
 - assertVisible: "Browse listeners"
 - takeScreenshot: 10-home-seeker
 
@@ -183,10 +183,10 @@ env:
 - extendedWaitUntil:
     visible: "About"
     timeout: 8000
-- assertVisible: "Hear me, please."
+- assertVisible: "Talk"
 - takeScreenshot: 12-profile-detail
 
-- tapOn: "Hear me, please."
+- tapOn: "Talk"
 
 # -- 7. Chat session --------------------------------------------------
 
@@ -213,7 +213,7 @@ env:
     visible: "How are you feeling?"
     timeout: 10000
 
-- tapOn: "I'm listening."
+- tapOn: "Listen"
 
 - extendedWaitUntil:
     visible: "Become a listener"

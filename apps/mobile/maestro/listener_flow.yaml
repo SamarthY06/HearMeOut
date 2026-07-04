@@ -36,7 +36,7 @@ env:
     timeout: 20000
 
 # -- Become a listener ------------------------------------------------
-- tapOn: "I'm listening."
+- tapOn: "Listen"
 - extendedWaitUntil:
     visible: "Become a listener"
     timeout: 8000
@@ -104,7 +104,7 @@ env:
 - takeScreenshot: l07-done
 
 # -- Listener checks earnings (settled ₹50 from the session above) ----
-- tapOn: "I'm listening."
+- tapOn: "Listen"
 - extendedWaitUntil:
     visible: "Earnings"
     timeout: 8000

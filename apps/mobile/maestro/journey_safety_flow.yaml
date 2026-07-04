@@ -31,7 +31,7 @@ env:
 - extendedWaitUntil: { visible: "How are you feeling?", timeout: 20000 }
 
 # Match with the accepting bot.
-- tapOn: "Quick match - chat"
+- tapOn: "Quick chat"
 - extendedWaitUntil: { visible: "Who would you like to talk to?", timeout: 8000 }
 - tapOn: "Stress"
 - tapOn: "Find a listener"

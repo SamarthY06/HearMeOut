@@ -51,12 +51,12 @@ env:
 - extendedWaitUntil:
     visible: "How are you feeling?"
     timeout: 20000
-- assertVisible: "Quick match - chat"
+- assertVisible: "Quick chat"
 - takeScreenshot: m01-home
 
 # -- 5. Intake sheet --------------------------------------------------
 
-- tapOn: "Quick match - chat"
+- tapOn: "Quick chat"
 - extendedWaitUntil:
     visible: "Who would you like to talk to?"
     timeout: 8000
