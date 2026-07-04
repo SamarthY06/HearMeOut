@@ -1,0 +1,70 @@
+appId: com.hearmeout.app
+env:
+  PHONE: "+918091110002"
+---
+# LISTENER (Android): log in, become a listener, go online, accept the incoming
+# offer from the real iOS seeker, and reply.
+# Dismiss the expo dev-client menu if it's covering the screen.
+- tapOn:
+    text: "Continue"
+    optional: true
+- tapOn:
+    text: "Phone number"
+    optional: true
+    waitToSettleTimeoutMs: 2000
+- extendedWaitUntil:
+    visible: "Send code"
+    timeout: 20000
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp.js
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+- tapOn: "I'm listening."
+# Already a verified listener -> "Become a listener" is skipped. Handle both.
+- tapOn:
+    text: "Start listening"
+    optional: true
+- extendedWaitUntil:
+    visible: "You are offline"
+    timeout: 10000
+- tapOn:
+    id: "online-toggle"
+- extendedWaitUntil:
+    visible: "You are available"
+    timeout: 10000
+- takeScreenshot: live-l-online
+# Wait for the real seeker's offer.
+- extendedWaitUntil:
+    visible: "Someone would like to talk"
+    timeout: 90000
+- takeScreenshot: live-l-offer
+- tapOn: "Accept"
+- extendedWaitUntil:
+    visible: "Talking with"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: ".*someone to talk.*"
+    timeout: 25000
+- tapOn: "Type a message"
+- inputText: "I hear you. I'm right here with you."
+- hideKeyboard
+- tapOn: "Send"
+- extendedWaitUntil:
+    visible: ".*right here with you.*"
+    timeout: 8000
+- takeScreenshot: live-l-chatted

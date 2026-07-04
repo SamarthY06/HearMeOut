@@ -1,0 +1,54 @@
+appId: com.hearmeout.app
+env:
+  PHONE: "+918091110001"
+---
+# SEEKER (iOS): log in, quick-match to chat, get matched with the real Android
+# listener, send a message and receive the listener's reply.
+# Dismiss the expo dev-client menu if it's covering the screen.
+- tapOn:
+    text: "Continue"
+    optional: true
+- extendedWaitUntil:
+    visible: "Send code"
+    timeout: 20000
+- tapOn: "Phone number"
+- inputText: ${PHONE}
+- hideKeyboard
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp_sk.js
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- hideKeyboard
+- tapOn: "Verify & continue"
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+- tapOn: "Quick match - chat"
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+- takeScreenshot: live-s-searching
+- extendedWaitUntil:
+    visible: "Talking with"
+    timeout: 40000
+- takeScreenshot: live-s-matched
+- tapOn: "Type a message"
+- inputText: "Hello, I could use someone to talk to."
+- hideKeyboard
+- tapOn: "Send"
+- extendedWaitUntil:
+    visible: "Hello, I could use someone to talk to."
+    timeout: 8000
+- extendedWaitUntil:
+    visible: ".*right here with you.*"
+    timeout: 25000
+- takeScreenshot: live-s-chatted

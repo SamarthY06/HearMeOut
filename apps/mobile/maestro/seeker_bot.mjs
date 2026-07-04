@@ -40,11 +40,11 @@ async function login() {
   if (!code) throw new Error('seeker: OTP never appeared');
   const { account, tokens } = await api('/v1/auth/otp/verify', { method: 'POST', body: { phone: PHONE, code } });
   log('logged in as', account.id, account.alias);
-  return { token: tokens.access_token };
+  return { token: tokens.access_token, accountId: account.id };
 }
 
 async function main() {
-  const { token } = await login();
+  const { token, accountId } = await login();
 
   // Wait until a listener is online (the emulator user goes available).
   log('waiting for a listener to come online...');
@@ -82,10 +82,23 @@ async function main() {
   };
   await sleep(3000);
   await say('Hi, thank you for picking up. I really needed someone to talk to.', 1);
+  await sleep(5000);
+  // If SEEKER_PII_MSG is set, send it verbatim to exercise realtime PII redaction.
+  await say(process.env.SEEKER_PII_MSG ?? 'It genuinely helps that someone is here listening.', 2);
 
-  // If the listener escalates to a call, join the room so they reach "On call".
+  // Optionally escalate to a voice call (SEEKER_START_CALL=1) so both parties
+  // join the LiveKit room. In the real app the human taps "Call".
+  if (process.env.SEEKER_START_CALL === '1') {
+    await sleep(3000);
+    try {
+      await api(`/v1/sessions/${sessionId}/call/start`, { method: 'POST', token });
+      log('started call (escalated chat -> call)');
+    } catch (e) { log('start call failed:', String(e)); }
+  }
+
+  // Join the LiveKit room once the session becomes a call.
   let callRoom = null;
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 120 && !callRoom; i++) {
     try {
       const s = await api(`/v1/sessions/${sessionId}`, { token });
       if (s.session && s.session.mode === 'call') {
@@ -93,14 +106,25 @@ async function main() {
         callRoom = new Room();
         await callRoom.connect(ct.livekit_url, ct.token, { autoSubscribe: true, dynacast: false });
         log('JOINED CALL as', callRoom.localParticipant.identity);
-        break;
       }
     } catch { /* not yet */ }
-    await sleep(1000);
+    if (!callRoom) await sleep(1000);
   }
 
-  await sleep(60000);
-  if (callRoom) await callRoom.disconnect();
+  // Verify TWO-WAY chat: fetch history, count messages from each party.
+  try {
+    await sleep(2000);
+    const h = await api(`/v1/sessions/${sessionId}/messages?limit=50`, { token });
+    const msgs = h.messages || [];
+    const mine = msgs.filter((m) => m.sender_id === accountId).length;
+    const theirs = msgs.length - mine;
+    if (mine > 0 && theirs > 0) log(`CHAT VERIFIED two-way: ${msgs.length} msgs (seeker=${mine}, listener=${theirs})`);
+    else log(`CHAT ONE-WAY ONLY: ${msgs.length} msgs (seeker=${mine}, listener=${theirs})`);
+  } catch (e) { log('history fetch failed:', String(e)); }
+
+  await sleep(15000);
+  if (callRoom) { await callRoom.disconnect(); log('left call'); }
+  log('seeker done');
 }
 
 main().catch((e) => { console.error('[seeker] FATAL', e); process.exit(1); });
