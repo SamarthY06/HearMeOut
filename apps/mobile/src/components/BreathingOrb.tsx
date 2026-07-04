@@ -11,7 +11,7 @@ import Animated, {
 import { colors, gradients, motion } from '@/theme';
 
 /**
- * A calm, breathing gradient orb with two soft halos — the "we're here, take a
+ * A calm, breathing gradient orb with two soft halos, the "we're here, take a
  * breath" centerpiece for the searching/connecting states. Pure Reanimated, no
  * heavy native deps.
  */

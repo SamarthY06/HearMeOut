@@ -120,7 +120,7 @@ export default function SearchingScreen() {
           <Animated.View entering={FadeIn.duration(500)} style={styles.copy}>
             <Txt style={styles.title}>No one is free right now</Txt>
             <Txt style={styles.lead}>
-              Everyone available is in a conversation. Please try again in a little while — someone
+              Everyone available is in a conversation. Please try again in a little while, someone
               will be here for you.
             </Txt>
           </Animated.View>
@@ -141,7 +141,7 @@ export default function SearchingScreen() {
           <Txt style={styles.title}>Finding someone for you</Txt>
           <Txt style={styles.lead}>
             We&apos;re reaching out to a kind listener for a {mode === 'call' ? 'call' : 'chat'}. Take
-            a breath — this usually only takes a moment.
+            a breath, this usually only takes a moment.
           </Txt>
         </Animated.View>
       </View>

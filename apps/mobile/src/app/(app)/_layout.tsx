@@ -21,7 +21,7 @@ export default function AppLayout() {
   if (hydrated && tokens && account && !account.onboarded) {
     return <Redirect href="/(onboard)/wizard" />;
   }
-  // Seekers enter the app once onboarded (the wizard confirms their email — the
+  // Seekers enter the app once onboarded (the wizard confirms their email, the
   // light "phone + email" gate). Strong identity verification (selfie/liveness +
   // social) is required only to BECOME A LISTENER and go online; that's enforced
   // server-side on the availability endpoint and surfaced in the listener flow.

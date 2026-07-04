@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { appAlert } from "@/components/AppAlert";
 import { Button } from "@/components/Button";
+import { BreathingOrb } from "@/components/BreathingOrb";
 import { Screen } from "@/components/Screen";
 import { TextField } from "@/components/TextField";
 import { Txt } from "@/components/Text";
@@ -49,11 +50,14 @@ export default function PhoneScreen() {
       >
         <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
           <View style={styles.container}>
+            <View style={styles.brand}>
+              <BreathingOrb size={44} />
+            </View>
             <View style={styles.header}>
               <Txt variant="title">Hear Me Out</Txt>
               <Txt variant="muted" style={styles.subtitle}>
-                A safe, anonymous space to talk - or to listen. Enter your
-                number to begin. We never show it to anyone.
+                A safe, anonymous space to talk, or to listen. Enter your number
+                to begin. We never show it to anyone.
               </Txt>
             </View>
 
@@ -77,6 +81,7 @@ export default function PhoneScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   container: { flex: 1, justifyContent: "center", gap: spacing.xl },
+  brand: { alignItems: "center", marginBottom: spacing.md },
   header: { gap: spacing.md },
   subtitle: { lineHeight: 22 },
 });

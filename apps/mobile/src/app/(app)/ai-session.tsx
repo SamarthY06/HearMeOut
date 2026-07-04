@@ -76,7 +76,7 @@ export default function AISessionScreen() {
         setSpent((minuteRef.current + 1) * ratePerMin);
         minuteRef.current += 1;
         if (!r.continue) {
-          appAlert('Low balance', "You're low on credit — top up to keep talking.");
+          appAlert('Low balance', "You're low on credit, top up to keep talking.");
         }
       } catch (e) {
         if (e instanceof ApiRequestError && e.code === 'insufficient_balance') {

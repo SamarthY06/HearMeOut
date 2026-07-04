@@ -1,5 +1,14 @@
 # Design Language
 
+> **Implemented system (canonical, updated 2026-07):** The app ships a **dark-only
+> "quietly premium" palette** — deep navy surfaces (`#0A0F24`), calming teal
+> primary (`#5BC0BE`), warm coral accent (`#FF8A5B`) — with **Plus Jakarta Sans**
+> for headings and **Inter** for body (loaded via `useFonts`). Icons come from a
+> single `Icon` primitive (Ionicons). The exact tokens live in
+> `apps/mobile/src/theme/index.ts`, which is the source of truth. Any older
+> palette/typography spec described further down this doc predates the
+> implementation and is retained only for history — follow the theme file.
+
 ## Design philosophy
 The user often opens this app at their lowest moment, late at night, possibly in tears. Every design decision serves one goal: make them feel safe, unjudged, and able to reach a human in seconds. Calm over flashy. Warm over clinical. Effortless over feature-rich.
 

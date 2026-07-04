@@ -6,6 +6,7 @@ import { colors, font, radius, spacing } from '@/theme';
 import { Button } from './Button';
 import { Chip } from './Chip';
 import { Txt } from './Text';
+import { Icon } from './Icon';
 import { TextField } from './TextField';
 
 // Report reasons mirror the server's accepted values (internal/reports).
@@ -65,7 +66,9 @@ export function ReportSheet({ sessionId, onClose }: { sessionId: string; onClose
           multiline
         />
         <Pressable style={styles.blockRow} onPress={() => setBlock((b) => !b)}>
-          <View style={[styles.check, block && styles.checkOn]}>{block && <Txt style={styles.checkMark}>✓</Txt>}</View>
+          <View style={[styles.check, block && styles.checkOn]}>
+            {block && <Icon name="checkmark" size={16} color={colors.bg} />}
+          </View>
           <Txt>Also block them (you won&apos;t be matched again)</Txt>
         </Pressable>
         <View style={styles.actions}>

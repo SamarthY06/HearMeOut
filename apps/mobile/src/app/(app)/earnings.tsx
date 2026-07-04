@@ -28,7 +28,7 @@ export default function EarningsScreen() {
     try {
       setE(await api.earnings());
     } catch {
-      /* surfaced as — */
+      /* surfaced as, */
     }
   }, []);
   useEffect(() => {
@@ -149,7 +149,7 @@ function PayoutDetails({ balancePaise, onChanged }: { balancePaise: number; onCh
           />
           <Txt variant="muted" style={styles.disclaimer}>
             {cadence === 'weekly'
-              ? 'Weekly payouts are free — we batch everyone together once a week, so there’s no transfer fee.'
+              ? 'Weekly payouts are free, we batch everyone together once a week, so there’s no transfer fee.'
               : 'Instant transfers reach you right away but may carry a small payout fee. Weekly is free.'}
           </Txt>
 
@@ -162,7 +162,7 @@ function PayoutDetails({ balancePaise, onChanged }: { balancePaise: number; onCh
           />
           {balancePaise < 10000 ? (
             <Txt variant="muted" style={styles.minNote}>
-              You can withdraw once you’ve earned ₹100. Or leave it on weekly — it pays out automatically.
+              You can withdraw once you’ve earned ₹100. Or leave it on weekly, it pays out automatically.
             </Txt>
           ) : null}
         </>

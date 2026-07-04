@@ -1,34 +1,49 @@
-import { useRouter } from 'expo-router';
-import * as ImagePicker from 'expo-image-picker';
-import * as FileSystem from 'expo-file-system';
-import { useCallback, useEffect, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
-import { appAlert } from '@/components/AppAlert';
-import { Avatar } from '@/components/Avatar';
-import { Button } from '@/components/Button';
-import { Screen } from '@/components/Screen';
-import { SegmentedControl } from '@/components/SegmentedControl';
-import { TextField } from '@/components/TextField';
-import { Txt } from '@/components/Text';
-import { api, ApiRequestError } from '@/lib/api';
-import { TOPICS } from '@/lib/options';
-import { realtime } from '@/lib/realtime';
-import { useT } from '@/lib/i18n';
-import { isScheduleConnect, isSessionOffered, type GenderPref, type Role, type SessionMode, type SessionOfferedEvent } from '@/lib/types';
-import { useAuth } from '@/store/auth';
-import { colors, font, radius, spacing } from '@/theme';
+import { useRouter } from "expo-router";
+import * as ImagePicker from "expo-image-picker";
+import * as FileSystem from "expo-file-system";
+import { useCallback, useEffect, useState } from "react";
+import {
+  AppState,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  View,
+} from "react-native";
+import { appAlert } from "@/components/AppAlert";
+import { Avatar } from "@/components/Avatar";
+import { Button } from "@/components/Button";
+import { Screen } from "@/components/Screen";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { TextField } from "@/components/TextField";
+import { Txt } from "@/components/Text";
+import { Icon } from "@/components/Icon";
+import { api, ApiRequestError } from "@/lib/api";
+import { TOPICS } from "@/lib/options";
+import { realtime } from "@/lib/realtime";
+import { useT } from "@/lib/i18n";
+import {
+  isScheduleConnect,
+  isSessionOffered,
+  type GenderPref,
+  type Role,
+  type SessionMode,
+  type SessionOfferedEvent,
+} from "@/lib/types";
+import { useAuth } from "@/store/auth";
+import { colors, font, radius, spacing } from "@/theme";
 
 // Gender preference options for the seeker intake. "Anyone" is the default so
 // matching stays unbiased; picking a specific option becomes a hard filter.
 const GENDER_PREFS: { value: GenderPref; labelKey: string }[] = [
-  { value: 'any', labelKey: 'intake.anyone' },
-  { value: 'female', labelKey: 'intake.woman' },
-  { value: 'male', labelKey: 'intake.man' },
-  { value: 'nonbinary', labelKey: 'intake.nonbinary' },
+  { value: "any", labelKey: "intake.anyone" },
+  { value: "female", labelKey: "intake.woman" },
+  { value: "male", labelKey: "intake.man" },
+  { value: "nonbinary", labelKey: "intake.nonbinary" },
 ];
 
 export default function HomeScreen() {
-  const [mode, setMode] = useState<Role>('seeker');
+  const [mode, setMode] = useState<Role>("seeker");
   const { t } = useT();
   useScheduleConnect();
   return (
@@ -37,14 +52,14 @@ export default function HomeScreen() {
       <View style={styles.modeSwitch}>
         <SegmentedControl<Role>
           segments={[
-            { value: 'seeker', label: t('home.seekerTab') },
-            { value: 'listener', label: t('home.listenerTab') },
+            { value: "seeker", label: t("home.seekerTab") },
+            { value: "listener", label: t("home.listenerTab") },
           ]}
           value={mode}
           onChange={setMode}
         />
       </View>
-      {mode === 'seeker' ? <SeekerPane /> : <ListenerPane />}
+      {mode === "seeker" ? <SeekerPane /> : <ListenerPane />}
     </Screen>
   );
 }
@@ -67,22 +82,30 @@ function useScheduleConnect() {
         if (!isScheduleConnect(data)) return;
         const iAmSeeker = data.seekerId === account.id;
         if (iAmSeeker) {
-          appAlert('Time to talk', 'Your scheduled session is ready.', [
-            { text: 'Later', style: 'cancel' },
+          appAlert("Time to talk", "Your scheduled session is ready.", [
+            { text: "Later", style: "cancel" },
             {
-              text: 'Reconnect',
+              text: "Reconnect",
               onPress: async () => {
                 try {
-                  const res = await api.requestSession(data.mode, { preferredListenerId: data.listenerId });
-                  router.push({ pathname: '/(app)/searching', params: { requestId: res.request_id, mode: data.mode } });
+                  const res = await api.requestSession(data.mode, {
+                    preferredListenerId: data.listenerId,
+                  });
+                  router.push({
+                    pathname: "/(app)/searching",
+                    params: { requestId: res.request_id, mode: data.mode },
+                  });
                 } catch {
-                  appAlert('They are not online yet', 'Try again in a moment.');
+                  appAlert("They are not online yet", "Try again in a moment.");
                 }
               },
             },
           ]);
         } else {
-          appAlert('Scheduled session', 'Someone you scheduled with is ready — go online to connect.');
+          appAlert(
+            "Scheduled session",
+            "Someone you scheduled with is ready. Go online to connect.",
+          );
         }
       });
     })();
@@ -100,17 +123,17 @@ function Header() {
   return (
     <View style={styles.header}>
       <View style={styles.headerLeft}>
-        <Avatar name={account?.alias ?? 'You'} size={46} />
+        <Avatar name={account?.alias ?? "You"} size={46} />
         <View>
           <Txt variant="muted">You are</Txt>
-          <Txt variant="heading">{account?.alias ?? 'Anonymous'}</Txt>
+          <Txt variant="heading">{account?.alias ?? "Anonymous"}</Txt>
         </View>
       </View>
       <Pressable
         hitSlop={10}
         onPress={() => {
           void logout();
-          router.replace('/(auth)/phone');
+          router.replace("/(auth)/phone");
         }}
       >
         <Txt variant="muted">Log out</Txt>
@@ -128,47 +151,86 @@ function SeekerPane() {
   return (
     <>
       <View style={styles.body}>
-        <Txt style={styles.bigTitle}>{t('home.feeling')}</Txt>
+        <Txt style={styles.bigTitle}>{t("home.feeling")}</Txt>
         <Txt variant="muted" style={styles.lead}>
-          {t('home.lead')}
+          {t("home.lead")}
         </Txt>
 
         <View style={styles.actions}>
-          <Button label={t('home.quickChat')} onPress={() => setIntakeMode('chat')} />
-          <Button label={t('home.quickCall')} variant="secondary" onPress={() => setIntakeMode('call')} />
-          <Button label={t('home.browse')} variant="ghost" onPress={() => router.push('/(app)/browse')} />
+          <Button
+            label={t("home.quickChat")}
+            onPress={() => setIntakeMode("chat")}
+          />
+          <Button
+            label={t("home.quickCall")}
+            variant="secondary"
+            onPress={() => setIntakeMode("call")}
+          />
+          <Button
+            label={t("home.browse")}
+            variant="ghost"
+            onPress={() => router.push("/(app)/browse")}
+          />
         </View>
       </View>
 
       <View style={styles.footerLinks}>
-        <Pressable onPress={() => router.push('/(app)/connections')}>
-          <Txt variant="muted">{t('home.yourPeople')}</Txt>
+        <Pressable
+          style={styles.navItem}
+          onPress={() => router.push("/(app)/connections")}
+        >
+          <Icon name="people-outline" size={22} color={colors.primary} />
+          <Txt variant="muted" style={styles.navLabel}>
+            {t("home.yourPeople")}
+          </Txt>
         </Pressable>
-        <Pressable onPress={() => router.push('/(app)/wallet')}>
-          <Txt variant="muted">{t('home.wallet')}</Txt>
+        <Pressable
+          style={styles.navItem}
+          onPress={() => router.push("/(app)/wallet")}
+        >
+          <Icon name="wallet-outline" size={22} color={colors.primary} />
+          <Txt variant="muted" style={styles.navLabel}>
+            {t("home.wallet")}
+          </Txt>
         </Pressable>
-        <Pressable onPress={() => router.push('/(app)/preferences')}>
-          <Txt variant="muted">{t('home.preferences')}</Txt>
+        <Pressable
+          style={styles.navItem}
+          onPress={() => router.push("/(app)/preferences")}
+        >
+          <Icon name="settings-outline" size={22} color={colors.primary} />
+          <Txt variant="muted" style={styles.navLabel}>
+            {t("home.preferences")}
+          </Txt>
         </Pressable>
       </View>
 
-      {intakeMode && <IntakeSheet mode={intakeMode} onClose={() => setIntakeMode(null)} />}
+      {intakeMode && (
+        <IntakeSheet mode={intakeMode} onClose={() => setIntakeMode(null)} />
+      )}
     </>
   );
 }
 
 // IntakeSheet gathers what the seeker wants this session (who to talk to, about
 // what, and an optional note) before dispatching to the matcher.
-function IntakeSheet({ mode, onClose }: { mode: SessionMode; onClose: () => void }) {
+function IntakeSheet({
+  mode,
+  onClose,
+}: {
+  mode: SessionMode;
+  onClose: () => void;
+}) {
   const router = useRouter();
   const { t } = useT();
-  const [genderPref, setGenderPref] = useState<GenderPref>('any');
+  const [genderPref, setGenderPref] = useState<GenderPref>("any");
   const [topics, setTopics] = useState<string[]>([]);
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const toggleTopic = (topic: string) =>
-    setTopics((cur) => (cur.includes(topic) ? cur.filter((x) => x !== topic) : [...cur, topic]));
+    setTopics((cur) =>
+      cur.includes(topic) ? cur.filter((x) => x !== topic) : [...cur, topic],
+    );
 
   const start = async () => {
     setSubmitting(true);
@@ -180,21 +242,21 @@ function IntakeSheet({ mode, onClose }: { mode: SessionMode; onClose: () => void
       });
       onClose();
       router.push({
-        pathname: '/(app)/searching',
+        pathname: "/(app)/searching",
         params: { requestId: res.request_id, mode },
       });
     } catch (e) {
-      if (e instanceof ApiRequestError && e.code === 'waitlisted') {
+      if (e instanceof ApiRequestError && e.code === "waitlisted") {
         onClose();
-        router.push('/(app)/waitlist');
+        router.push("/(app)/waitlist");
         return;
       }
-      if (e instanceof ApiRequestError && e.code === 'insufficient_balance') {
+      if (e instanceof ApiRequestError && e.code === "insufficient_balance") {
         onClose();
-        router.push('/(app)/wallet');
+        router.push("/(app)/wallet");
         return;
       }
-      if (e instanceof ApiRequestError && e.code === 'no_listeners') {
+      if (e instanceof ApiRequestError && e.code === "no_listeners") {
         // Offer the AI companion as the no-human-free fallback (if enabled).
         let aiEnabled = false;
         try {
@@ -204,24 +266,30 @@ function IntakeSheet({ mode, onClose }: { mode: SessionMode; onClose: () => void
         }
         if (aiEnabled) {
           appAlert(
-            'No one is free right now',
-            'Would you like to talk to our AI companion in the meantime?',
+            "No one is free right now",
+            "Would you like to talk to our AI companion in the meantime?",
             [
-              { text: 'Not now', style: 'cancel' },
+              { text: "Not now", style: "cancel" },
               {
-                text: 'Talk to AI',
+                text: "Talk to AI",
                 onPress: () => {
                   onClose();
-                  router.push('/(app)/ai-session');
+                  router.push("/(app)/ai-session");
                 },
               },
             ],
           );
         } else {
-          appAlert('No one is free right now', 'Please try again in a little while.');
+          appAlert(
+            "No one is free right now",
+            "Please try again in a little while.",
+          );
         }
       } else {
-        appAlert('Could not start', e instanceof Error ? e.message : 'Try again');
+        appAlert(
+          "Could not start",
+          e instanceof Error ? e.message : "Try again",
+        );
       }
     } finally {
       setSubmitting(false);
@@ -231,49 +299,83 @@ function IntakeSheet({ mode, onClose }: { mode: SessionMode; onClose: () => void
   return (
     <View style={styles.overlay}>
       <View style={styles.sheet}>
-        <ScrollView contentContainerStyle={styles.sheetContent} showsVerticalScrollIndicator={false}>
-          <Txt variant="heading">{t('intake.who')}</Txt>
+        <ScrollView
+          contentContainerStyle={styles.sheetContent}
+          showsVerticalScrollIndicator={false}
+        >
+          <Txt variant="heading">{t("intake.who")}</Txt>
           <View style={styles.chips}>
             {GENDER_PREFS.map((g) => (
-              <Chip key={g.value} label={t(g.labelKey)} selected={genderPref === g.value} onPress={() => setGenderPref(g.value)} />
+              <Chip
+                key={g.value}
+                label={t(g.labelKey)}
+                selected={genderPref === g.value}
+                onPress={() => setGenderPref(g.value)}
+              />
             ))}
           </View>
 
           <Txt variant="heading" style={styles.sheetSection}>
-            {t('intake.mind')}
+            {t("intake.mind")}
           </Txt>
           <View style={styles.chips}>
             {TOPICS.map((topic) => (
-              <Chip key={topic} label={topic} selected={topics.includes(topic)} onPress={() => toggleTopic(topic)} />
+              <Chip
+                key={topic}
+                label={topic}
+                selected={topics.includes(topic)}
+                onPress={() => toggleTopic(topic)}
+              />
             ))}
           </View>
 
           <Txt variant="heading" style={styles.sheetSection}>
-            {t('intake.note')}
+            {t("intake.note")}
           </Txt>
           <TextField
             label=""
             value={note}
             onChangeText={setNote}
-            placeholder={t('intake.notePlaceholder')}
+            placeholder={t("intake.notePlaceholder")}
             maxLength={280}
             multiline
           />
         </ScrollView>
 
         <View style={styles.sheetActions}>
-          <Button label={t('intake.find')} onPress={start} loading={submitting} />
-          <Button label={t('common.cancel')} onPress={onClose} variant="ghost" />
+          <Button
+            label={t("intake.find")}
+            onPress={start}
+            loading={submitting}
+          />
+          <Button
+            label={t("common.cancel")}
+            onPress={onClose}
+            variant="ghost"
+          />
         </View>
       </View>
     </View>
   );
 }
 
-function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+function Chip({
+  label,
+  selected,
+  onPress,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
   return (
-    <Pressable onPress={onPress} style={[styles.chip, selected && styles.chipOn]}>
-      <Txt style={[styles.chipText, selected && styles.chipTextOn]}>{label}</Txt>
+    <Pressable
+      onPress={onPress}
+      style={[styles.chip, selected && styles.chipOn]}
+    >
+      <Txt style={[styles.chipText, selected && styles.chipTextOn]}>
+        {label}
+      </Txt>
     </Pressable>
   );
 }
@@ -289,23 +391,29 @@ const MAX_VIDEO_BYTES = 10 * 1024 * 1024;
 
 function ListenerSetup() {
   const refreshAccount = useAuth((s) => s.refreshAccount);
-  const [bio, setBio] = useState('');
-  const [social, setSocial] = useState('');
-  const [video, setVideo] = useState<{ uri: string; mime: 'video/mp4' | 'video/quicktime' } | null>(null);
+  const [bio, setBio] = useState("");
+  const [social, setSocial] = useState("");
+  const [video, setVideo] = useState<{
+    uri: string;
+    mime: "video/mp4" | "video/quicktime";
+  } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Record a short, low-res liveness video (proves a real, present person — a
+  // Record a short, low-res liveness video (proves a real, present person, a
   // downloaded photo can't pass this). Capped in length + size so storage and
   // upload stay small.
   const recordVideo = async () => {
     try {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) {
-        appAlert('Camera needed', 'Allow camera access to record your verification video.');
+        appAlert(
+          "Camera needed",
+          "Allow camera access to record your verification video.",
+        );
         return;
       }
       const result = await ImagePicker.launchCameraAsync({
-        mediaTypes: ['videos'],
+        mediaTypes: ["videos"],
         videoMaxDuration: 6,
         cameraType: ImagePicker.CameraType.front,
         quality: 0.5,
@@ -313,45 +421,74 @@ function ListenerSetup() {
       if (result.canceled || !result.assets[0]) return;
       const uri = result.assets[0].uri;
       const info = await FileSystem.getInfoAsync(uri);
-      if (info.exists && typeof info.size === 'number' && info.size > MAX_VIDEO_BYTES) {
-        appAlert('Video too large', 'Please record a shorter clip (a few seconds).');
+      if (
+        info.exists &&
+        typeof info.size === "number" &&
+        info.size > MAX_VIDEO_BYTES
+      ) {
+        appAlert(
+          "Video too large",
+          "Please record a shorter clip (a few seconds).",
+        );
         return;
       }
-      setVideo({ uri, mime: uri.toLowerCase().endsWith('.mov') ? 'video/quicktime' : 'video/mp4' });
+      setVideo({
+        uri,
+        mime: uri.toLowerCase().endsWith(".mov")
+          ? "video/quicktime"
+          : "video/mp4",
+      });
     } catch (e) {
-      appAlert('Could not record', e instanceof Error ? e.message : 'Try again');
+      appAlert(
+        "Could not record",
+        e instanceof Error ? e.message : "Try again",
+      );
     }
   };
 
   const apply = async () => {
     if (social.trim().length < 3 || !video) {
-      appAlert('Almost there', 'Add your social profile and record the short verification video.');
+      appAlert(
+        "Almost there",
+        "Add your social profile and record the short verification video.",
+      );
       return;
     }
     setBusy(true);
     try {
       await api.becomeListener(bio.trim());
-      const { status } = await api.submitLiveness(video.uri, video.mime, social.trim());
+      const { status } = await api.submitLiveness(
+        video.uri,
+        video.mime,
+        social.trim(),
+      );
       await refreshAccount();
-      if (status !== 'verified') {
+      if (status !== "verified") {
         appAlert(
-          'Submitted for review',
+          "Submitted for review",
           "Thanks! Our team verifies listeners to keep people safe. You'll be able to go online once you're approved.",
         );
       }
     } catch (e) {
-      appAlert('Could not submit', e instanceof ApiRequestError ? e.message : 'Try again');
+      appAlert(
+        "Could not submit",
+        e instanceof ApiRequestError ? e.message : "Try again",
+      );
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+    <ScrollView
+      contentContainerStyle={styles.body}
+      showsVerticalScrollIndicator={false}
+    >
       <Txt variant="title">Become a listener</Txt>
       <Txt variant="muted" style={styles.lead}>
-        Listeners are verified so the space stays genuine and safe. Add a short bio, your social
-        profile, and a quick selfie video. You stay anonymous to seekers — verification is private.
+        Listeners are verified so the space stays genuine and safe. Add a short
+        bio, your social profile, and a quick selfie video. You stay anonymous
+        to seekers, verification is private.
       </Txt>
       <TextField
         label="Short bio"
@@ -368,8 +505,12 @@ function ListenerSetup() {
         autoCapitalize="none"
       />
       <Button
-        label={video ? '✓ Video recorded — re-record' : 'Record a 5-second verification video'}
-        variant={video ? 'ghost' : 'secondary'}
+        label={
+          video
+            ? "Video recorded, re-record"
+            : "Record a 5-second verification video"
+        }
+        variant={video ? "ghost" : "secondary"}
         onPress={recordVideo}
       />
       <Button
@@ -426,17 +567,18 @@ function ListenerAvailable() {
       try {
         const o = await api.pendingOffer();
         if (o && o.request_id) {
-          setOffer((cur) =>
-            cur ?? {
-              type: 'session.offered',
-              requestId: o.request_id as string,
-              mode: (o.mode as SessionMode) ?? 'chat',
-              seekerAlias: o.seeker_alias ?? 'Someone',
-              topics: o.topics,
-              genderPref: o.gender_pref,
-              intent: o.intent,
-              expiresInSec: o.expires_in_sec ?? 30,
-            },
+          setOffer(
+            (cur) =>
+              cur ?? {
+                type: "session.offered",
+                requestId: o.request_id as string,
+                mode: (o.mode as SessionMode) ?? "chat",
+                seekerAlias: o.seeker_alias ?? "Someone",
+                topics: o.topics,
+                genderPref: o.gender_pref,
+                intent: o.intent,
+                expiresInSec: o.expires_in_sec ?? 30,
+              },
           );
         }
       } catch {
@@ -459,7 +601,7 @@ function ListenerAvailable() {
     if (!online) return;
     let stop = false;
     const beat = async () => {
-      if (stop || AppState.currentState !== 'active') return;
+      if (stop || AppState.currentState !== "active") return;
       try {
         const r = await api.heartbeat();
         if (!r.available) setOnline(false);
@@ -469,8 +611,8 @@ function ListenerAvailable() {
     };
     const id = setInterval(beat, 15000);
     void beat();
-    const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') void beat();
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "active") void beat();
     });
     return () => {
       stop = true;
@@ -485,7 +627,10 @@ function ListenerAvailable() {
       await api.setAvailability(value);
       setOnline(value);
     } catch (e) {
-      appAlert('Could not update', e instanceof Error ? e.message : 'Try again');
+      appAlert(
+        "Could not update",
+        e instanceof Error ? e.message : "Try again",
+      );
     } finally {
       setBusy(false);
     }
@@ -498,14 +643,21 @@ function ListenerAvailable() {
     try {
       const res = await api.acceptOffer(current.requestId);
       router.push({
-        pathname: '/(app)/session/[id]',
-        params: { id: res.session.id, mode: current.mode, peer: res.listener_alias },
+        pathname: "/(app)/session/[id]",
+        params: {
+          id: res.session.id,
+          mode: current.mode,
+          peer: res.listener_alias,
+        },
       });
     } catch (e) {
-      if (e instanceof ApiRequestError && e.code === 'offer_gone') {
-        appAlert('Just missed it', 'That request was taken or expired.');
+      if (e instanceof ApiRequestError && e.code === "offer_gone") {
+        appAlert("Just missed it", "That request was taken or expired.");
       } else {
-        appAlert('Could not accept', e instanceof Error ? e.message : 'Try again');
+        appAlert(
+          "Could not accept",
+          e instanceof Error ? e.message : "Try again",
+        );
       }
     }
   };
@@ -524,15 +676,17 @@ function ListenerAvailable() {
   return (
     <>
       <View style={styles.body}>
-        <Txt variant="title">{online ? 'You are available' : 'You are offline'}</Txt>
+        <Txt variant="title">
+          {online ? "You are available" : "You are offline"}
+        </Txt>
         <Txt variant="muted" style={styles.lead}>
           {online
             ? "Stay nearby - we'll send you someone who needs to talk."
-            : 'Go online when you have a calm moment to listen.'}
+            : "Go online when you have a calm moment to listen."}
         </Txt>
 
         <View style={[styles.toggleRow, online && styles.toggleRowOn]}>
-          <Txt variant="body">{online ? 'Online' : 'Offline'}</Txt>
+          <Txt variant="body">{online ? "Online" : "Offline"}</Txt>
           <Switch
             testID="online-toggle"
             value={online}
@@ -545,10 +699,10 @@ function ListenerAvailable() {
       </View>
 
       <View style={styles.footerLinks}>
-        <Pressable onPress={() => router.push('/(app)/earnings')}>
+        <Pressable onPress={() => router.push("/(app)/earnings")}>
           <Txt variant="muted">Earnings</Txt>
         </Pressable>
-        <Pressable onPress={() => router.push('/(app)/preferences')}>
+        <Pressable onPress={() => router.push("/(app)/preferences")}>
           <Txt variant="muted">Preferences</Txt>
         </Pressable>
       </View>
@@ -569,13 +723,16 @@ function OfferCard({
   onAccept: () => void;
   onPass: () => void;
 }) {
-  const topics = offer.topics?.length ? offer.topics.join(', ') : 'something on their mind';
+  const topics = offer.topics?.length
+    ? offer.topics.join(", ")
+    : "something on their mind";
   return (
     <View style={styles.overlay}>
       <View style={styles.sheet}>
         <Txt variant="heading">Someone would like to talk</Txt>
         <Txt variant="muted" style={styles.offerLine}>
-          {offer.seekerAlias} wants a {offer.mode === 'call' ? 'call' : 'chat'} about {topics}.
+          {offer.seekerAlias} wants a {offer.mode === "call" ? "call" : "chat"}{" "}
+          about {topics}.
         </Txt>
         {!!offer.intent && (
           <View style={styles.offerNote}>
@@ -593,21 +750,26 @@ function OfferCard({
 
 const styles = StyleSheet.create({
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     paddingVertical: spacing.md,
   },
-  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  bigTitle: { fontSize: font.display, lineHeight: 42, fontWeight: '800', color: colors.text },
+  headerLeft: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  bigTitle: {
+    fontSize: font.display,
+    lineHeight: 42,
+    fontWeight: "800",
+    color: colors.text,
+  },
   modeSwitch: { paddingBottom: spacing.sm },
-  body: { flex: 1, justifyContent: 'center', gap: spacing.md },
+  body: { flex: 1, justifyContent: "center", gap: spacing.md },
   lead: { lineHeight: 22 },
   actions: { gap: spacing.md, marginTop: spacing.lg },
   toggleRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     padding: spacing.md,
     borderRadius: radius.md,
     backgroundColor: colors.surface,
@@ -617,18 +779,30 @@ const styles = StyleSheet.create({
   },
   toggleRowOn: { borderColor: colors.primary },
   footerLinks: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
+    flexDirection: "row",
+    justifyContent: "space-around",
     paddingVertical: spacing.md,
+    gap: spacing.sm,
   },
+  navItem: {
+    flex: 1,
+    alignItems: "center",
+    gap: spacing.xs,
+    paddingVertical: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.borderSoft,
+  },
+  navLabel: { fontSize: font.small },
   overlay: {
-    position: 'absolute',
+    position: "absolute",
     top: 0,
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    justifyContent: 'flex-end',
+    backgroundColor: "rgba(0,0,0,0.6)",
+    justifyContent: "flex-end",
   },
   sheet: {
     backgroundColor: colors.surface,
@@ -637,13 +811,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     padding: spacing.lg,
-    maxHeight: '88%',
+    maxHeight: "88%",
     gap: spacing.sm,
   },
   sheetContent: { gap: spacing.sm, paddingBottom: spacing.md },
   sheetSection: { marginTop: spacing.md },
   sheetActions: { gap: spacing.sm, marginTop: spacing.md },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   chip: {
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
@@ -654,7 +828,7 @@ const styles = StyleSheet.create({
   },
   chipOn: { borderColor: colors.primary, backgroundColor: colors.primaryDark },
   chipText: { color: colors.textMuted, fontSize: font.body },
-  chipTextOn: { color: colors.text, fontWeight: '700' },
+  chipTextOn: { color: colors.text, fontWeight: "700" },
   offerLine: { lineHeight: 22 },
   offerNote: {
     padding: spacing.md,
@@ -663,5 +837,5 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
-  offerNoteText: { color: colors.text, fontStyle: 'italic' },
+  offerNoteText: { color: colors.text, fontStyle: "italic" },
 });

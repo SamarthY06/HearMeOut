@@ -19,7 +19,7 @@ export default function WaitlistScreen() {
       setPosition(s.position);
       setAdmitted(s.admitted);
     } catch {
-      /* surfaced as — */
+      /* surfaced as, */
     }
   }, []);
   useEffect(() => {
@@ -55,7 +55,7 @@ export default function WaitlistScreen() {
             </Txt>
             <View style={styles.actions}>
               <Button
-                label="Skip the line — become a listener"
+                label="Skip the line, become a listener"
                 onPress={() => router.replace('/(app)/home')}
               />
               <Button label="Back" variant="ghost" onPress={() => router.replace('/(app)/home')} />

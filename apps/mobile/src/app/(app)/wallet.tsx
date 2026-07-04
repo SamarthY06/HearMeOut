@@ -54,7 +54,7 @@ export default function WalletScreen() {
         ? order.checkout_url
         : `${config.apiBaseUrl}${order.checkout_url}`;
       await WebBrowser.openAuthSessionAsync(url, 'hearmeout://wallet');
-      // Webhook credits asynchronously — poll the balance a few times.
+      // Webhook credits asynchronously, poll the balance a few times.
       let bal: number | null = null;
       for (let i = 0; i < 5; i++) {
         await new Promise((r) => setTimeout(r, 1500));
@@ -86,7 +86,7 @@ export default function WalletScreen() {
         <Txt variant="muted">Balance</Txt>
         <Txt style={styles.balance}>₹{balance == null ? '…' : (balance / 100).toFixed(0)}</Txt>
         <Txt variant="muted" style={styles.note}>
-          Each 30-minute session is ₹50 — it goes straight to your listener.
+          Each 30-minute session is ₹50, it goes straight to your listener.
         </Txt>
       </View>
 

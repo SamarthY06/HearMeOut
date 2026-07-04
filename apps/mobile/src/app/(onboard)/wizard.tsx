@@ -85,12 +85,12 @@ export default function OnboardWizard() {
         prompts: promptList(),
         onboarded: true,
       });
-      // Confirm the email — this is what unlocks searching/browsing for seekers.
+      // Confirm the email, this is what unlocks searching/browsing for seekers.
       await api.emailVerify(emailCode.trim());
       await refreshAccount();
       router.replace('/(app)/home');
     } catch (e) {
-      const msg = e instanceof ApiRequestError ? e.message : 'That code didn’t match — try again';
+      const msg = e instanceof ApiRequestError ? e.message : 'That code didn’t match, try again';
       appAlert('Could not finish', msg);
     } finally {
       setSaving(false);
@@ -213,7 +213,7 @@ export default function OnboardWizard() {
             <Txt variant="title">Confirm your email</Txt>
             <Txt variant="muted" style={styles.lead}>
               We use it only to keep the space genuine and to reach you about your account. It stays
-              private — never shown to other members. You stay anonymous.
+              private, never shown to other members. You stay anonymous.
             </Txt>
             <TextField
               label="Email"

@@ -7,7 +7,7 @@ import { colors, elevation, fonts, radius, spacing } from '@/theme';
 
 /**
  * Calm, on-brand replacement for React Native's stock Alert.alert (which renders
- * a jarring white/black Material dialog with ALL-CAPS buttons — the exact
+ * a jarring white/black Material dialog with ALL-CAPS buttons, the exact
  * "clinical" pattern the design language says to avoid). Fires at the app's most
  * sensitive moments, so it must feel warm, not like a system error.
  *

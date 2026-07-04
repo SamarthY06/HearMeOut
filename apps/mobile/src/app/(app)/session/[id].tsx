@@ -14,6 +14,7 @@ import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import { Screen } from "@/components/Screen";
 import { Txt } from "@/components/Text";
+import { Icon } from "@/components/Icon";
 import { QuickExit } from "@/components/QuickExit";
 import { ReportSheet } from "@/components/ReportSheet";
 import { AudioWaveform } from "@/components/AudioWaveform";
@@ -111,7 +112,7 @@ export default function SessionScreen() {
               if (data.sessionId === sessionId) {
                 appAlert(
                   "Listener didn't respond",
-                  "You haven't been charged — let's find someone else.",
+                  "You haven't been charged, let's find someone else.",
                   [
                     {
                       text: "OK",
@@ -261,7 +262,7 @@ export default function SessionScreen() {
             accessibilityLabel="Report"
             testID="report-button"
           >
-            <Txt style={styles.menuDots}>⋮</Txt>
+            <Icon name="ellipsis-vertical" size={22} />
           </Pressable>
           <Pressable style={styles.endBtn} onPress={leave}>
             <Txt style={styles.endLabel}>End</Txt>
@@ -377,13 +378,23 @@ function FeedbackOverlay({
             style={[styles.fbChoice, sentiment === "up" && styles.fbChoiceOn]}
             onPress={() => setSentiment("up")}
           >
-            <Txt style={styles.fbChoiceText}>👍 It helped</Txt>
+            <Icon
+              name="thumbs-up"
+              size={18}
+              color={sentiment === 'up' ? colors.primary : colors.textMuted}
+            />
+            <Txt style={styles.fbChoiceText}>It helped</Txt>
           </Pressable>
           <Pressable
             style={[styles.fbChoice, sentiment === "down" && styles.fbChoiceOn]}
             onPress={() => setSentiment("down")}
           >
-            <Txt style={styles.fbChoiceText}>👎 Not really</Txt>
+            <Icon
+              name="thumbs-down"
+              size={18}
+              color={sentiment === 'down' ? colors.primary : colors.textMuted}
+            />
+            <Txt style={styles.fbChoiceText}>Not really</Txt>
           </Pressable>
         </View>
         <Pressable
@@ -651,12 +662,15 @@ const styles = StyleSheet.create({
   fbRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm },
   fbChoice: {
     flex: 1,
+    flexDirection: "row",
+    gap: spacing.xs,
     padding: spacing.md,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.bg,
     alignItems: "center",
+    justifyContent: "center",
   },
   fbChoiceOn: {
     borderColor: colors.primary,

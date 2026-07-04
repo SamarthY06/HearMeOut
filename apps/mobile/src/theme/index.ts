@@ -18,12 +18,12 @@ export const colors = {
   // Text.
   text: '#F5F7FB',
   textMuted: '#9DA3B4',
-  textFaint: '#6B7390',
   // Lines.
   border: '#2A3556',
   borderSoft: 'rgba(255,255,255,0.06)',
-  // Status.
-  danger: '#E6475D',
+  // Status. danger darkened from #E6475D so white text clears WCAG AA with a
+  // comfortable margin (was the weakest button contrast at ~4.9:1).
+  danger: '#D22C46',
   success: '#5BC07A',
 } as const;
 
