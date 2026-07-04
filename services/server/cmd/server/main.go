@@ -124,7 +124,7 @@ func main() {
 	}
 	verificationHandler := verification.NewHandler(verificationRepo, verificationStore, authMW, cfg.Env != "prod")
 
-	emailSvc := verification.NewEmailService(pool.Pool, rdb.Client, logger, verification.MockEmailSender{Log: logger}, cfg.Env != "prod")
+	emailSvc := verification.NewEmailService(pool.Pool, rdb.Client, logger, verification.MockEmailSender{Log: logger}, cfg.Env != "prod", cfg.MasterOTP)
 	emailHandler := verification.NewEmailHandler(emailSvc, authMW)
 	emailGate := verification.RequireEmail(emailSvc)
 
