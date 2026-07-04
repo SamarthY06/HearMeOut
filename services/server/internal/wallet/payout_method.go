@@ -64,7 +64,9 @@ func (r *Repo) Withdraw(ctx context.Context, accountID uuid.UUID, kind string) (
 	if err != nil {
 		return 0, err
 	}
-	bal, err := r.Balance(ctx, accountID)
+	// Only EARNED funds are withdrawable, never seeker top-ups. A non-listener
+	// (or a listener with no settled earnings) gets 0 here and cannot cash out.
+	bal, err := r.WithdrawableBalance(ctx, accountID)
 	if err != nil {
 		return 0, err
 	}

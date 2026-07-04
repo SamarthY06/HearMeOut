@@ -71,6 +71,10 @@ func (s *Service) Refresh(ctx context.Context, refresh string) (TokenPair, error
 	if err != nil {
 		return TokenPair{}, err
 	}
+	// A deleted/suspended account must not be able to mint fresh access tokens.
+	if acc.Status != "active" {
+		return TokenPair{}, ErrInvalidToken
+	}
 	return s.issuer.Issue(acc.ID, acc.Role, acc.Alias)
 }
 

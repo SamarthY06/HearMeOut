@@ -26,6 +26,12 @@ api.{$DOMAIN} {
 	@dev path /v1/dev /v1/dev/*
 	respond @dev 404
 
+	# Prometheus metrics + the bare root leak route inventory / call telemetry.
+	# Prometheus scrapes /metrics over the internal Docker network, so it never
+	# needs to be public. Refuse both at the edge.
+	@internal path /metrics /
+	respond @internal 404
+
 	# Realtime (Centrifugo websocket) — the mobile client connects here.
 	# Set EXPO_PUBLIC_CENTRIFUGO_URL=wss://api.<domain>/connection/websocket
 	handle /connection/* {

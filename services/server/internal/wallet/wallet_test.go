@@ -178,3 +178,62 @@ func TestHold_Insufficient(t *testing.T) {
 		t.Errorf("balance must be unchanged at 3000 after failed hold, got %d", bal)
 	}
 }
+
+// TestWithdrawable_ExcludesTopups locks in the HIGH cash-out fix: only EARNED
+// funds (settle_in) are withdrawable, never seeker top-ups. A non-earner cannot
+// cash out money they merely deposited.
+func TestWithdrawable_ExcludesTopups(t *testing.T) {
+	pool := deps(t)
+	r := NewRepo(pool)
+	ctx := context.Background()
+	seeker := acct(t, pool, "seeker")
+	listener := acct(t, pool, "listener")
+
+	// Seeker deposits 5000 of their own money — none of it is withdrawable.
+	if _, err := r.Topup(ctx, seeker, 5000, "pay_wd1"); err != nil {
+		t.Fatalf("topup: %v", err)
+	}
+	if wd, err := r.WithdrawableBalance(ctx, seeker); err != nil || wd != 0 {
+		t.Fatalf("seeker withdrawable = %d err=%v, want 0 (top-ups are not earnings)", wd, err)
+	}
+	// Even with a payout method set, the seeker cannot withdraw their top-up.
+	if err := r.SetUPI(ctx, seeker, "attacker@okbank"); err != nil {
+		t.Fatalf("setUPI: %v", err)
+	}
+	if _, err := r.Withdraw(ctx, seeker, "weekly"); err != ErrNothingToPayout {
+		t.Fatalf("seeker withdraw = %v, want ErrNothingToPayout", err)
+	}
+
+	// A genuine earning IS withdrawable.
+	_ = r.Hold(ctx, seeker, 5000, "session", "wd_sess")
+	_ = r.Settle(ctx, "session", "wd_sess", listener)
+	if wd, _ := r.WithdrawableBalance(ctx, listener); wd != 5000 {
+		t.Fatalf("listener withdrawable = %d, want 5000 (earned)", wd)
+	}
+}
+
+// TestSettleRelease_NoDoublePay locks in the escrow-race fix: once an escrow is
+// settled to the listener, a later release must NOT also refund the seeker.
+func TestSettleRelease_NoDoublePay(t *testing.T) {
+	pool := deps(t)
+	r := NewRepo(pool)
+	ctx := context.Background()
+	seeker := acct(t, pool, "seeker")
+	listener := acct(t, pool, "listener")
+	_, _ = r.Topup(ctx, seeker, 5000, "pay_dp")
+	_ = r.Hold(ctx, seeker, 5000, "session", "dp_sess")
+
+	if err := r.Settle(ctx, "session", "dp_sess", listener); err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	// Release after settle must be a no-op (escrow already claimed).
+	if err := r.Release(ctx, "session", "dp_sess"); err != nil {
+		t.Fatalf("release after settle: %v", err)
+	}
+	if bal, _ := r.Balance(ctx, listener); bal != 5000 {
+		t.Errorf("listener balance = %d, want 5000", bal)
+	}
+	if bal, _ := r.Balance(ctx, seeker); bal != 0 {
+		t.Errorf("seeker balance = %d, want 0 (must NOT be refunded after settle)", bal)
+	}
+}

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -37,6 +38,18 @@ func (s *Service) Middleware() func(http.Handler) http.Handler {
 			id, err := uuid.Parse(claims.Subject)
 			if err != nil {
 				http.Error(w, "invalid token subject", http.StatusUnauthorized)
+				return
+			}
+			// Revocation check: a valid signature is not enough — the account must
+			// still be active. Deleting/suspending an account revokes its tokens
+			// immediately, instead of leaving them usable until natural expiry.
+			// ErrNoDB means no database is wired (unit tests only); production
+			// always has one, so the check always runs there.
+			status, err := s.repo.AccountStatus(r.Context(), id)
+			if errors.Is(err, ErrNoDB) {
+				// no DB to check against (test) — accept the valid token
+			} else if err != nil || status != "active" {
+				http.Error(w, "account inactive", http.StatusUnauthorized)
 				return
 			}
 			ctx := context.WithValue(r.Context(), principalKey, Principal{

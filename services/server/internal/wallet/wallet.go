@@ -52,6 +52,31 @@ func (r *Repo) Balance(ctx context.Context, accountID uuid.UUID) (int64, error) 
 	return bal, nil
 }
 
+// WithdrawableBalance is the amount an account may cash out to a bank/UPI: money
+// it actually EARNED (settle_in) net of prior payouts, capped at the real wallet
+// balance. This deliberately excludes seeker top-ups — a seeker (or any non-earner)
+// has zero settle_in and therefore cannot withdraw funds they merely deposited.
+func (r *Repo) WithdrawableBalance(ctx context.Context, accountID uuid.UUID) (int64, error) {
+	var earned, paidOut, bal int64
+	err := r.pool.QueryRow(ctx, `
+		SELECT
+		  COALESCE((SELECT SUM(amount_paise) FROM wallet_ledger WHERE account_id=$1 AND kind='settle_in'), 0),
+		  COALESCE((SELECT -SUM(amount_paise) FROM wallet_ledger WHERE account_id=$1 AND kind='payout'), 0),
+		  COALESCE((SELECT balance_paise FROM wallets WHERE account_id=$1), 0)`,
+		accountID).Scan(&earned, &paidOut, &bal)
+	if err != nil {
+		return 0, fmt.Errorf("wallet: withdrawable: %w", err)
+	}
+	net := earned - paidOut
+	if net < 0 {
+		net = 0
+	}
+	if net > bal { // never pay out more cash than actually exists
+		net = bal
+	}
+	return net, nil
+}
+
 // move applies a signed amount to a wallet atomically and idempotently. A repeat
 // with the same idempotencyKey is a no-op that returns the original result.
 // requireFunds rejects the move if it would drive the balance negative.
@@ -146,6 +171,11 @@ func (r *Repo) Hold(ctx context.Context, seeker uuid.UUID, amount int64, refType
 
 // Settle moves a held escrow to the listener (a real connection happened).
 // Idempotent: settling an already-settled escrow is a no-op.
+//
+// The escrow state transition is claimed BEFORE any money moves: the
+// `WHERE state='held'` update is atomic, so a concurrent settle+release can only
+// have ONE winner. The loser sees 0 rows affected and moves no money — closing
+// the race where both the listener got paid AND the seeker got refunded.
 func (r *Repo) Settle(ctx context.Context, refType, refID string, listener uuid.UUID) error {
 	id, amount, state, err := r.escrow(ctx, refType, refID)
 	if err != nil {
@@ -154,16 +184,25 @@ func (r *Repo) Settle(ctx context.Context, refType, refID string, listener uuid.
 	if state != "held" {
 		return nil // already settled/released
 	}
-	if _, err := r.move(ctx, listener, kindSettleIn, amount, refType, refID, "settle:"+id, false); err != nil {
+	tag, err := r.pool.Exec(ctx,
+		`UPDATE escrows SET state='settled', listener_id=$2, updated_at=now() WHERE id=$1 AND state='held'`, id, listener)
+	if err != nil {
 		return err
 	}
-	_, err = r.pool.Exec(ctx,
-		`UPDATE escrows SET state='settled', listener_id=$2, updated_at=now() WHERE id=$1 AND state='held'`, id, listener)
-	return err
+	if tag.RowsAffected() == 0 {
+		return nil // a concurrent settle/release already claimed this escrow
+	}
+	if _, err := r.move(ctx, listener, kindSettleIn, amount, refType, refID, "settle:"+id, false); err != nil {
+		// Undo the claim so the escrow can be retried cleanly (self-healing).
+		_, _ = r.pool.Exec(ctx, `UPDATE escrows SET state='held', listener_id=NULL WHERE id=$1`, id)
+		return err
+	}
+	return nil
 }
 
 // Release returns a held escrow to the seeker's wallet (listener failed to
-// deliver). Idempotent.
+// deliver). Idempotent. Uses the same claim-before-pay ordering as Settle so the
+// two can never both act on one escrow.
 func (r *Repo) Release(ctx context.Context, refType, refID string) error {
 	id, amount, state, err := r.escrow(ctx, refType, refID)
 	if err != nil {
@@ -176,11 +215,18 @@ func (r *Repo) Release(ctx context.Context, refType, refID string) error {
 	if e != nil {
 		return e
 	}
-	if _, err := r.move(ctx, seeker, kindRelease, amount, refType, refID, "release:"+id, false); err != nil {
+	tag, err := r.pool.Exec(ctx, `UPDATE escrows SET state='released', updated_at=now() WHERE id=$1 AND state='held'`, id)
+	if err != nil {
 		return err
 	}
-	_, err = r.pool.Exec(ctx, `UPDATE escrows SET state='released', updated_at=now() WHERE id=$1 AND state='held'`, id)
-	return err
+	if tag.RowsAffected() == 0 {
+		return nil // a concurrent settle/release already claimed this escrow
+	}
+	if _, err := r.move(ctx, seeker, kindRelease, amount, refType, refID, "release:"+id, false); err != nil {
+		_, _ = r.pool.Exec(ctx, `UPDATE escrows SET state='held' WHERE id=$1`, id)
+		return err
+	}
+	return nil
 }
 
 // Rekey moves an escrow from one ref to another (e.g. request -> session on

@@ -33,14 +33,19 @@ func (f *fakeWallet) Charge(_ context.Context, _ uuid.UUID, amount int64, _, _, 
 // fakeSessions records created/ended AI sessions.
 type fakeSessions struct {
 	created uuid.UUID
+	owner   uuid.UUID
 	ended   bool
 }
 
-func (f *fakeSessions) CreateAISession(_ context.Context, _ uuid.UUID) (uuid.UUID, error) {
+func (f *fakeSessions) CreateAISession(_ context.Context, seeker uuid.UUID) (uuid.UUID, error) {
 	f.created = uuid.New()
+	f.owner = seeker
 	return f.created, nil
 }
 func (f *fakeSessions) EndAISession(_ context.Context, _ uuid.UUID) error { f.ended = true; return nil }
+func (f *fakeSessions) AISessionOwner(_ context.Context, _ uuid.UUID) (uuid.UUID, error) {
+	return f.owner, nil
+}
 
 func TestStart_RequiresOneMinuteBalance(t *testing.T) {
 	ctx := context.Background()
@@ -96,7 +101,13 @@ func TestTick_MetersAndWindsDown(t *testing.T) {
 		t.Errorf("tick2 = %v, want ErrInsufficient", err)
 	}
 
-	if err := svc.Stop(ctx, sid); err != nil || !sess.ended {
+	// Owner can stop their own session.
+	if err := svc.Stop(ctx, sid, seeker); err != nil || !sess.ended {
 		t.Errorf("stop: err=%v ended=%v", err, sess.ended)
+	}
+	// A different account cannot stop someone else's session.
+	sess.ended = false
+	if err := svc.Stop(ctx, sid, uuid.New()); err != ErrNotOwner || sess.ended {
+		t.Errorf("stop by non-owner = %v ended=%v, want ErrNotOwner and not ended", err, sess.ended)
 	}
 }

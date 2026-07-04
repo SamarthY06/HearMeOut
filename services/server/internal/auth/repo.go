@@ -152,3 +152,27 @@ func (r *Repo) GetByID(ctx context.Context, id uuid.UUID) (Account, error) {
 	}
 	return a, nil
 }
+
+// ErrNoDB signals the repo has no database configured (only happens in unit
+// tests that stub auth with a nil pool). Callers treat it as "cannot verify" and
+// skip the check; production always has a real pool.
+var ErrNoDB = errors.New("auth: no database configured")
+
+// AccountStatus returns just the account_status ('active'|'suspended'|'deleted')
+// for a single account by primary key. Cheap enough to call on every
+// authenticated request so revocation (delete/suspend) takes effect immediately
+// rather than lingering until the token expires.
+func (r *Repo) AccountStatus(ctx context.Context, id uuid.UUID) (string, error) {
+	if r.pool == nil {
+		return "", ErrNoDB
+	}
+	var status string
+	err := r.pool.QueryRow(ctx, `SELECT status::text FROM accounts WHERE id = $1`, id).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrAccountNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("repo: account status: %w", err)
+	}
+	return status, nil
+}

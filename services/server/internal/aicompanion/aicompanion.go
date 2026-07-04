@@ -37,6 +37,7 @@ type Wallet interface {
 type Sessions interface {
 	CreateAISession(ctx context.Context, seekerID uuid.UUID) (uuid.UUID, error)
 	EndAISession(ctx context.Context, sessionID uuid.UUID) error
+	AISessionOwner(ctx context.Context, sessionID uuid.UUID) (uuid.UUID, error)
 }
 
 // TickResult is returned each minute: the live meter + whether the call may
@@ -115,6 +116,15 @@ func (s *Service) Tick(ctx context.Context, seekerID, sessionID uuid.UUID, minut
 }
 
 // Stop ends an AI session (final minute already charged by the last Tick).
-func (s *Service) Stop(ctx context.Context, sessionID uuid.UUID) error {
+// Stop ends an AI session. callerID must be the seeker who owns it — otherwise
+// any authenticated user could kill a stranger's session by guessing its id.
+func (s *Service) Stop(ctx context.Context, sessionID, callerID uuid.UUID) error {
+	owner, err := s.sessions.AISessionOwner(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if owner != callerID {
+		return ErrNotOwner
+	}
 	return s.sessions.EndAISession(ctx, sessionID)
 }

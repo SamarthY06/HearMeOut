@@ -96,9 +96,14 @@ func (t *Telemetry) Record(ctx context.Context, sessionID, userID uuid.UUID, sta
 		}
 	}
 
-	// A connected/completed call means both peers are in the room — the listener
-	// showed up, so mark engagement (gates settlement).
-	if t.engage != nil && (stats.IceState == "connected" || stats.IceState == "completed") {
+	// Engagement gates settlement (listener gets paid vs. seeker ghost-refunded),
+	// so it must not be self-certifiable by the party who benefits. Only the
+	// SEEKER's "connected" report counts: the seeker pays and has no incentive to
+	// falsely claim the listener showed up, and a no-show listener cannot forge
+	// the seeker's client report. (ice_state remains client-supplied, so it must
+	// never gate settlement from the listener side.)
+	if t.engage != nil && userID == info.Seeker &&
+		(stats.IceState == "connected" || stats.IceState == "completed") {
 		t.engage.MarkEngaged(ctx, sessionID, info.Listener)
 	}
 	return nil

@@ -73,8 +73,14 @@ func (h *Handler) stop(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.svc.Stop(r.Context(), id); err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", "could not end AI session")
+	p, _ := auth.PrincipalFrom(r.Context())
+	if err := h.svc.Stop(r.Context(), id, p.AccountID); err != nil {
+		switch {
+		case errors.Is(err, ErrNotOwner):
+			writeErr(w, http.StatusForbidden, "forbidden", "not your session")
+		default:
+			writeErr(w, http.StatusInternalServerError, "internal", "could not end AI session")
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ended"})

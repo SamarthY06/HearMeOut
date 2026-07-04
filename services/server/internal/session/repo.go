@@ -222,6 +222,22 @@ func (r *Repo) EndAISession(ctx context.Context, sessionID uuid.UUID) error {
 	return err
 }
 
+// AISessionOwner returns the seeker who owns an AI-mode session, so callers can
+// enforce that only the owner may stop it. ErrSessionNotFound if there's no such
+// AI session.
+func (r *Repo) AISessionOwner(ctx context.Context, sessionID uuid.UUID) (uuid.UUID, error) {
+	var seeker uuid.UUID
+	err := r.pool.QueryRow(ctx,
+		`SELECT seeker_id FROM sessions WHERE id=$1 AND mode='ai'`, sessionID).Scan(&seeker)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrSessionNotFound
+	}
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("session: ai owner: %w", err)
+	}
+	return seeker, nil
+}
+
 // Participants returns a session's seeker and listener ids.
 func (r *Repo) Participants(ctx context.Context, sessionID uuid.UUID) (seeker, listener uuid.UUID, err error) {
 	s, err := r.Get(ctx, sessionID)

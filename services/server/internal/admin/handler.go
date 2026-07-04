@@ -380,8 +380,16 @@ func bearer(r *http.Request) string {
 }
 
 func clientIP(r *http.Request) string {
+	// We sit behind exactly one trusted reverse proxy (Caddy), which sets
+	// X-Forwarded-For to the real client IP. Take the RIGHTMOST entry — the one
+	// added by our proxy, closest to us — so a client that prepends spoofed
+	// values (e.g. to farm fresh rate-limit buckets on admin login) cannot forge
+	// its apparent IP. The leftmost entry is fully client-controlled.
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		return strings.TrimSpace(strings.SplitN(xff, ",", 2)[0])
+		parts := strings.Split(xff, ",")
+		if ip := strings.TrimSpace(parts[len(parts)-1]); ip != "" {
+			return ip
+		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
