@@ -45,7 +45,7 @@ func newService(t *testing.T) (*Service, *MockSMSSender) {
 	sms := NewMockSMSSender(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	svc := NewService(
 		NewRepo(pool),
-		NewOTPService(rdb, sms),
+		NewOTPService(rdb, sms, ""),
 		NewTokenIssuer("test-key"),
 		"test-hmac",
 	)

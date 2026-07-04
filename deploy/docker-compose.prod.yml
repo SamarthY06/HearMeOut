@@ -99,6 +99,9 @@ services:
       MSG91_AUTH_KEY: ${MSG91_AUTH_KEY:-}
       MSG91_TEMPLATE_ID: ${MSG91_TEMPLATE_ID:-}
       MSG91_SENDER_ID: ${MSG91_SENDER_ID:-}
+      # Demo master OTP: fixed code that logs in any number. Empty = disabled.
+      # REMOVE before public launch (login backdoor by design).
+      MASTER_OTP: ${MASTER_OTP:-}
 
       # Push (FCM). Path to the service-account JSON mounted below.
       PUSH_PROVIDER: ${PUSH_PROVIDER:-}

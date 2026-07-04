@@ -76,9 +76,12 @@ func main() {
 		smsSender = auth.NewMSG91Sender(cfg.MSG91AuthKey, cfg.MSG91TemplateID, cfg.MSG91SenderID)
 		logger.Info("sms provider", "provider", "msg91")
 	}
+	if cfg.MasterOTP != "" {
+		logger.Warn("MASTER OTP ENABLED - a fixed code logs in ANY number; remove MASTER_OTP before public launch")
+	}
 	authSvc := auth.NewService(
 		auth.NewRepo(pool.Pool),
-		auth.NewOTPService(rdb.Client, smsSender),
+		auth.NewOTPService(rdb.Client, smsSender, cfg.MasterOTP),
 		auth.NewTokenIssuer(cfg.JWTSigningKey),
 		cfg.PhoneHMACSecret,
 	)

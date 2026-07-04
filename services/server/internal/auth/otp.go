@@ -32,14 +32,17 @@ const (
 
 // OTPService issues and verifies one-time passcodes via Redis + an SMSSender.
 type OTPService struct {
-	rdb redis.UniversalClient
-	sms SMSSender
-	now func() time.Time
+	rdb    redis.UniversalClient
+	sms    SMSSender
+	now    func() time.Time
+	master string // demo master OTP; empty = disabled
 }
 
-// NewOTPService builds an OTP service.
-func NewOTPService(rdb redis.UniversalClient, sms SMSSender) *OTPService {
-	return &OTPService{rdb: rdb, sms: sms, now: time.Now}
+// NewOTPService builds an OTP service. master, if non-empty, is accepted as a
+// valid code for any number (demo only — a login backdoor; keep it empty in a
+// real public launch).
+func NewOTPService(rdb redis.UniversalClient, sms SMSSender, master string) *OTPService {
+	return &OTPService{rdb: rdb, sms: sms, now: time.Now, master: master}
 }
 
 func codeKey(h string) string     { return "otp:code:" + h }
@@ -83,6 +86,12 @@ func (s *OTPService) Request(ctx context.Context, phone, phoneHashHex string) er
 // Verify checks the submitted code, enforcing a max-attempts cap. On success
 // all OTP state for the number is cleared.
 func (s *OTPService) Verify(ctx context.Context, phoneHashHex, code string) error {
+	// Demo master OTP: a fixed code that works for any number so the app can be
+	// shown without live SMS. Disabled when unset. Remove before public launch.
+	if s.master != "" && subtle.ConstantTimeCompare([]byte(s.master), []byte(code)) == 1 {
+		s.rdb.Del(ctx, codeKey(phoneHashHex), attemptsKey(phoneHashHex), cooldownKey(phoneHashHex))
+		return nil
+	}
 	stored, err := s.rdb.Get(ctx, codeKey(phoneHashHex)).Result()
 	if errors.Is(err, redis.Nil) {
 		return ErrOTPExpired
