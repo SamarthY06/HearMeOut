@@ -6,7 +6,7 @@ import {
   type KeyboardTypeOptions,
   type TextInputProps,
 } from 'react-native';
-import { colors, font, radius, spacing } from '@/theme';
+import { colors, font, fonts, radius, spacing } from '@/theme';
 
 interface Props {
   label?: string;
@@ -57,7 +57,7 @@ export function TextField({
 
 const styles = StyleSheet.create({
   wrap: { gap: spacing.sm },
-  label: { color: colors.textMuted, fontSize: font.small, fontWeight: '600' },
+  label: { color: colors.textMuted, fontSize: font.small, fontFamily: fonts.bodySemi },
   input: {
     height: 54,
     borderRadius: radius.md,
@@ -67,6 +67,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     color: colors.text,
     fontSize: font.body,
+    fontFamily: fonts.body,
   },
   multiline: { height: 110, paddingTop: spacing.md, paddingBottom: spacing.md },
   disabled: { opacity: 0.6 },

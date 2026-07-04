@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { appAlert } from '@/components/AppAlert';
 import { api, ApiRequestError } from '@/lib/api';
 import { colors, font, radius, spacing } from '@/theme';
 import { Button } from './Button';
@@ -28,16 +29,16 @@ export function ReportSheet({ sessionId, onClose }: { sessionId: string; onClose
 
   const submit = async () => {
     if (!reason) {
-      Alert.alert('Pick a reason', 'Let us know what happened.');
+      appAlert('Pick a reason', 'Let us know what happened.');
       return;
     }
     setBusy(true);
     try {
       const res = await api.report({ session_id: sessionId, reason, details: details.trim() || undefined, block });
-      Alert.alert('Thank you', res.message ?? 'Our team will review this.');
+      appAlert('Thank you', res.message ?? 'Our team will review this.');
       onClose();
     } catch (e) {
-      Alert.alert('Could not report', e instanceof ApiRequestError ? e.message : 'Please try again.');
+      appAlert('Could not report', e instanceof ApiRequestError ? e.message : 'Please try again.');
     } finally {
       setBusy(false);
     }

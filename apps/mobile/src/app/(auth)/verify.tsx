@@ -1,43 +1,44 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useState } from "react";
 import {
-  Alert,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
   StyleSheet,
   TouchableWithoutFeedback,
   View,
-} from 'react-native';
-import { Button } from '@/components/Button';
-import { Screen } from '@/components/Screen';
-import { TextField } from '@/components/TextField';
-import { Txt } from '@/components/Text';
-import { ApiRequestError } from '@/lib/api';
-import { useAuth } from '@/store/auth';
-import { spacing } from '@/theme';
+} from "react-native";
+import { appAlert } from "@/components/AppAlert";
+import { Button } from "@/components/Button";
+import { Screen } from "@/components/Screen";
+import { TextField } from "@/components/TextField";
+import { Txt } from "@/components/Text";
+import { ApiRequestError } from "@/lib/api";
+import { useAuth } from "@/store/auth";
+import { spacing } from "@/theme";
 
 export default function VerifyScreen() {
   const router = useRouter();
   const { phone } = useLocalSearchParams<{ phone: string }>();
   const login = useAuth((s) => s.login);
 
-  const [code, setCode] = useState('');
+  const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
 
   const onVerify = async () => {
     if (code.length < 4 || !phone) {
-      Alert.alert('Enter the code we sent you');
+      appAlert("Enter the code we sent you");
       return;
     }
     setLoading(true);
     try {
       const account = await login(phone, code);
       // New users finish identity setup first; returning users go straight in.
-      router.replace(account.onboarded ? '/(app)/home' : '/(onboard)/wizard');
+      router.replace(account.onboarded ? "/(app)/home" : "/(onboard)/wizard");
     } catch (e) {
-      const msg = e instanceof ApiRequestError ? e.message : 'Something went wrong';
-      Alert.alert('Could not verify', msg);
+      const msg =
+        e instanceof ApiRequestError ? e.message : "Something went wrong";
+      appAlert("Could not verify", msg);
     } finally {
       setLoading(false);
     }
@@ -47,7 +48,7 @@ export default function VerifyScreen() {
     <Screen>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
           <View style={styles.container}>
@@ -66,7 +67,11 @@ export default function VerifyScreen() {
               autoFocus
             />
 
-            <Button label="Verify & continue" onPress={onVerify} loading={loading} />
+            <Button
+              label="Verify & continue"
+              onPress={onVerify}
+              loading={loading}
+            />
           </View>
         </TouchableWithoutFeedback>
       </KeyboardAvoidingView>
@@ -76,6 +81,6 @@ export default function VerifyScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  container: { flex: 1, justifyContent: 'center', gap: spacing.lg },
+  container: { flex: 1, justifyContent: "center", gap: spacing.lg },
   header: { gap: spacing.sm },
 });

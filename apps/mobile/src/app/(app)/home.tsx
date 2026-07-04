@@ -2,7 +2,8 @@ import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, AppState, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { AppState, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { appAlert } from '@/components/AppAlert';
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Button';
 import { Screen } from '@/components/Screen';
@@ -19,11 +20,11 @@ import { colors, font, radius, spacing } from '@/theme';
 
 // Gender preference options for the seeker intake. "Anyone" is the default so
 // matching stays unbiased; picking a specific option becomes a hard filter.
-const GENDER_PREFS: { value: GenderPref; label: string }[] = [
-  { value: 'any', label: 'Anyone' },
-  { value: 'female', label: 'A woman' },
-  { value: 'male', label: 'A man' },
-  { value: 'nonbinary', label: 'Non-binary' },
+const GENDER_PREFS: { value: GenderPref; labelKey: string }[] = [
+  { value: 'any', labelKey: 'intake.anyone' },
+  { value: 'female', labelKey: 'intake.woman' },
+  { value: 'male', labelKey: 'intake.man' },
+  { value: 'nonbinary', labelKey: 'intake.nonbinary' },
 ];
 
 export default function HomeScreen() {
@@ -66,7 +67,7 @@ function useScheduleConnect() {
         if (!isScheduleConnect(data)) return;
         const iAmSeeker = data.seekerId === account.id;
         if (iAmSeeker) {
-          Alert.alert('Time to talk', 'Your scheduled session is ready.', [
+          appAlert('Time to talk', 'Your scheduled session is ready.', [
             { text: 'Later', style: 'cancel' },
             {
               text: 'Reconnect',
@@ -75,13 +76,13 @@ function useScheduleConnect() {
                   const res = await api.requestSession(data.mode, { preferredListenerId: data.listenerId });
                   router.push({ pathname: '/(app)/searching', params: { requestId: res.request_id, mode: data.mode } });
                 } catch {
-                  Alert.alert('They are not online yet', 'Try again in a moment.');
+                  appAlert('They are not online yet', 'Try again in a moment.');
                 }
               },
             },
           ]);
         } else {
-          Alert.alert('Scheduled session', 'Someone you scheduled with is ready — go online to connect.');
+          appAlert('Scheduled session', 'Someone you scheduled with is ready — go online to connect.');
         }
       });
     })();
@@ -160,13 +161,14 @@ function SeekerPane() {
 // what, and an optional note) before dispatching to the matcher.
 function IntakeSheet({ mode, onClose }: { mode: SessionMode; onClose: () => void }) {
   const router = useRouter();
+  const { t } = useT();
   const [genderPref, setGenderPref] = useState<GenderPref>('any');
   const [topics, setTopics] = useState<string[]>([]);
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const toggleTopic = (t: string) =>
-    setTopics((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]));
+  const toggleTopic = (topic: string) =>
+    setTopics((cur) => (cur.includes(topic) ? cur.filter((x) => x !== topic) : [...cur, topic]));
 
   const start = async () => {
     setSubmitting(true);
@@ -201,7 +203,7 @@ function IntakeSheet({ mode, onClose }: { mode: SessionMode; onClose: () => void
           /* treat as unavailable */
         }
         if (aiEnabled) {
-          Alert.alert(
+          appAlert(
             'No one is free right now',
             'Would you like to talk to our AI companion in the meantime?',
             [
@@ -216,10 +218,10 @@ function IntakeSheet({ mode, onClose }: { mode: SessionMode; onClose: () => void
             ],
           );
         } else {
-          Alert.alert('No one is free right now', 'Please try again in a little while.');
+          appAlert('No one is free right now', 'Please try again in a little while.');
         }
       } else {
-        Alert.alert('Could not start', e instanceof Error ? e.message : 'Try again');
+        appAlert('Could not start', e instanceof Error ? e.message : 'Try again');
       }
     } finally {
       setSubmitting(false);
@@ -230,38 +232,38 @@ function IntakeSheet({ mode, onClose }: { mode: SessionMode; onClose: () => void
     <View style={styles.overlay}>
       <View style={styles.sheet}>
         <ScrollView contentContainerStyle={styles.sheetContent} showsVerticalScrollIndicator={false}>
-          <Txt variant="heading">Who would you like to talk to?</Txt>
+          <Txt variant="heading">{t('intake.who')}</Txt>
           <View style={styles.chips}>
             {GENDER_PREFS.map((g) => (
-              <Chip key={g.value} label={g.label} selected={genderPref === g.value} onPress={() => setGenderPref(g.value)} />
+              <Chip key={g.value} label={t(g.labelKey)} selected={genderPref === g.value} onPress={() => setGenderPref(g.value)} />
             ))}
           </View>
 
           <Txt variant="heading" style={styles.sheetSection}>
-            What&apos;s on your mind?
+            {t('intake.mind')}
           </Txt>
           <View style={styles.chips}>
-            {TOPICS.map((t) => (
-              <Chip key={t} label={t} selected={topics.includes(t)} onPress={() => toggleTopic(t)} />
+            {TOPICS.map((topic) => (
+              <Chip key={topic} label={topic} selected={topics.includes(topic)} onPress={() => toggleTopic(topic)} />
             ))}
           </View>
 
           <Txt variant="heading" style={styles.sheetSection}>
-            Anything they should know? (optional)
+            {t('intake.note')}
           </Txt>
           <TextField
             label=""
             value={note}
             onChangeText={setNote}
-            placeholder="e.g. just had a rough day and need to vent"
+            placeholder={t('intake.notePlaceholder')}
             maxLength={280}
             multiline
           />
         </ScrollView>
 
         <View style={styles.sheetActions}>
-          <Button label="Find a listener" onPress={start} loading={submitting} />
-          <Button label="Cancel" variant="ghost" onPress={onClose} />
+          <Button label={t('intake.find')} onPress={start} loading={submitting} />
+          <Button label={t('common.cancel')} onPress={onClose} variant="ghost" />
         </View>
       </View>
     </View>
@@ -299,7 +301,7 @@ function ListenerSetup() {
     try {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert('Camera needed', 'Allow camera access to record your verification video.');
+        appAlert('Camera needed', 'Allow camera access to record your verification video.');
         return;
       }
       const result = await ImagePicker.launchCameraAsync({
@@ -312,18 +314,18 @@ function ListenerSetup() {
       const uri = result.assets[0].uri;
       const info = await FileSystem.getInfoAsync(uri);
       if (info.exists && typeof info.size === 'number' && info.size > MAX_VIDEO_BYTES) {
-        Alert.alert('Video too large', 'Please record a shorter clip (a few seconds).');
+        appAlert('Video too large', 'Please record a shorter clip (a few seconds).');
         return;
       }
       setVideo({ uri, mime: uri.toLowerCase().endsWith('.mov') ? 'video/quicktime' : 'video/mp4' });
     } catch (e) {
-      Alert.alert('Could not record', e instanceof Error ? e.message : 'Try again');
+      appAlert('Could not record', e instanceof Error ? e.message : 'Try again');
     }
   };
 
   const apply = async () => {
     if (social.trim().length < 3 || !video) {
-      Alert.alert('Almost there', 'Add your social profile and record the short verification video.');
+      appAlert('Almost there', 'Add your social profile and record the short verification video.');
       return;
     }
     setBusy(true);
@@ -332,13 +334,13 @@ function ListenerSetup() {
       const { status } = await api.submitLiveness(video.uri, video.mime, social.trim());
       await refreshAccount();
       if (status !== 'verified') {
-        Alert.alert(
+        appAlert(
           'Submitted for review',
           "Thanks! Our team verifies listeners to keep people safe. You'll be able to go online once you're approved.",
         );
       }
     } catch (e) {
-      Alert.alert('Could not submit', e instanceof ApiRequestError ? e.message : 'Try again');
+      appAlert('Could not submit', e instanceof ApiRequestError ? e.message : 'Try again');
     } finally {
       setBusy(false);
     }
@@ -483,7 +485,7 @@ function ListenerAvailable() {
       await api.setAvailability(value);
       setOnline(value);
     } catch (e) {
-      Alert.alert('Could not update', e instanceof Error ? e.message : 'Try again');
+      appAlert('Could not update', e instanceof Error ? e.message : 'Try again');
     } finally {
       setBusy(false);
     }
@@ -501,9 +503,9 @@ function ListenerAvailable() {
       });
     } catch (e) {
       if (e instanceof ApiRequestError && e.code === 'offer_gone') {
-        Alert.alert('Just missed it', 'That request was taken or expired.');
+        appAlert('Just missed it', 'That request was taken or expired.');
       } else {
-        Alert.alert('Could not accept', e instanceof Error ? e.message : 'Try again');
+        appAlert('Could not accept', e instanceof Error ? e.message : 'Try again');
       }
     }
   };

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { appAlert } from '@/components/AppAlert';
 import { api, ApiRequestError } from '@/lib/api';
 import type { SessionMode } from '@/lib/types';
 import { colors, font, radius, spacing } from '@/theme';
@@ -47,7 +48,7 @@ export function ScheduleSheet({
 
   const submit = async () => {
     if (pick === null) {
-      Alert.alert('Pick a time', 'When would you like to talk?');
+      appAlert('Pick a time', 'When would you like to talk?');
       return;
     }
     setBusy(true);
@@ -58,10 +59,10 @@ export function ScheduleSheet({
         scheduled_at: opts[pick].at.toISOString(),
         mode,
       });
-      Alert.alert('Proposed', `We'll let ${listenerAlias} know. You'll both get a reminder.`);
+      appAlert('Proposed', `We'll let ${listenerAlias} know. You'll both get a reminder.`);
       onClose();
     } catch (e) {
-      Alert.alert('Could not propose', e instanceof ApiRequestError ? e.message : 'Please try again.');
+      appAlert('Could not propose', e instanceof ApiRequestError ? e.message : 'Please try again.');
     } finally {
       setBusy(false);
     }

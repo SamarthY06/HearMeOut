@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { appAlert } from '@/components/AppAlert';
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
@@ -57,16 +58,16 @@ export default function OnboardWizard() {
 
   const sendCode = async () => {
     if (!isEmail(email)) {
-      Alert.alert('Enter a valid email', 'We send a short code to confirm it.');
+      appAlert('Enter a valid email', 'We send a short code to confirm it.');
       return;
     }
     setSending(true);
     try {
       await api.emailStart(email.trim());
       setCodeSent(true);
-      Alert.alert('Code sent', `We sent a 6-digit code to ${email.trim()}.`);
+      appAlert('Code sent', `We sent a 6-digit code to ${email.trim()}.`);
     } catch (e) {
-      Alert.alert('Could not send code', e instanceof ApiRequestError ? e.message : 'Try again');
+      appAlert('Could not send code', e instanceof ApiRequestError ? e.message : 'Try again');
     } finally {
       setSending(false);
     }
@@ -90,7 +91,7 @@ export default function OnboardWizard() {
       router.replace('/(app)/home');
     } catch (e) {
       const msg = e instanceof ApiRequestError ? e.message : 'That code didn’t match — try again';
-      Alert.alert('Could not finish', msg);
+      appAlert('Could not finish', msg);
     } finally {
       setSaving(false);
     }

@@ -62,13 +62,27 @@ export const font = {
   small: 13,
 } as const;
 
-// Richer type ramp (size + line-height + weight) for new/redesigned screens.
+// Loaded font families (see useFonts in the root layout). RN does NOT synthesize
+// weights for custom fonts, so each weight is its own family. Display = Plus
+// Jakarta Sans (warm, characterful headings); body = Inter (clean, legible).
+// These names must match the keys passed to useFonts.
+export const fonts = {
+  display: 'PlusJakartaSans_800ExtraBold',
+  displayBold: 'PlusJakartaSans_700Bold',
+  displaySemi: 'PlusJakartaSans_600SemiBold',
+  body: 'Inter_400Regular',
+  bodyMedium: 'Inter_500Medium',
+  bodySemi: 'Inter_600SemiBold',
+} as const;
+
+// Richer type ramp (size + line-height + family) for new/redesigned screens.
+// fontFamily encodes the weight, so we no longer set fontWeight alongside it.
 export const typography = {
-  display: { fontSize: 34, lineHeight: 40, fontWeight: '800' as const },
-  title: { fontSize: 28, lineHeight: 34, fontWeight: '800' as const },
-  heading: { fontSize: 22, lineHeight: 28, fontWeight: '700' as const },
-  body: { fontSize: 16, lineHeight: 24, fontWeight: '400' as const },
-  caption: { fontSize: 13, lineHeight: 18, fontWeight: '500' as const },
+  display: { fontSize: 34, lineHeight: 40, fontFamily: fonts.display },
+  title: { fontSize: 28, lineHeight: 34, fontFamily: fonts.display },
+  heading: { fontSize: 22, lineHeight: 28, fontFamily: fonts.displayBold },
+  body: { fontSize: 16, lineHeight: 24, fontFamily: fonts.body },
+  caption: { fontSize: 13, lineHeight: 18, fontFamily: fonts.bodyMedium },
 } as const;
 
 // Soft elevation (iOS-style shadows + Android elevation).

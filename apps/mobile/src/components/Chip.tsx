@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, Text } from 'react-native';
-import { colors, font, radius, spacing } from '@/theme';
+import { colors, font, fonts, radius, spacing } from '@/theme';
 
 interface Props {
   label: string;
@@ -27,6 +27,6 @@ const styles = StyleSheet.create({
   },
   selected: { backgroundColor: colors.primary, borderColor: colors.primary },
   unselected: { backgroundColor: 'transparent', borderColor: colors.border },
-  label: { color: colors.textMuted, fontSize: font.small, fontWeight: '600' },
+  label: { color: colors.textMuted, fontSize: font.small, fontFamily: fonts.bodySemi },
   labelSelected: { color: colors.bg },
 });

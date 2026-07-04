@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { appAlert } from '@/components/AppAlert';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Screen } from '@/components/Screen';
@@ -59,7 +60,7 @@ export default function PreferencesScreen() {
     PROMPT_QUESTIONS.map((q) => ({ q, a: (answers[q] ?? '').trim() })).filter((p) => p.a.length > 0);
 
   const deleteAccount = () => {
-    Alert.alert(
+    appAlert(
       'Delete your account',
       'This permanently deletes your account and removes all your data. Sessions you participated in are kept for safety records only. This cannot be undone.',
       [
@@ -68,7 +69,7 @@ export default function PreferencesScreen() {
           text: 'Delete my account',
           style: 'destructive',
           onPress: () => {
-            Alert.alert(
+            appAlert(
               'Are you absolutely sure?',
               'Type DELETE to confirm. Your wallet balance will be lost.',
               [
@@ -83,7 +84,7 @@ export default function PreferencesScreen() {
                       await logout();
                       router.replace('/(auth)/phone');
                     } catch (e) {
-                      Alert.alert('Could not delete account', e instanceof Error ? e.message : 'Try again');
+                      appAlert('Could not delete account', e instanceof Error ? e.message : 'Try again');
                     } finally {
                       setDeleting(false);
                     }
@@ -99,7 +100,7 @@ export default function PreferencesScreen() {
 
   const save = async () => {
     if (name.trim().length < 2) {
-      Alert.alert('Please enter a display name');
+      appAlert('Please enter a display name');
       return;
     }
     setSaving(true);
@@ -115,7 +116,7 @@ export default function PreferencesScreen() {
       await refreshAccount();
       router.back();
     } catch (e) {
-      Alert.alert('Could not save', e instanceof Error ? e.message : 'Try again');
+      appAlert('Could not save', e instanceof Error ? e.message : 'Try again');
     } finally {
       setSaving(false);
     }

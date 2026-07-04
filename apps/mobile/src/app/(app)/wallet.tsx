@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { appAlert } from '@/components/AppAlert';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import { Button } from '@/components/Button';
@@ -67,7 +68,7 @@ export default function WalletScreen() {
         setBalance(w.balance_paise);
         maybeReturn(w.balance_paise);
       } catch {
-        Alert.alert('Could not add money', e instanceof Error ? e.message : 'Try again');
+        appAlert('Could not add money', e instanceof Error ? e.message : 'Try again');
       }
     } finally {
       setBusy(false);

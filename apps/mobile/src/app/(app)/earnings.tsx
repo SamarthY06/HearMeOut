@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { appAlert } from '@/components/AppAlert';
 import { Button } from '@/components/Button';
 import { Screen } from '@/components/Screen';
 import { SegmentedControl } from '@/components/SegmentedControl';
@@ -96,7 +97,7 @@ function PayoutDetails({ balancePaise, onChanged }: { balancePaise: number; onCh
       setUpi('');
       await load();
     } catch (e) {
-      Alert.alert('Could not save', e instanceof ApiRequestError ? e.message : 'Enter a valid UPI like name@bank');
+      appAlert('Could not save', e instanceof ApiRequestError ? e.message : 'Enter a valid UPI like name@bank');
     } finally {
       setBusy(false);
     }
@@ -115,10 +116,10 @@ function PayoutDetails({ balancePaise, onChanged }: { balancePaise: number; onCh
     setBusy(true);
     try {
       const r = await api.withdraw();
-      Alert.alert('Withdrawal started', `₹${(r.withdrawn_paise / 100).toFixed(0)} is on its way to your UPI.`);
+      appAlert('Withdrawal started', `₹${(r.withdrawn_paise / 100).toFixed(0)} is on its way to your UPI.`);
       onChanged();
     } catch (e) {
-      Alert.alert('Could not withdraw', e instanceof ApiRequestError ? e.message : 'Try again');
+      appAlert('Could not withdraw', e instanceof ApiRequestError ? e.message : 'Try again');
     } finally {
       setBusy(false);
     }

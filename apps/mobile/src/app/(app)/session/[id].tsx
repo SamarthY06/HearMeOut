@@ -1,7 +1,6 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -9,17 +8,18 @@ import {
   StyleSheet,
   TextInput,
   View,
-} from 'react-native';
-import { BlurView } from 'expo-blur';
-import * as Haptics from 'expo-haptics';
-import { Screen } from '@/components/Screen';
-import { Txt } from '@/components/Text';
-import { QuickExit } from '@/components/QuickExit';
-import { ReportSheet } from '@/components/ReportSheet';
-import { AudioWaveform } from '@/components/AudioWaveform';
-import { api } from '@/lib/api';
-import { callManager } from '@/lib/call';
-import { realtime } from '@/lib/realtime';
+} from "react-native";
+import { appAlert } from "@/components/AppAlert";
+import { BlurView } from "expo-blur";
+import * as Haptics from "expo-haptics";
+import { Screen } from "@/components/Screen";
+import { Txt } from "@/components/Text";
+import { QuickExit } from "@/components/QuickExit";
+import { ReportSheet } from "@/components/ReportSheet";
+import { AudioWaveform } from "@/components/AudioWaveform";
+import { api } from "@/lib/api";
+import { callManager } from "@/lib/call";
+import { realtime } from "@/lib/realtime";
 import {
   isCallStarted,
   isSafetyNotice,
@@ -27,11 +27,11 @@ import {
   isSessionGhosted,
   type ChatMessage,
   type SessionMode,
-} from '@/lib/types';
-import { useAuth } from '@/store/auth';
-import { colors, font, radius, spacing } from '@/theme';
+} from "@/lib/types";
+import { useAuth } from "@/store/auth";
+import { colors, font, radius, spacing } from "@/theme";
 
-type CallState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'ended';
+type CallState = "idle" | "connecting" | "connected" | "reconnecting" | "ended";
 type EndedReason = { reported: boolean } | null;
 
 function uid(): string {
@@ -40,17 +40,25 @@ function uid(): string {
 
 export default function SessionScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ id: string; mode: SessionMode; peer: string }>();
+  const params = useLocalSearchParams<{
+    id: string;
+    mode: SessionMode;
+    peer: string;
+  }>();
   const sessionId = params.id;
   // Mode can change mid-session: a chat can be escalated to a call by either
   // party, so it's state (seeded from the route) rather than a constant.
-  const [mode, setMode] = useState<SessionMode>((params.mode as SessionMode) ?? 'chat');
-  const peer = params.peer ?? 'Anonymous';
+  const [mode, setMode] = useState<SessionMode>(
+    (params.mode as SessionMode) ?? "chat",
+  );
+  const peer = params.peer ?? "Anonymous";
   const myId = useAuth((s) => s.account?.id);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [draft, setDraft] = useState('');
-  const [callState, setCallState] = useState<CallState>(mode === 'call' ? 'connecting' : 'idle');
+  const [draft, setDraft] = useState("");
+  const [callState, setCallState] = useState<CallState>(
+    mode === "call" ? "connecting" : "idle",
+  );
   const [muted, setMuted] = useState(false);
   const [peerOnCall, setPeerOnCall] = useState(false);
   const [ended, setEnded] = useState<EndedReason>(null);
@@ -67,13 +75,10 @@ export default function SessionScreen() {
 
   // The safety bot ended the conversation: stop the call and lock the screen
   // behind a clear, non-shaming message (sterner for the reported party).
-  const onTerminated = useCallback(
-    (reported: boolean) => {
-      void callManager.stop();
-      setEnded({ reported });
-    },
-    [],
-  );
+  const onTerminated = useCallback((reported: boolean) => {
+    void callManager.stop();
+    setEnded({ reported });
+  }, []);
 
   // Chat: history + live subscription on the session channel (messages +
   // session.terminated), plus the user channel for private safety notices.
@@ -95,7 +100,7 @@ export default function SessionScreen() {
           }
           if (isCallStarted(data)) {
             // The other party started a voice call - switch into it.
-            setMode('call');
+            setMode("call");
             return;
           }
           addMessage(data as ChatMessage);
@@ -104,17 +109,22 @@ export default function SessionScreen() {
           realtime.subscribe(userChannel, (data) => {
             if (isSessionGhosted(data)) {
               if (data.sessionId === sessionId) {
-                Alert.alert(
+                appAlert(
                   "Listener didn't respond",
                   "You haven't been charged — let's find someone else.",
-                  [{ text: 'OK', onPress: () => router.replace('/(app)/home') }],
+                  [
+                    {
+                      text: "OK",
+                      onPress: () => router.replace("/(app)/home"),
+                    },
+                  ],
                 );
               }
               return;
             }
             if (!isSafetyNotice(data)) return;
-            if (data.type === 'safety.crisis') {
-              router.push('/(app)/crisis');
+            if (data.type === "safety.crisis") {
+              router.push("/(app)/crisis");
             } else {
               setBanner(data.message);
             }
@@ -133,17 +143,17 @@ export default function SessionScreen() {
 
   // Call: join the LiveKit room (relay-only) for call sessions.
   useEffect(() => {
-    if (mode !== 'call' || !sessionId) return;
+    if (mode !== "call" || !sessionId) return;
     let active = true;
     (async () => {
       try {
         const token = await api.callToken(sessionId);
         if (!active) return;
         await callManager.start(token, {
-          onConnected: () => setCallState('connected'),
-          onReconnecting: () => setCallState('reconnecting'),
-          onReconnected: () => setCallState('connected'),
-          onDisconnected: () => setCallState('ended'),
+          onConnected: () => setCallState("connected"),
+          onReconnecting: () => setCallState("reconnecting"),
+          onReconnected: () => setCallState("connected"),
+          onDisconnected: () => setCallState("ended"),
           onRemoteJoined: () => setPeerOnCall(true),
           onRemoteLeft: () => setPeerOnCall(false),
           // Mic couldn't start (denied / no hardware): stay on the call so the
@@ -152,8 +162,11 @@ export default function SessionScreen() {
         });
       } catch (e) {
         if (active) {
-          setCallState('ended');
-          Alert.alert('Call could not connect', e instanceof Error ? e.message : 'Try again');
+          setCallState("ended");
+          appAlert(
+            "Call could not connect",
+            e instanceof Error ? e.message : "Try again",
+          );
         }
       }
     })();
@@ -166,26 +179,32 @@ export default function SessionScreen() {
   const send = async () => {
     const body = draft.trim();
     if (!body || !sessionId) return;
-    setDraft('');
+    setDraft("");
     try {
       const msg = await api.sendMessage(sessionId, body, uid());
       addMessage(msg);
     } catch (e) {
-      Alert.alert('Message not sent', e instanceof Error ? e.message : 'Try again');
+      appAlert(
+        "Message not sent",
+        e instanceof Error ? e.message : "Try again",
+      );
     }
   };
 
   const startCall = async () => {
-    setCallState('connecting');
+    setCallState("connecting");
     try {
       // Mark the session a call on the server FIRST, then flip local mode so the
       // call effect's call-token request sees mode=call (avoids a "not a call"
       // race). The other party joins via the call.started event.
       await api.startCall(sessionId);
-      setMode('call');
+      setMode("call");
     } catch (e) {
-      setCallState('idle');
-      Alert.alert('Could not start the call', e instanceof Error ? e.message : 'Try again');
+      setCallState("idle");
+      appAlert(
+        "Could not start the call",
+        e instanceof Error ? e.message : "Try again",
+      );
     }
   };
 
@@ -206,13 +225,19 @@ export default function SessionScreen() {
     setFeedbackOpen(true);
   };
 
-  const submitFeedback = async (sentiment: 'up' | 'down', wouldReconnect: boolean) => {
+  const submitFeedback = async (
+    sentiment: "up" | "down",
+    wouldReconnect: boolean,
+  ) => {
     try {
-      await api.submitFeedback(sessionId, { sentiment, would_reconnect: wouldReconnect });
+      await api.submitFeedback(sessionId, {
+        sentiment,
+        would_reconnect: wouldReconnect,
+      });
     } catch {
       /* best-effort - never block leaving on feedback */
     }
-    router.replace('/(app)/home');
+    router.replace("/(app)/home");
   };
 
   return (
@@ -224,7 +249,7 @@ export default function SessionScreen() {
           <Txt variant="heading">{peer}</Txt>
         </View>
         <View style={styles.headerActions}>
-          {mode === 'chat' && !ended && (
+          {mode === "chat" && !ended && (
             <Pressable style={styles.callBtn} onPress={startCall}>
               <Txt style={styles.callBtnLabel}>Call</Txt>
             </Pressable>
@@ -244,8 +269,13 @@ export default function SessionScreen() {
         </View>
       </View>
 
-      {mode === 'call' && (
-        <CallBar state={callState} peerOnCall={peerOnCall} muted={muted} onToggleMute={toggleMute} />
+      {mode === "call" && (
+        <CallBar
+          state={callState}
+          peerOnCall={peerOnCall}
+          muted={muted}
+          onToggleMute={toggleMute}
+        />
       )}
 
       {banner && (
@@ -257,7 +287,7 @@ export default function SessionScreen() {
 
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <FlatList
           data={messages}
@@ -273,7 +303,8 @@ export default function SessionScreen() {
           }}
           ListEmptyComponent={
             <Txt variant="muted" style={styles.empty}>
-              Say hello when you&apos;re ready. This chat is private and disappears after.
+              Say hello when you&apos;re ready. This chat is private and
+              disappears after.
             </Txt>
           }
         />
@@ -295,10 +326,24 @@ export default function SessionScreen() {
       </KeyboardAvoidingView>
 
       {/* Overlays render LAST so they sit on top of the chat input (z-order). */}
-      {reporting && <ReportSheet sessionId={sessionId} onClose={() => setReporting(false)} />}
-      {ended && <EndedOverlay reported={ended.reported} onClose={() => router.replace('/(app)/home')} />}
+      {reporting && (
+        <ReportSheet
+          sessionId={sessionId}
+          onClose={() => setReporting(false)}
+        />
+      )}
+      {ended && (
+        <EndedOverlay
+          reported={ended.reported}
+          onClose={() => router.replace("/(app)/home")}
+        />
+      )}
       {feedbackOpen && !ended && (
-        <FeedbackOverlay peer={peer} onSubmit={submitFeedback} onSkip={() => router.replace('/(app)/home')} />
+        <FeedbackOverlay
+          peer={peer}
+          onSubmit={submitFeedback}
+          onSkip={() => router.replace("/(app)/home")}
+        />
       )}
     </Screen>
   );
@@ -313,10 +358,10 @@ function FeedbackOverlay({
   onSkip,
 }: {
   peer: string;
-  onSubmit: (sentiment: 'up' | 'down', wouldReconnect: boolean) => void;
+  onSubmit: (sentiment: "up" | "down", wouldReconnect: boolean) => void;
   onSkip: () => void;
 }) {
-  const [sentiment, setSentiment] = useState<'up' | 'down' | null>(null);
+  const [sentiment, setSentiment] = useState<"up" | "down" | null>(null);
   const [reconnect, setReconnect] = useState(false);
   return (
     <View style={styles.overlay}>
@@ -329,19 +374,22 @@ function FeedbackOverlay({
         </Txt>
         <View style={styles.fbRow}>
           <Pressable
-            style={[styles.fbChoice, sentiment === 'up' && styles.fbChoiceOn]}
-            onPress={() => setSentiment('up')}
+            style={[styles.fbChoice, sentiment === "up" && styles.fbChoiceOn]}
+            onPress={() => setSentiment("up")}
           >
             <Txt style={styles.fbChoiceText}>👍 It helped</Txt>
           </Pressable>
           <Pressable
-            style={[styles.fbChoice, sentiment === 'down' && styles.fbChoiceOn]}
-            onPress={() => setSentiment('down')}
+            style={[styles.fbChoice, sentiment === "down" && styles.fbChoiceOn]}
+            onPress={() => setSentiment("down")}
           >
             <Txt style={styles.fbChoiceText}>👎 Not really</Txt>
           </Pressable>
         </View>
-        <Pressable style={styles.fbReconnect} onPress={() => setReconnect((v) => !v)}>
+        <Pressable
+          style={styles.fbReconnect}
+          onPress={() => setReconnect((v) => !v)}
+        >
           <View style={[styles.checkbox, reconnect && styles.checkboxOn]} />
           <Txt variant="body">I&apos;d talk to {peer} again</Txt>
         </Pressable>
@@ -363,17 +411,23 @@ function FeedbackOverlay({
 }
 
 // EndedOverlay locks the conversation after the safety bot disconnects it.
-function EndedOverlay({ reported, onClose }: { reported: boolean; onClose: () => void }) {
+function EndedOverlay({
+  reported,
+  onClose,
+}: {
+  reported: boolean;
+  onClose: () => void;
+}) {
   return (
     <View style={styles.overlay}>
       <View style={styles.overlayCard}>
         <Txt variant="heading" style={styles.overlayTitle}>
-          {reported ? 'This conversation was ended' : 'Conversation ended'}
+          {reported ? "This conversation was ended" : "Conversation ended"}
         </Txt>
         <Txt variant="muted" style={styles.overlayBody}>
           {reported
-            ? 'Our safety system flagged a message that breaks our community guidelines. This conversation has been logged and will be reviewed.'
-            : 'This conversation was ended for a safety reason. You did nothing wrong - we end chats automatically when something looks unsafe.'}
+            ? "Our safety system flagged a message that breaks our community guidelines. This conversation has been logged and will be reviewed."
+            : "This conversation was ended for a safety reason. You did nothing wrong - we end chats automatically when something looks unsafe."}
         </Txt>
         <Pressable style={styles.overlayBtn} onPress={onClose}>
           <Txt style={styles.overlayBtnLabel}>Back to home</Txt>
@@ -394,16 +448,16 @@ function CallBar({
   muted: boolean;
   onToggleMute: () => void;
 }) {
-  const connected = state === 'connected';
+  const connected = state === "connected";
   const label = connected
     ? peerOnCall
-      ? 'On call'
-      : 'Connected'
-    : state === 'reconnecting'
-      ? 'Reconnecting…'
-      : state === 'ended'
-        ? 'Call ended'
-        : 'Connecting…';
+      ? "On call"
+      : "Connected"
+    : state === "reconnecting"
+      ? "Reconnecting…"
+      : state === "ended"
+        ? "Call ended"
+        : "Connecting…";
   const toggle = () => {
     Haptics.selectionAsync().catch(() => {});
     onToggleMute();
@@ -421,7 +475,7 @@ function CallBar({
         disabled={!connected}
       >
         <Txt style={[styles.muteLabel, muted && styles.muteLabelOn]}>
-          {muted ? 'Unmute' : 'Mute'}
+          {muted ? "Unmute" : "Mute"}
         </Txt>
       </Pressable>
     </BlurView>
@@ -431,46 +485,67 @@ function CallBar({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-end',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-end",
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.xl,
     paddingBottom: spacing.md,
   },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
   callBtn: {
     backgroundColor: colors.primary,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
     borderRadius: radius.pill,
   },
-  callBtnLabel: { color: colors.bg, fontWeight: '700' },
+  callBtnLabel: { color: colors.bg, fontWeight: "700" },
+  // Ending a session is mundane, so keep it NEUTRAL. Red/danger is reserved for
+  // the "Quick exit" safety control so that affordance visibly stands out.
   endBtn: {
-    backgroundColor: colors.danger,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
     borderRadius: radius.pill,
   },
-  endLabel: { color: colors.text, fontWeight: '700' },
-  menuBtn: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, justifyContent: 'center' },
-  menuDots: { color: colors.textMuted, fontSize: font.heading, fontWeight: '700' },
+  endLabel: { color: colors.textMuted, fontWeight: "700" },
+  menuBtn: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    justifyContent: "center",
+  },
+  menuDots: {
+    color: colors.textMuted,
+    fontSize: font.heading,
+    fontWeight: "700",
+  },
   callBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: spacing.sm,
     marginHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
     borderRadius: radius.lg,
-    overflow: 'hidden',
-    backgroundColor: 'rgba(38,49,79,0.45)',
+    overflow: "hidden",
+    backgroundColor: "rgba(38,49,79,0.45)",
     borderWidth: 1,
     borderColor: colors.borderSoft,
   },
-  dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.textMuted },
+  dot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: colors.textMuted,
+  },
   dotOn: { backgroundColor: colors.success },
-  callLabel: { flex: 1, fontWeight: '600' },
+  callLabel: { flex: 1, fontWeight: "600" },
   muteBtn: {
     paddingVertical: spacing.xs,
     paddingHorizontal: spacing.md,
@@ -479,21 +554,25 @@ const styles = StyleSheet.create({
     borderColor: colors.primary,
   },
   muteBtnOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  muteLabel: { color: colors.primary, fontWeight: '700' },
+  muteLabel: { color: colors.primary, fontWeight: "700" },
   muteLabelOn: { color: colors.bg },
   messages: { padding: spacing.lg, gap: spacing.sm, flexGrow: 1 },
-  empty: { textAlign: 'center', marginTop: spacing.xxl, paddingHorizontal: spacing.lg },
+  empty: {
+    textAlign: "center",
+    marginTop: spacing.xxl,
+    paddingHorizontal: spacing.lg,
+  },
   bubble: {
-    maxWidth: '80%',
+    maxWidth: "80%",
     padding: spacing.md,
     borderRadius: radius.md,
   },
-  mine: { alignSelf: 'flex-end', backgroundColor: colors.primaryDark },
-  theirs: { alignSelf: 'flex-start', backgroundColor: colors.surface },
+  mine: { alignSelf: "flex-end", backgroundColor: colors.primaryDark },
+  theirs: { alignSelf: "flex-start", backgroundColor: colors.surface },
   bubbleText: { color: colors.text, fontSize: font.body },
   inputRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
+    flexDirection: "row",
+    alignItems: "flex-end",
     gap: spacing.sm,
     padding: spacing.md,
     borderTopWidth: 1,
@@ -517,10 +596,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     borderRadius: radius.md,
     backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
-  sendLabel: { color: colors.bg, fontWeight: '700' },
+  sendLabel: { color: colors.bg, fontWeight: "700" },
   banner: {
     marginHorizontal: spacing.lg,
     marginTop: spacing.sm,
@@ -531,16 +610,20 @@ const styles = StyleSheet.create({
     borderColor: colors.primary,
   },
   bannerText: { color: colors.text },
-  bannerDismiss: { color: colors.textMuted, fontSize: font.small, marginTop: spacing.xs },
+  bannerDismiss: {
+    color: colors.textMuted,
+    fontSize: font.small,
+    marginTop: spacing.xs,
+  },
   overlay: {
-    position: 'absolute',
+    position: "absolute",
     top: 0,
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.85)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(0,0,0,0.85)",
+    alignItems: "center",
+    justifyContent: "center",
     padding: spacing.lg,
   },
   overlayCard: {
@@ -548,24 +631,24 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     padding: spacing.xl,
     gap: spacing.md,
-    width: '100%',
+    width: "100%",
     maxWidth: 420,
     borderWidth: 1,
     borderColor: colors.border,
   },
-  overlayTitle: { textAlign: 'center' },
-  overlayBody: { lineHeight: 22, textAlign: 'center' },
+  overlayTitle: { textAlign: "center" },
+  overlayBody: { lineHeight: 22, textAlign: "center" },
   overlayBtn: {
     marginTop: spacing.sm,
     height: 48,
     borderRadius: radius.md,
     backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
-  overlayBtnLabel: { color: colors.bg, fontWeight: '700' },
+  overlayBtnLabel: { color: colors.bg, fontWeight: "700" },
   overlayBtnDisabled: { opacity: 0.5 },
-  fbRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
+  fbRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm },
   fbChoice: {
     flex: 1,
     padding: spacing.md,
@@ -573,11 +656,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.bg,
-    alignItems: 'center',
+    alignItems: "center",
   },
-  fbChoiceOn: { borderColor: colors.primary, backgroundColor: colors.primaryDark },
-  fbChoiceText: { color: colors.text, fontWeight: '700' },
-  fbReconnect: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md },
+  fbChoiceOn: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primaryDark,
+  },
+  fbChoiceText: { color: colors.text, fontWeight: "700" },
+  fbReconnect: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    marginTop: spacing.md,
+  },
   checkbox: {
     width: 20,
     height: 20,
@@ -587,5 +678,5 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
   },
   checkboxOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  fbSkip: { textAlign: 'center', marginTop: spacing.md },
+  fbSkip: { textAlign: "center", marginTop: spacing.md },
 });

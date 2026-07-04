@@ -1,7 +1,7 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, type ViewStyle } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
-import { colors, elevation, font, motion, radius, spacing } from '@/theme';
+import { colors, elevation, font, fonts, motion, radius, spacing } from '@/theme';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -70,7 +70,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: spacing.lg,
   },
-  label: { color: colors.bg, fontSize: font.body, fontWeight: '700' },
+  label: { color: colors.bg, fontSize: font.body, fontFamily: fonts.bodySemi },
   ghostLabel: { color: colors.primary },
   disabled: { opacity: 0.5 },
 });

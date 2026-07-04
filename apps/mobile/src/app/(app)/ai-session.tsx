@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { appAlert } from '@/components/AppAlert';
 import { BreathingOrb } from '@/components/BreathingOrb';
 import { Button } from '@/components/Button';
 import { QuickExit } from '@/components/QuickExit';
@@ -44,18 +45,18 @@ export default function AISessionScreen() {
         setStatus('live');
       } catch (e) {
         if (e instanceof ApiRequestError && e.code === 'insufficient_balance') {
-          Alert.alert('Top up to talk', 'Add a little credit to talk with the AI companion.', [
+          appAlert('Top up to talk', 'Add a little credit to talk with the AI companion.', [
             { text: 'OK', onPress: () => router.replace({ pathname: '/(app)/wallet', params: { returnTo: 'ai' } }) },
           ]);
           return;
         }
         if (e instanceof ApiRequestError && e.code === 'ai_disabled') {
-          Alert.alert('Not available', 'The AI companion is unavailable right now.', [
+          appAlert('Not available', 'The AI companion is unavailable right now.', [
             { text: 'OK', onPress: () => router.back() },
           ]);
           return;
         }
-        Alert.alert('Could not start', e instanceof Error ? e.message : 'Try again', [
+        appAlert('Could not start', e instanceof Error ? e.message : 'Try again', [
           { text: 'OK', onPress: () => router.back() },
         ]);
       }
@@ -75,7 +76,7 @@ export default function AISessionScreen() {
         setSpent((minuteRef.current + 1) * ratePerMin);
         minuteRef.current += 1;
         if (!r.continue) {
-          Alert.alert('Low balance', "You're low on credit — top up to keep talking.");
+          appAlert('Low balance', "You're low on credit — top up to keep talking.");
         }
       } catch (e) {
         if (e instanceof ApiRequestError && e.code === 'insufficient_balance') {
@@ -96,7 +97,7 @@ export default function AISessionScreen() {
     } catch {
       /* best-effort */
     }
-    if (msg) Alert.alert('Session ended', msg);
+    if (msg) appAlert('Session ended', msg);
     router.replace('/(app)/home');
   };
 

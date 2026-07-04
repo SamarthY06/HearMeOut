@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import { appAlert } from '@/components/AppAlert';
 import { Avatar } from '@/components/Avatar';
 import { Rating, VerifiedBadge } from '@/components/Badges';
 import { Button } from '@/components/Button';
@@ -49,9 +50,9 @@ export default function ListenerProfile() {
       });
     } catch (e) {
       if (e instanceof ApiRequestError && e.code === 'no_listeners') {
-        Alert.alert(`${listener.alias} just got busy`, 'They are talking to someone else right now. Try another listener.');
+        appAlert(`${listener.alias} just got busy`, 'They are talking to someone else right now. Try another listener.');
       } else {
-        Alert.alert('Could not connect', e instanceof Error ? e.message : 'Try again');
+        appAlert('Could not connect', e instanceof Error ? e.message : 'Try again');
       }
     } finally {
       setConnecting(null);

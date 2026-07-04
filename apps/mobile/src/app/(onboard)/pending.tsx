@@ -1,7 +1,8 @@
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { appAlert } from '@/components/AppAlert';
 import { Button } from '@/components/Button';
 import { Screen } from '@/components/Screen';
 import { Txt } from '@/components/Text';
@@ -48,7 +49,7 @@ export default function VerificationPending() {
     try {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert('Camera needed', 'Allow camera access to retake your verification selfie.');
+        appAlert('Camera needed', 'Allow camera access to retake your verification selfie.');
         return;
       }
       const result = await ImagePicker.launchCameraAsync({
@@ -69,7 +70,7 @@ export default function VerificationPending() {
       const acc = await refreshAccount();
       if (acc?.verification_status === 'verified') router.replace('/(app)/home');
     } catch (e) {
-      Alert.alert('Could not resubmit', e instanceof ApiRequestError ? e.message : 'Try again');
+      appAlert('Could not resubmit', e instanceof ApiRequestError ? e.message : 'Try again');
     } finally {
       setResubmitting(false);
     }
