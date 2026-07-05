@@ -16,21 +16,18 @@
 api.{$DOMAIN} {
 	encode gzip
 
-	# --- HARD DENY the admin plane from the public internet ---
+	# --- HARD DENY the admin/dev/internal planes from the public internet ---
 	# (Defense in depth: the server port is loopback-only on the VM anyway, but we
 	# also refuse it at the edge so a misconfig can never expose it.)
-	@admin path /v1/admin /v1/admin/*
-	respond @admin 404
-
-	# Block dev-only endpoints if they were ever left on.
-	@dev path /v1/dev /v1/dev/*
-	respond @dev 404
-
-	# Prometheus metrics + the bare root leak route inventory / call telemetry.
-	# Prometheus scrapes /metrics over the internal Docker network, so it never
-	# needs to be public. Refuse both at the edge.
-	@internal path /metrics /
-	respond @internal 404
+	# These MUST be handle blocks, not bare `respond` — otherwise the catch-all
+	# `handle {}` below wins the routing and proxies the request through.
+	#   - /v1/admin/*  operator plane (SSH-tunnel only)
+	#   - /v1/dev/*    dev-only endpoints if ever left on
+	#   - /metrics + / Prometheus scrape (internal net only) + route-inventory leak
+	@blocked path /v1/admin /v1/admin/* /v1/dev /v1/dev/* /metrics /
+	handle @blocked {
+		respond 404
+	}
 
 	# Realtime (Centrifugo websocket) — the mobile client connects here.
 	# Set EXPO_PUBLIC_CENTRIFUGO_URL=wss://api.<domain>/connection/websocket
