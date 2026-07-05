@@ -5,6 +5,7 @@ import { App } from './App';
 import { AuthProvider, RequireAuth } from './auth';
 import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
+import { System } from './pages/System';
 import { Sessions } from './pages/Sessions';
 import { SessionDetail } from './pages/SessionDetail';
 import { Verifications } from './pages/Verifications';
@@ -25,6 +26,7 @@ const router = createBrowserRouter([
     ),
     children: [
       { index: true, element: <Dashboard /> },
+      { path: 'system', element: <System /> },
       { path: 'sessions', element: <Sessions /> },
       { path: 'sessions/:id', element: <SessionDetail /> },
       { path: 'flags', element: <Flags /> },

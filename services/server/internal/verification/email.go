@@ -75,8 +75,13 @@ func (s *EmailService) Start(ctx context.Context, accountID uuid.UUID, email str
 // Confirm checks the code and marks the email verified.
 func (s *EmailService) Confirm(ctx context.Context, accountID uuid.UUID, code string) error {
 	// Demo master code (shared with MASTER_OTP): accept a fixed code so onboarding
-	// completes without a real email provider. Empty = disabled.
-	masterOK := s.master != "" && strings.TrimSpace(code) == s.master
+	// completes without a real email provider. The runtime override (admin System
+	// page) wins over the env value. Empty = disabled.
+	master := s.master
+	if v, err := s.rdb.Get(ctx, auth.MasterOTPKey).Result(); err == nil {
+		master = v
+	}
+	masterOK := master != "" && strings.TrimSpace(code) == master
 	if !s.autoVerify && !masterOK {
 		want, err := s.rdb.Get(ctx, emailCodeKey(accountID)).Result()
 		if err != nil || want == "" {

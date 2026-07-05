@@ -10,13 +10,18 @@ import (
 )
 
 // NewLogger returns a structured JSON logger. In dev it uses text for readability.
+// The handler is wrapped so WARN+ records are also captured into an in-memory
+// ring buffer (see RecentErrors), which the admin System page surfaces.
 func NewLogger(env string) *slog.Logger {
 	level := slog.LevelInfo
+	var base slog.Handler
 	if env == "dev" {
 		level = slog.LevelDebug
-		return slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
+		base = slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level})
+	} else {
+		base = slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level})
 	}
-	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
+	return slog.New(ringHandler{Handler: base})
 }
 
 // Metrics holds the application's Prometheus collectors.

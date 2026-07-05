@@ -49,7 +49,12 @@ func main() {
 		panic(err)
 	}
 
+	startedAt := time.Now()
 	logger := observability.NewLogger(cfg.Env)
+	// Route package-level slog.* calls through the same ring-buffered handler so
+	// the admin System page sees warnings/errors from every code path, not just
+	// those using the injected logger.
+	slog.SetDefault(logger)
 	metrics := observability.NewMetrics()
 	logger.Info("starting hearmeout server", "env", cfg.Env, "addr", cfg.HTTPAddr)
 
@@ -327,7 +332,28 @@ func main() {
 			logger.Info("admin bootstrapped", "user", cfg.AdminBootstrapUser)
 		}
 	}
-	adminHandler := admin.NewHandler(adminRepo, admin.NewTokenIssuer(cfg.AdminJWTKey))
+	// Payments mode is inferred from the Razorpay key prefix (rzp_live / rzp_test).
+	paymentsMode := "disabled"
+	if k := cfg.RazorpayKeyID; len(k) >= 8 {
+		switch k[:8] {
+		case "rzp_live":
+			paymentsMode = "live"
+		case "rzp_test":
+			paymentsMode = "test"
+		}
+	}
+	adminSys := &admin.System{
+		StartedAt:    startedAt,
+		Version:      cfg.Env,
+		Env:          cfg.Env,
+		MasterOTPEnv: cfg.MasterOTP,
+		SMSProvider:  cfg.SMSProvider,
+		AIEnabled:    cfg.AIEnabled,
+		PaymentsMode: paymentsMode,
+		Rdb:          rdb.Client,
+		Pool:         pool.Pool,
+	}
+	adminHandler := admin.NewHandler(adminRepo, admin.NewTokenIssuer(cfg.AdminJWTKey), adminSys)
 
 	srv := httpserver.New(httpserver.Options{
 		Addr:            cfg.HTTPAddr,

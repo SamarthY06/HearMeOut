@@ -3,6 +3,7 @@ import { useAuth } from './auth';
 
 const NAV = [
   { to: '/', label: 'Dashboard', end: true },
+  { to: '/system', label: 'System', end: false },
   { to: '/sessions', label: 'Sessions', end: false },
   { to: '/flags', label: 'Safety flags', end: false },
   { to: '/reports', label: 'User reports', end: false },

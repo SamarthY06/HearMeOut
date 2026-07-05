@@ -30,6 +30,12 @@ const (
 	otpMaxPerWindow = 5
 )
 
+// MasterOTPKey is the Redis key holding the runtime master-OTP override set from
+// the admin System page. When the key exists it wins over the boot-time env
+// value (an empty value means "explicitly disabled"); when absent, the env value
+// applies. Kept in sync with the verification package.
+const MasterOTPKey = "admin:master_otp"
+
 // OTPService issues and verifies one-time passcodes via Redis + an SMSSender.
 type OTPService struct {
 	rdb    redis.UniversalClient
@@ -87,8 +93,9 @@ func (s *OTPService) Request(ctx context.Context, phone, phoneHashHex string) er
 // all OTP state for the number is cleared.
 func (s *OTPService) Verify(ctx context.Context, phoneHashHex, code string) error {
 	// Demo master OTP: a fixed code that works for any number so the app can be
-	// shown without live SMS. Disabled when unset. Remove before public launch.
-	if s.master != "" && subtle.ConstantTimeCompare([]byte(s.master), []byte(code)) == 1 {
+	// shown without live SMS. The runtime override (admin System page) wins over
+	// the boot-time env value. Disabled when empty. Remove before public launch.
+	if master := s.effectiveMaster(ctx); master != "" && subtle.ConstantTimeCompare([]byte(master), []byte(code)) == 1 {
 		s.rdb.Del(ctx, codeKey(phoneHashHex), attemptsKey(phoneHashHex), cooldownKey(phoneHashHex))
 		return nil
 	}
@@ -119,6 +126,17 @@ func (s *OTPService) Verify(ctx context.Context, phoneHashHex, code string) erro
 	// Success: clear all state.
 	s.rdb.Del(ctx, codeKey(phoneHashHex), attemptsKey(phoneHashHex), cooldownKey(phoneHashHex))
 	return nil
+}
+
+// effectiveMaster resolves the active master OTP: the admin runtime override in
+// Redis if the key is present (empty value => disabled), otherwise the boot-time
+// env value. Any Redis error fails safe to the env value.
+func (s *OTPService) effectiveMaster(ctx context.Context) string {
+	v, err := s.rdb.Get(ctx, MasterOTPKey).Result()
+	if err == nil {
+		return v
+	}
+	return s.master
 }
 
 func generateCode() (string, error) {

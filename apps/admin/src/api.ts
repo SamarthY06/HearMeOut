@@ -177,6 +177,29 @@ export interface AuditEntry {
   created_at: string;
 }
 
+export interface LogEntry {
+  time: string;
+  level: string;
+  msg: string;
+  err?: string;
+}
+export interface SystemInfo {
+  started_at: string;
+  uptime_sec: number;
+  version: string;
+  env: string;
+  health: { database: string; redis: string };
+  flags: {
+    master_otp_enabled: boolean;
+    master_otp_source: string; // runtime | env | off
+    sms_provider: string;
+    ai_enabled: boolean;
+    payments_mode: string; // live | test | disabled
+  };
+  counters: { active_sessions: number; online_listeners: number };
+  recent_errors: LogEntry[];
+}
+
 export const api = {
   login: (username: string, password: string, otp?: string) =>
     req<{ token: string; username: string; expires_in: number }>('/v1/admin/login', {
@@ -184,6 +207,12 @@ export const api = {
       body: JSON.stringify({ username, password, otp: otp ?? '' }),
     }),
   stats: () => req<Stats>('/v1/admin/stats'),
+  system: () => req<SystemInfo>('/v1/admin/system'),
+  setMasterOtp: (enabled: boolean, code?: string) =>
+    req<{ master_otp_enabled: boolean; master_otp_source: string }>('/v1/admin/system/master-otp', {
+      method: 'POST',
+      body: JSON.stringify({ enabled, code: code ?? '' }),
+    }),
   online: () => req<{ online: OnlineUser[] }>('/v1/admin/online'),
   sessions: (activeOnly: boolean) =>
     req<{ sessions: SessionRow[] }>(`/v1/admin/sessions${activeOnly ? '?status=active' : ''}`),
