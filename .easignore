@@ -1,0 +1,59 @@
+# Files NOT uploaded to / used by EAS Build. When present, EAS uses this instead
+# of .gitignore for the build archive. Mirrors root .gitignore EXCEPT it does NOT
+# ignore google-services.json, so `eas build --local` (which archives the git
+# tree and cannot materialise EAS file secrets) can apply Firebase/FCM. All real
+# secrets (.env, secrets/, keystores, credentials) stay excluded below.
+
+# Go
+/bin/
+*.test
+*.out
+coverage.*
+.gohome/
+**/.gohome/
+
+# Env / secrets
+.env
+*.local
+
+# Node / Expo
+node_modules/
+.expo/
+dist/
+web-build/
+apps/mobile/android/
+apps/mobile/ios/
+
+# EAS / native credentials - NEVER upload (google-services.json intentionally omitted)
+GoogleService-Info.plist
+*.keystore
+*.jks
+apps/mobile/credentials.json
+
+# Backend secrets (FCM service account, etc.)
+secrets/
+
+# Python (analysis plane)
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# UI e2e artifacts
+apps/mobile/e2e/shots/
+
+# Tools / local
+.tools/
+.DS_Store
+.wrangler/
+
+# Terraform
+*.tfstate
+*.tfstate.*
+.terraform/
+deploy/.env.production
+deploy/secrets/
+.env.production
+
+# Maestro test screenshots (artifacts)
+apps/mobile/maestro/*.png

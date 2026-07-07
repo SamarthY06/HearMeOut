@@ -59,7 +59,11 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
-    "test": "jest"
+    "test": "jest",
+    "ota": "bash scripts/ship.sh ota",
+    "ship:android": "bash scripts/ship.sh android",
+    "ship:ios": "bash scripts/ship.sh ios",
+    "ship": "bash scripts/ship.sh all"
   },
   "jest": {
     "preset": "jest-expo",
