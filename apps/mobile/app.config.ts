@@ -41,6 +41,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     buildNumber: '1',
     supportsTablet: false,
     infoPlist: {
+      // Uses only standard/exempt encryption (HTTPS); auto-answers App Store
+      // export-compliance so every build doesn't re-prompt.
+      ITSAppUsesNonExemptEncryption: false,
       NSMicrophoneUsageDescription:
         'Hear Me Out uses your microphone for anonymous voice calls.',
       NSCameraUsageDescription:
