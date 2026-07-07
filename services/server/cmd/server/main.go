@@ -169,6 +169,12 @@ func main() {
 	// Wallet escrow: hold the session fee at request, settle to the listener on
 	// end, release on no-match/cancel.
 	walletRepo := wallet.NewRepo(pool.Pool)
+	// Demo-wallet seeding for allowlisted test phones (QA calling/AI without real
+	// payments). Only wired when TEST_PHONES is configured; safe on prod.
+	if seeder := wallet.NewLoginSeeder(walletRepo, cfg.TestPhones, int64(cfg.TestWalletPaise)); seeder.Enabled() {
+		authSvc.SetLoginSeeder(seeder)
+		logger.Info("test-phone wallet seeding enabled", "phones", len(cfg.TestPhones), "seed_paise", cfg.TestWalletPaise)
+	}
 	payoutHandler := wallet.NewPayoutHandler(walletRepo, authMW)
 	go runWeeklyPayoutWorker(ctx, walletRepo, logger)
 	sessionSvc.SetEscrow(walletRepo, int64(cfg.SessionFeePaise))

@@ -10,18 +10,31 @@ import (
 // ErrInvalidInput is returned for malformed phone/role input.
 var ErrInvalidInput = errors.New("auth: invalid input")
 
+// LoginSeeder optionally grants an account a starting state on login (e.g. a
+// demo wallet balance for allowlisted test phones). Implemented by the wallet
+// package; nil in production unless test phones are configured. Best-effort:
+// a seeding error must never block a successful login.
+type LoginSeeder interface {
+	SeedOnLogin(ctx context.Context, accountID uuid.UUID, phone string) error
+}
+
 // Service is the auth application service.
 type Service struct {
 	repo       *Repo
 	otp        *OTPService
 	issuer     *TokenIssuer
 	hmacSecret string
+	seeder     LoginSeeder
 }
 
 // NewService wires the auth service.
 func NewService(repo *Repo, otp *OTPService, issuer *TokenIssuer, hmacSecret string) *Service {
 	return &Service{repo: repo, otp: otp, issuer: issuer, hmacSecret: hmacSecret}
 }
+
+// SetLoginSeeder attaches an optional login seeder (wired after the wallet repo
+// exists). Safe to leave unset.
+func (s *Service) SetLoginSeeder(seeder LoginSeeder) { s.seeder = seeder }
 
 // RequestOTP validates input and dispatches an OTP to the phone.
 func (s *Service) RequestOTP(ctx context.Context, phone string) error {
@@ -49,6 +62,11 @@ func (s *Service) VerifyOTP(ctx context.Context, phone, role, code string) (Acco
 	acc, _, err := s.repo.FindOrCreateAccount(ctx, HashPhone(s.hmacSecret, phone), "seeker")
 	if err != nil {
 		return Account{}, TokenPair{}, err
+	}
+	// Best-effort demo-wallet seeding for allowlisted test phones. Never blocks
+	// login: a seeding failure just means no starting balance.
+	if s.seeder != nil {
+		_ = s.seeder.SeedOnLogin(ctx, acc.ID, phone)
 	}
 	tokens, err := s.issuer.Issue(acc.ID, acc.Role, acc.Alias)
 	if err != nil {

@@ -43,6 +43,11 @@ type Config struct {
 	AIModel             string
 	WaitlistEnabled     bool
 	DevEndpoints        bool
+	// TestPhones are E.164 numbers granted a demo wallet balance on login, so QA
+	// can exercise paid calling/AI without real payments. Empty = disabled (prod
+	// default). Safe by construction: only these exact numbers are ever credited.
+	TestPhones      []string
+	TestWalletPaise int // seed amount in paise (default ₹5000)
 	RazorpayKeyID       string
 	RazorpayKeySecret   string
 	RazorpayWebhookSec  string
@@ -125,6 +130,8 @@ func Load() (*Config, error) {
 		AIModel:             getEnv("AI_MODEL", "gpt-realtime-mini"),
 		WaitlistEnabled:     getEnv("WAITLIST_ENABLED", "false") == "true",
 		DevEndpoints:        getEnv("DEV_ENDPOINTS_ENABLED", "false") == "true",
+		TestPhones:          getCSV("TEST_PHONES"),
+		TestWalletPaise:     getInt("TEST_WALLET_PAISE", 500000),
 		RazorpayKeyID:       getEnv("RAZORPAY_KEY_ID", ""),
 		RazorpayKeySecret:   getEnv("RAZORPAY_KEY_SECRET", ""),
 		RazorpayWebhookSec:  getEnv("RAZORPAY_WEBHOOK_SECRET", ""),
@@ -226,4 +233,19 @@ func getInt(key string, def int) int { //nolint:unused
 		}
 	}
 	return def
+}
+
+// getCSV parses a comma-separated env var into a trimmed, non-empty slice.
+func getCSV(key string) []string {
+	v, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(v) == "" {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		if s := strings.TrimSpace(part); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
