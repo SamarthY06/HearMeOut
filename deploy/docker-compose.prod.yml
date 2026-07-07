@@ -47,6 +47,10 @@ services:
       # Toggle from .env.production (default off). Enables the QA-only wallet
       # dev-topup + other dev endpoints; MUST be off/removed for public launch.
       DEV_ENDPOINTS_ENABLED: ${DEV_ENDPOINTS_ENABLED:-false}
+      # Allowlisted test phones seeded with a demo wallet balance on login (QA
+      # calling/AI without real payments). Empty for public launch.
+      TEST_PHONES: ${TEST_PHONES:-}
+      TEST_WALLET_PAISE: ${TEST_WALLET_PAISE:-500000}
       HTTP_ADDR: ":8080"
       TRUST_PROXY: "true"           # behind Caddy — honour X-Forwarded-*
       SESSION_FEE_PAISE: "5000"
