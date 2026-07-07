@@ -4,7 +4,7 @@ import type { ExpoConfig, ConfigContext } from 'expo/config';
 // Env is supplied at build time via EXPO_PUBLIC_* vars (see src/lib/config.ts).
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
-  name: 'Hear Me Out',
+  name: 'HearMeOut',
   slug: 'hear-me-out',
   owner: 'hearmeoutv1',
   version: '1.0.0',
@@ -37,7 +37,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     predictiveBackGestureEnabled: false,
   },
   ios: {
-    bundleIdentifier: 'com.hearmeout.app',
+    bundleIdentifier: 'me.hearmeout.app',
     buildNumber: '1',
     supportsTablet: false,
     infoPlist: {
