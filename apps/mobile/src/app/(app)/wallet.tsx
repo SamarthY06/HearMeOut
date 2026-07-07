@@ -12,6 +12,7 @@ import { config } from '@/lib/config';
 import { colors, elevation, radius, spacing, typography } from '@/theme';
 
 const AMOUNTS = [5000, 10000, 20000]; // paise → ₹50 / ₹100 / ₹200
+const TEST_AMOUNT = 50000; // ₹500, added instantly via the dev top-up (QA only)
 
 export default function WalletScreen() {
   const router = useRouter();
@@ -19,7 +20,9 @@ export default function WalletScreen() {
   // the AI session once they've topped up.
   const { returnTo } = useLocalSearchParams<{ returnTo?: string }>();
   const [balance, setBalance] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
+  // The amount (in paise) whose top-up is in flight, so only that button spins
+  // while the others disable. null = idle. TEST_AMOUNT marks the dev top-up.
+  const [pending, setPending] = useState<number | null>(null);
 
   const load = useCallback(async (): Promise<number | null> => {
     try {
@@ -46,7 +49,7 @@ export default function WalletScreen() {
   // the browser closes we re-poll the balance (briefly, since the webhook is
   // async). Falls back to the dev top-up if Razorpay isn't configured.
   const topup = async (amount: number) => {
-    setBusy(true);
+    setPending(amount);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     try {
       const order = await api.createOrder(amount);
@@ -71,7 +74,22 @@ export default function WalletScreen() {
         appAlert('Could not add money', e instanceof Error ? e.message : 'Try again');
       }
     } finally {
-      setBusy(false);
+      setPending(null);
+    }
+  };
+
+  // QA-only instant top-up (no payment). Gated by a build flag + the server's
+  // DEV_ENDPOINTS_ENABLED; remove both to disable for public releases.
+  const testTopup = async () => {
+    setPending(TEST_AMOUNT);
+    try {
+      const w = await api.devTopup(TEST_AMOUNT);
+      setBalance(w.balance_paise);
+      maybeReturn(w.balance_paise);
+    } catch (e) {
+      appAlert('Test top-up failed', e instanceof Error ? e.message : 'Is DEV_ENDPOINTS_ENABLED on?');
+    } finally {
+      setPending(null);
     }
   };
 
@@ -95,13 +113,34 @@ export default function WalletScreen() {
       </Txt>
       <View style={styles.actions}>
         {AMOUNTS.map((a) => (
-          <Button key={a} label={`Add ₹${a / 100}`} onPress={() => topup(a)} loading={busy} />
+          <Button
+            key={a}
+            label={`Add ₹${a / 100}`}
+            onPress={() => topup(a)}
+            loading={pending === a}
+            disabled={pending !== null && pending !== a}
+          />
         ))}
       </View>
 
       <Txt variant="muted" style={styles.devNote}>
         Secure UPI / card payment via Razorpay.
       </Txt>
+
+      {config.allowTestTopup && (
+        <View style={styles.testBox}>
+          <Button
+            label={`Add ₹${TEST_AMOUNT / 100} (test, no payment)`}
+            variant="secondary"
+            onPress={testTopup}
+            loading={pending === TEST_AMOUNT}
+            disabled={pending !== null && pending !== TEST_AMOUNT}
+          />
+          <Txt variant="muted" style={styles.devNote}>
+            Test build only. Credits your wallet instantly for QA.
+          </Txt>
+        </View>
+      )}
     </Screen>
   );
 }
@@ -127,4 +166,11 @@ const styles = StyleSheet.create({
   addTitle: { marginTop: spacing.xl, marginBottom: spacing.md },
   actions: { gap: spacing.sm },
   devNote: { textAlign: 'center', marginTop: spacing.lg },
+  testBox: {
+    marginTop: spacing.xl,
+    paddingTop: spacing.lg,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderSoft,
+    gap: spacing.sm,
+  },
 });

@@ -1,9 +1,10 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { appAlert } from '@/components/AppAlert';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
+import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScrollView';
 import { Screen } from '@/components/Screen';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { useT, type Lang } from '@/lib/i18n';
@@ -131,7 +132,7 @@ export default function PreferencesScreen() {
 
   return (
     <Screen>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <KeyboardAwareScrollView contentContainerStyle={styles.content}>
         <Txt variant="heading">Your profile</Txt>
         <Txt variant="muted">
           We use these to match you with the right person. Nothing here identifies you.
@@ -228,7 +229,7 @@ export default function PreferencesScreen() {
             <Txt style={styles.deleteBtnLabel}>{deleting ? 'Deleting...' : 'Delete my account'}</Txt>
           </Pressable>
         </View>
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </Screen>
   );
 }

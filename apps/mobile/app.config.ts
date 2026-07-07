@@ -12,6 +12,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   icon: './assets/images/icon.png',
   scheme: 'hearmeout',
   userInterfaceStyle: 'automatic',
+  // Over-the-air updates (EAS Update): JS-only fixes ship without a store rebuild.
+  // runtimeVersion tracks the app version, so a native/version bump requires a new
+  // binary while JS changes on the same version reach installed apps via `eas update`.
+  updates: {
+    url: 'https://u.expo.dev/b0c5c789-0170-44d3-887e-c3facd02b044',
+  },
+  runtimeVersion: {
+    policy: 'appVersion',
+  },
   android: {
     package: 'com.hearmeout.app',
     versionCode: 1,

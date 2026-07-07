@@ -1,10 +1,11 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { appAlert } from '@/components/AppAlert';
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
+import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScrollView';
 import { ProgressDots } from '@/components/ProgressDots';
 import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
@@ -108,7 +109,28 @@ export default function OnboardWizard() {
         <ProgressDots total={STEPS} current={step} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <KeyboardAwareScrollView
+        contentContainerStyle={styles.content}
+        footer={
+          <View style={styles.footer}>
+            {step > 0 && (
+              <Button
+                label="Back"
+                variant="ghost"
+                onPress={() => setStep((s) => s - 1)}
+                style={styles.back}
+              />
+            )}
+            <Button
+              label={step === STEPS - 1 ? 'Finish' : 'Continue'}
+              onPress={next}
+              loading={saving}
+              disabled={!canNext}
+              style={styles.cont}
+            />
+          </View>
+        }
+      >
         {step === 0 && (
           <View style={styles.step}>
             <View style={styles.avatarWrap}>
@@ -245,20 +267,7 @@ export default function OnboardWizard() {
             )}
           </View>
         )}
-      </ScrollView>
-
-      <View style={styles.footer}>
-        {step > 0 && (
-          <Button label="Back" variant="ghost" onPress={() => setStep((s) => s - 1)} style={styles.back} />
-        )}
-        <Button
-          label={step === STEPS - 1 ? 'Finish' : 'Continue'}
-          onPress={next}
-          loading={saving}
-          disabled={!canNext}
-          style={styles.cont}
-        />
-      </View>
+      </KeyboardAwareScrollView>
     </Screen>
   );
 }
