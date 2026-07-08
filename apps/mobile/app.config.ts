@@ -49,7 +49,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   ios: {
     bundleIdentifier: 'me.hearmeout.app',
-    buildNumber: '1',
+    // TestFlight already has build 1 (the earlier cloud build); bump so this
+    // upload isn't rejected as a duplicate. Increment on each iOS upload.
+    buildNumber: '2',
     supportsTablet: false,
     infoPlist: {
       // Uses only standard/exempt encryption (HTTPS); auto-answers App Store
