@@ -29,6 +29,7 @@ GoogleService-Info.plist
 *.keystore
 *.jks
 apps/mobile/credentials.json
+apps/mobile/google-play-service-account.json
 
 # Backend secrets (FCM service account, etc.)
 secrets/
