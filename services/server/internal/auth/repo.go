@@ -47,14 +47,21 @@ type Repo struct {
 // NewRepo builds a Repo over a pgx pool.
 func NewRepo(pool *pgxpool.Pool) *Repo { return &Repo{pool: pool} }
 
-// FindOrCreateAccount returns the account for a phone hash, creating it (and a
-// profile with a generated alias) on first sight. The bool reports creation.
-func (r *Repo) FindOrCreateAccount(ctx context.Context, phoneHash []byte, role string) (Account, bool, error) {
-	// Fast path: existing account.
-	if acc, err := r.getByPhoneHash(ctx, phoneHash); err == nil {
+// FindOrCreateByProvider returns the account for a social identity
+// (provider + subject), creating it (and a profile with a generated alias) on
+// first sight. The provider-verified email is stored and email_verified is set,
+// so the existing seeker email gate is satisfied without a separate OTP. The
+// bool reports whether the account was created by this call.
+func (r *Repo) FindOrCreateByProvider(ctx context.Context, provider, sub, providerEmail string) (Account, bool, error) {
+	if acc, err := r.getByProvider(ctx, provider, sub); err == nil {
 		return acc, false, nil
 	} else if !errors.Is(err, ErrAccountNotFound) {
 		return Account{}, false, err
+	}
+
+	var email any
+	if providerEmail != "" {
+		email = providerEmail
 	}
 
 	tx, err := r.pool.Begin(ctx)
@@ -65,15 +72,17 @@ func (r *Repo) FindOrCreateAccount(ctx context.Context, phoneHash []byte, role s
 
 	var id uuid.UUID
 	err = tx.QueryRow(ctx,
-		`INSERT INTO accounts (phone_hash, role) VALUES ($1, $2)
-		 ON CONFLICT (phone_hash) DO NOTHING RETURNING id`,
-		phoneHash, role).Scan(&id)
+		`INSERT INTO accounts (auth_provider, provider_sub, email, email_verified, role)
+		 VALUES ($1, $2, $3::text, ($3::text IS NOT NULL), 'seeker')
+		 ON CONFLICT (auth_provider, provider_sub) WHERE provider_sub IS NOT NULL
+		 DO NOTHING RETURNING id`,
+		provider, sub, email).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Lost a race; the account already exists. Re-read.
 		if err := tx.Commit(ctx); err != nil {
 			return Account{}, false, err
 		}
-		acc, err := r.getByPhoneHash(ctx, phoneHash)
+		acc, err := r.getByProvider(ctx, provider, sub)
 		return acc, false, err
 	}
 	if err != nil {
@@ -88,20 +97,46 @@ func (r *Repo) FindOrCreateAccount(ctx context.Context, phoneHash []byte, role s
 	if err := tx.Commit(ctx); err != nil {
 		return Account{}, false, fmt.Errorf("repo: commit: %w", err)
 	}
-	return Account{ID: id, Role: role, Status: "active", Alias: alias}, true, nil
+	return Account{ID: id, Role: "seeker", Status: "active", Alias: alias}, true, nil
 }
 
-func (r *Repo) getByPhoneHash(ctx context.Context, phoneHash []byte) (Account, error) {
+func (r *Repo) getByProvider(ctx context.Context, provider, sub string) (Account, error) {
 	var a Account
-	err := r.pool.QueryRow(ctx, accountSelect+` WHERE a.phone_hash = $1`, phoneHash).
+	err := r.pool.QueryRow(ctx, accountSelect+` WHERE a.auth_provider = $1 AND a.provider_sub = $2`, provider, sub).
 		Scan(&a.ID, &a.Role, &a.Status, &a.Alias, &a.Gender, &a.Onboarded, &a.IsListener, &a.ListenerVerified, &a.VerificationStatus)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Account{}, ErrAccountNotFound
 	}
 	if err != nil {
-		return Account{}, fmt.Errorf("repo: query phone hash: %w", err)
+		return Account{}, fmt.Errorf("repo: query provider: %w", err)
 	}
 	return a, nil
+}
+
+// SetPhone stores a validated E.164 phone number on the account (a contact
+// attribute, not the identity). Returns ErrAccountNotFound if the id is unknown.
+func (r *Repo) SetPhone(ctx context.Context, id uuid.UUID, e164 string) error {
+	ct, err := r.pool.Exec(ctx,
+		`UPDATE accounts SET phone_e164 = $2, updated_at = now() WHERE id = $1`, id, e164)
+	if err != nil {
+		return fmt.Errorf("repo: set phone: %w", err)
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrAccountNotFound
+	}
+	return nil
+}
+
+// MarkWelcomed atomically flips welcomed false->true, returning true only if
+// THIS call performed the flip. Used to send the welcome email exactly once,
+// race-free across concurrent logins.
+func (r *Repo) MarkWelcomed(ctx context.Context, id uuid.UUID) (bool, error) {
+	ct, err := r.pool.Exec(ctx,
+		`UPDATE accounts SET welcomed = true WHERE id = $1 AND welcomed = false`, id)
+	if err != nil {
+		return false, fmt.Errorf("repo: mark welcomed: %w", err)
+	}
+	return ct.RowsAffected() > 0, nil
 }
 
 // SoftDelete anonymises and tombstones an account so the user can no longer
@@ -114,10 +149,21 @@ func (r *Repo) SoftDelete(ctx context.Context, id uuid.UUID) error {
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	// Scramble phone_hash + mark deleted. Subsequent GET /v1/me on any cached JWT
-	// will return account_not_found, signalling the client to clear local state.
+	// Clear all identity linkage + PII and mark deleted. Nulling the provider
+	// identity lets the same Google/Apple account (or phone) re-register fresh as a
+	// brand-new account. Subsequent GET /v1/me on any cached JWT returns
+	// account_not_found, signalling the client to clear local state.
 	if _, err := tx.Exec(ctx,
-		`UPDATE accounts SET phone_hash = gen_random_bytes(32), status = 'deleted', updated_at = now() WHERE id = $1`,
+		`UPDATE accounts
+		    SET phone_hash = gen_random_bytes(32),
+		        auth_provider = NULL,
+		        provider_sub = NULL,
+		        email = NULL,
+		        email_verified = false,
+		        phone_e164 = NULL,
+		        status = 'deleted',
+		        updated_at = now()
+		  WHERE id = $1`,
 		id); err != nil {
 		return fmt.Errorf("auth: delete: accounts: %w", err)
 	}

@@ -3,19 +3,26 @@ package auth
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/hearmeout/hearmeout/services/server/internal/auth/social"
+	"github.com/hearmeout/hearmeout/services/server/internal/email"
 )
 
 // ErrInvalidInput is returned for malformed phone/role input.
 var ErrInvalidInput = errors.New("auth: invalid input")
 
+// ErrProviderDisabled is returned when a social login is attempted for a
+// provider that has not been configured on the server.
+var ErrProviderDisabled = errors.New("auth: sign-in provider not configured")
+
 // LoginSeeder optionally grants an account a starting state on login (e.g. a
-// demo wallet balance for allowlisted test phones). Implemented by the wallet
-// package; nil in production unless test phones are configured. Best-effort:
+// demo wallet balance for allowlisted test emails). Implemented by the wallet
+// package; nil in production unless test emails are configured. Best-effort:
 // a seeding error must never block a successful login.
 type LoginSeeder interface {
-	SeedOnLogin(ctx context.Context, accountID uuid.UUID, phone string) error
+	SeedOnLogin(ctx context.Context, accountID uuid.UUID, email string) error
 }
 
 // Service is the auth application service.
@@ -25,6 +32,11 @@ type Service struct {
 	issuer     *TokenIssuer
 	hmacSecret string
 	seeder     LoginSeeder
+
+	google social.Verifier // Google Sign-In ID-token verifier (nil = disabled)
+	apple  social.Verifier // Sign in with Apple verifier (nil = disabled)
+	mailer email.Mailer    // welcome email sender (nil = none)
+	phones *PhoneValidator // phone-number validator for POST /v1/me/phone
 }
 
 // NewService wires the auth service.
@@ -36,43 +48,97 @@ func NewService(repo *Repo, otp *OTPService, issuer *TokenIssuer, hmacSecret str
 // exists). Safe to leave unset.
 func (s *Service) SetLoginSeeder(seeder LoginSeeder) { s.seeder = seeder }
 
-// RequestOTP validates input and dispatches an OTP to the phone.
-func (s *Service) RequestOTP(ctx context.Context, phone string) error {
-	if !ValidPhone(phone) {
-		return ErrInvalidInput
-	}
-	h := HashPhoneHex(s.hmacSecret, phone)
-	return s.otp.Request(ctx, phone, h)
+// SetSocialVerifiers attaches the Google/Apple ID-token verifiers. Either may be
+// nil to disable that provider.
+func (s *Service) SetSocialVerifiers(google, apple social.Verifier) {
+	s.google, s.apple = google, apple
 }
 
-// VerifyOTP validates the code, provisions the account on first login, and
-// returns the account plus a fresh token pair. The `role` argument is accepted
-// for backward compatibility but ignored: every account is one identity that
-// can act as both seeker and listener. Listener capability is granted later via
-// BecomeListener, not at signup.
-func (s *Service) VerifyOTP(ctx context.Context, phone, role, code string) (Account, TokenPair, error) {
-	_ = role
-	if !ValidPhone(phone) {
-		return Account{}, TokenPair{}, ErrInvalidInput
+// SetMailer attaches the welcome-email sender (nil disables the welcome email).
+func (s *Service) SetMailer(m email.Mailer) { s.mailer = m }
+
+// SetPhoneValidator attaches the phone-number validator used by SetPhone.
+func (s *Service) SetPhoneValidator(v *PhoneValidator) { s.phones = v }
+
+// LoginWithGoogle verifies a Google ID token and logs the user in (provisioning
+// the account on first sight).
+func (s *Service) LoginWithGoogle(ctx context.Context, idToken string) (Account, TokenPair, error) {
+	if s.google == nil {
+		return Account{}, TokenPair{}, ErrProviderDisabled
 	}
-	h := HashPhoneHex(s.hmacSecret, phone)
-	if err := s.otp.Verify(ctx, h, code); err != nil {
-		return Account{}, TokenPair{}, err
-	}
-	acc, _, err := s.repo.FindOrCreateAccount(ctx, HashPhone(s.hmacSecret, phone), "seeker")
+	ident, err := s.google.Verify(ctx, idToken)
 	if err != nil {
 		return Account{}, TokenPair{}, err
 	}
-	// Best-effort demo-wallet seeding for allowlisted test phones. Never blocks
-	// login: a seeding failure just means no starting balance.
-	if s.seeder != nil {
-		_ = s.seeder.SeedOnLogin(ctx, acc.ID, phone)
+	return s.loginWithIdentity(ctx, ident)
+}
+
+// LoginWithApple verifies a Sign in with Apple identity token and logs the user
+// in (provisioning the account on first sight).
+func (s *Service) LoginWithApple(ctx context.Context, identityToken string) (Account, TokenPair, error) {
+	if s.apple == nil {
+		return Account{}, TokenPair{}, ErrProviderDisabled
+	}
+	ident, err := s.apple.Verify(ctx, identityToken)
+	if err != nil {
+		return Account{}, TokenPair{}, err
+	}
+	return s.loginWithIdentity(ctx, ident)
+}
+
+// loginWithIdentity provisions/loads the account for a verified social identity,
+// sends the one-time welcome email + demo seeding on first creation, and issues
+// tokens. Welcome email and seeding are best-effort and never block login.
+func (s *Service) loginWithIdentity(ctx context.Context, ident social.Identity) (Account, TokenPair, error) {
+	acc, created, err := s.repo.FindOrCreateByProvider(ctx, ident.Provider, ident.Subject, ident.Email)
+	if err != nil {
+		return Account{}, TokenPair{}, err
+	}
+	if created {
+		s.sendWelcome(ctx, acc, ident.Email)
+	}
+	// Demo-wallet seeding for allowlisted test emails (best-effort).
+	if s.seeder != nil && ident.Email != "" {
+		_ = s.seeder.SeedOnLogin(ctx, acc.ID, ident.Email)
 	}
 	tokens, err := s.issuer.Issue(acc.ID, acc.Role, acc.Alias)
 	if err != nil {
 		return Account{}, TokenPair{}, err
 	}
 	return acc, tokens, nil
+}
+
+// sendWelcome sends the one-time welcome email, guarded by MarkWelcomed so it
+// fires exactly once per account. Detached from the request context so a client
+// disconnect doesn't abort delivery. Fully best-effort.
+func (s *Service) sendWelcome(ctx context.Context, acc Account, toEmail string) {
+	if s.mailer == nil || toEmail == "" {
+		return
+	}
+	first, err := s.repo.MarkWelcomed(ctx, acc.ID)
+	if err != nil || !first {
+		return
+	}
+	subject, htmlBody, textBody := email.Welcome(acc.Alias)
+	mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+	defer cancel()
+	_ = s.mailer.Send(mctx, toEmail, subject, htmlBody, textBody)
+}
+
+// SetPhone validates a raw phone number and stores its canonical E.164 form on
+// the account. Returns ErrInvalidPhone / ErrPhoneNotLive on rejection.
+func (s *Service) SetPhone(ctx context.Context, id uuid.UUID, raw string) (string, error) {
+	if s.phones == nil {
+		return "", ErrInvalidInput
+	}
+	e164, err := s.phones.Validate(ctx, raw)
+	if err != nil {
+		return "", err
+	}
+	if err := s.repo.SetPhone(ctx, id, e164); err != nil {
+		return "", err
+	}
+	return e164, nil
 }
 
 // Refresh exchanges a valid refresh token for a new token pair.

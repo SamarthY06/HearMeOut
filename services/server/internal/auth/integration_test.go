@@ -4,25 +4,52 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/redis/go-redis/v9"
+
+	"github.com/hearmeout/hearmeout/services/server/internal/auth/social"
 )
 
-// These tests require a live Postgres + Redis. They are skipped unless
-// HMO_TEST_DATABASE_URL and HMO_TEST_REDIS_ADDR are set.
+// These tests require a live Postgres. They are skipped unless
+// HMO_TEST_DATABASE_URL is set. (Social login needs no Redis.)
 
-func testDeps(t *testing.T) (*pgxpool.Pool, *redis.Client) {
+// fakeVerifier returns a fixed Identity regardless of the token, so the social
+// login flow can be exercised without contacting a real provider.
+type fakeVerifier struct{ id social.Identity }
+
+func (f fakeVerifier) Verify(_ context.Context, _ string) (social.Identity, error) {
+	return f.id, nil
+}
+
+// captureMailer records the emails it is asked to send.
+type captureMailer struct {
+	mu   sync.Mutex
+	sent []string // recipient addresses
+}
+
+func (m *captureMailer) Send(_ context.Context, to, _ /*subject*/, _ /*html*/, _ /*text*/ string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sent = append(m.sent, to)
+	return nil
+}
+
+func (m *captureMailer) count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.sent)
+}
+
+func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("HMO_TEST_DATABASE_URL")
-	raddr := os.Getenv("HMO_TEST_REDIS_ADDR")
-	if dsn == "" || raddr == "" {
-		t.Skip("integration test: set HMO_TEST_DATABASE_URL and HMO_TEST_REDIS_ADDR")
+	if dsn == "" {
+		t.Skip("integration test: set HMO_TEST_DATABASE_URL")
 	}
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)
@@ -32,107 +59,90 @@ func testDeps(t *testing.T) (*pgxpool.Pool, *redis.Client) {
 	if _, err := pool.Exec(ctx, `TRUNCATE accounts, profiles RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
-	rdb := redis.NewClient(&redis.Options{Addr: raddr})
-	if err := rdb.FlushDB(ctx).Err(); err != nil {
-		t.Fatalf("flush redis: %v", err)
-	}
-	t.Cleanup(func() { pool.Close(); _ = rdb.Close() })
-	return pool, rdb
+	t.Cleanup(func() { pool.Close() })
+	return pool
 }
 
-func newService(t *testing.T) (*Service, *MockSMSSender) {
-	pool, rdb := testDeps(t)
-	sms := NewMockSMSSender(slog.New(slog.NewTextHandler(os.Stderr, nil)))
-	svc := NewService(
-		NewRepo(pool),
-		NewOTPService(rdb, sms, ""),
-		NewTokenIssuer("test-key"),
-		"test-hmac",
-	)
-	return svc, sms
+// newService builds an auth service wired for Google social login with the given
+// identity, a phone validator, and a capturing mailer.
+func newService(t *testing.T, id social.Identity) (*Service, *captureMailer) {
+	pool := testPool(t)
+	svc := NewService(NewRepo(pool), nil, NewTokenIssuer("test-key"), "test-hmac")
+	svc.SetSocialVerifiers(fakeVerifier{id: id}, nil)
+	svc.SetPhoneValidator(NewPhoneValidator("IN", nil))
+	mailer := &captureMailer{}
+	svc.SetMailer(mailer)
+	return svc, mailer
 }
 
-func TestOTP_RequestVerifyFlow(t *testing.T) {
-	svc, sms := newService(t)
+func TestSocial_LoginCreatesAccountOnce(t *testing.T) {
+	id := social.Identity{Provider: "google", Subject: "google-sub-1", Email: "a@example.com", EmailVerified: true}
+	svc, mailer := newService(t, id)
 	ctx := context.Background()
-	phone := "+919876500001"
 
-	if err := svc.RequestOTP(ctx, phone); err != nil {
-		t.Fatalf("RequestOTP: %v", err)
-	}
-	code := sms.LastCode[phone]
-	if len(code) != 6 {
-		t.Fatalf("expected 6-digit code, got %q", code)
-	}
-
-	// wrong code fails
-	if _, _, err := svc.VerifyOTP(ctx, phone, "seeker", "000000"); err == nil {
-		t.Error("expected wrong code to fail")
-	}
-	// correct code succeeds and creates an account
-	acc, tokens, err := svc.VerifyOTP(ctx, phone, "seeker", code)
+	acc, tokens, err := svc.LoginWithGoogle(ctx, "token")
 	if err != nil {
-		t.Fatalf("VerifyOTP: %v", err)
+		t.Fatalf("LoginWithGoogle: %v", err)
 	}
-	if acc.Role != "seeker" || acc.Alias == "" {
-		t.Errorf("unexpected account: %+v", acc)
+	if acc.Alias == "" || tokens.AccessToken == "" || tokens.RefreshToken == "" {
+		t.Fatalf("unexpected login result: %+v", acc)
 	}
-	if tokens.AccessToken == "" || tokens.RefreshToken == "" {
-		t.Error("expected non-empty tokens")
+	if mailer.count() != 1 {
+		t.Errorf("welcome emails after first login = %d, want 1", mailer.count())
 	}
 
-	// code is single-use: re-verify should now report expired
-	if _, _, err := svc.VerifyOTP(ctx, phone, "seeker", code); err == nil {
-		t.Error("expected expired error on reused code")
-	}
-}
-
-func TestOTP_Cooldown(t *testing.T) {
-	svc, _ := newService(t)
-	ctx := context.Background()
-	phone := "+919876500002"
-	if err := svc.RequestOTP(ctx, phone); err != nil {
-		t.Fatalf("first request: %v", err)
-	}
-	if err := svc.RequestOTP(ctx, phone); err != ErrOTPTooSoon {
-		t.Errorf("second request error = %v, want ErrOTPTooSoon", err)
-	}
-}
-
-func TestAuth_ReturningUserSameAccount(t *testing.T) {
-	svc, sms := newService(t)
-	ctx := context.Background()
-	phone := "+919876500003"
-
-	login := func() Account {
-		if err := svc.RequestOTP(ctx, phone); err != nil {
-			// clear cooldown by flushing handled per-call? cooldown blocks; use distinct flow
-			t.Fatalf("request: %v", err)
-		}
-		acc, _, err := svc.VerifyOTP(ctx, phone, "listener", sms.LastCode[phone])
-		if err != nil {
-			t.Fatalf("verify: %v", err)
-		}
-		return acc
-	}
-	first := login()
-	// successful verify clears cooldown, so a second login is allowed
-	second := login()
-	if first.ID != second.ID {
-		t.Errorf("returning user got different account: %s vs %s", first.ID, second.ID)
-	}
-}
-
-func TestAuth_RefreshAndMe(t *testing.T) {
-	svc, sms := newService(t)
-	ctx := context.Background()
-	phone := "+919876500004"
-	_ = svc.RequestOTP(ctx, phone)
-	acc, tokens, err := svc.VerifyOTP(ctx, phone, "seeker", sms.LastCode[phone])
+	// Same identity -> same account, and no second welcome email.
+	acc2, _, err := svc.LoginWithGoogle(ctx, "token")
 	if err != nil {
-		t.Fatalf("verify: %v", err)
+		t.Fatalf("second login: %v", err)
 	}
-	// refresh
+	if acc2.ID != acc.ID {
+		t.Errorf("returning user got different account: %s vs %s", acc.ID, acc2.ID)
+	}
+	if mailer.count() != 1 {
+		t.Errorf("welcome emails after second login = %d, want 1 (once only)", mailer.count())
+	}
+}
+
+func TestSocial_DisabledProvider(t *testing.T) {
+	svc, _ := newService(t, social.Identity{Provider: "google", Subject: "x"})
+	// Apple was never configured.
+	if _, _, err := svc.LoginWithApple(context.Background(), "token"); err != ErrProviderDisabled {
+		t.Errorf("apple login error = %v, want ErrProviderDisabled", err)
+	}
+}
+
+func TestSocial_SetPhone(t *testing.T) {
+	id := social.Identity{Provider: "google", Subject: "google-sub-2", Email: "b@example.com", EmailVerified: true}
+	svc, _ := newService(t, id)
+	ctx := context.Background()
+	acc, _, err := svc.LoginWithGoogle(ctx, "token")
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+
+	// A malformed number is rejected.
+	if _, err := svc.SetPhone(ctx, acc.ID, "12345"); err == nil {
+		t.Error("expected invalid phone to be rejected")
+	}
+	// A valid Indian mobile number is accepted and canonicalised to E.164.
+	e164, err := svc.SetPhone(ctx, acc.ID, "9876543210")
+	if err != nil {
+		t.Fatalf("SetPhone valid: %v", err)
+	}
+	if e164 != "+919876543210" {
+		t.Errorf("canonical phone = %q, want +919876543210", e164)
+	}
+}
+
+func TestSocial_RefreshAndMe(t *testing.T) {
+	id := social.Identity{Provider: "google", Subject: "google-sub-3", Email: "c@example.com", EmailVerified: true}
+	svc, _ := newService(t, id)
+	ctx := context.Background()
+	acc, tokens, err := svc.LoginWithGoogle(ctx, "token")
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
 	newTokens, err := svc.Refresh(ctx, tokens.RefreshToken)
 	if err != nil {
 		t.Fatalf("refresh: %v", err)
@@ -140,7 +150,6 @@ func TestAuth_RefreshAndMe(t *testing.T) {
 	if newTokens.AccessToken == "" {
 		t.Error("refresh returned empty access token")
 	}
-	// me
 	got, err := svc.Me(ctx, acc.ID)
 	if err != nil {
 		t.Fatalf("me: %v", err)
@@ -148,41 +157,31 @@ func TestAuth_RefreshAndMe(t *testing.T) {
 	if got.ID != acc.ID {
 		t.Errorf("Me returned %s, want %s", got.ID, acc.ID)
 	}
-	// refresh with an access token must fail
+	// Refreshing with an access token must fail.
 	if _, err := svc.Refresh(ctx, tokens.AccessToken); err == nil {
 		t.Error("refresh with access token should fail")
 	}
 }
 
 func TestHandler_HTTPFlow(t *testing.T) {
-	svc, sms := newService(t)
+	id := social.Identity{Provider: "google", Subject: "google-sub-4", Email: "d@example.com", EmailVerified: true}
+	svc, _ := newService(t, id)
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.RegisterRoutes(mux)
 	ts := httptest.NewServer(mux)
 	defer ts.Close()
 
-	phone := "+919876500005"
-
-	// request OTP
-	resp := postJSON(t, ts.URL+"/v1/auth/otp/request", map[string]string{"phone": phone})
-	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("otp request status = %d, want 202", resp.StatusCode)
-	}
-
-	// verify OTP
-	var verifyOut struct {
+	var out struct {
 		Account accountDTO `json:"account"`
 		Tokens  TokenPair  `json:"tokens"`
 	}
-	resp = postJSON(t, ts.URL+"/v1/auth/otp/verify", map[string]string{
-		"phone": phone, "role": "seeker", "code": sms.LastCode[phone],
-	})
+	resp := postJSON(t, ts.URL+"/v1/auth/google", map[string]string{"id_token": "token"})
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("verify status = %d, want 200", resp.StatusCode)
+		t.Fatalf("google login status = %d, want 200", resp.StatusCode)
 	}
-	decodeBody(t, resp, &verifyOut)
-	if verifyOut.Tokens.AccessToken == "" {
+	decodeBody(t, resp, &out)
+	if out.Tokens.AccessToken == "" {
 		t.Fatal("no access token returned")
 	}
 
@@ -196,7 +195,7 @@ func TestHandler_HTTPFlow(t *testing.T) {
 
 	// /v1/me with token -> 200
 	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/v1/me", nil)
-	req.Header.Set("Authorization", "Bearer "+verifyOut.Tokens.AccessToken)
+	req.Header.Set("Authorization", "Bearer "+out.Tokens.AccessToken)
 	r, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("me request: %v", err)
@@ -205,6 +204,13 @@ func TestHandler_HTTPFlow(t *testing.T) {
 		t.Errorf("me with token = %d, want 200", r.StatusCode)
 	}
 	r.Body.Close()
+
+	// The retired OTP route must no longer exist.
+	resp = postJSON(t, ts.URL+"/v1/auth/otp/verify", map[string]string{"phone": "+910000000000", "code": "123456"})
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("retired otp route status = %d, want 404", resp.StatusCode)
+	}
+	resp.Body.Close()
 }
 
 func postJSON(t *testing.T, url string, body any) *http.Response {

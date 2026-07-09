@@ -64,7 +64,7 @@ func TestRateLimiter_AuthIsStricter(t *testing.T) {
 
 	limited := 0
 	for i := 0; i < 5; i++ {
-		req := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/request", nil)
+		req := httptest.NewRequest(http.MethodPost, "/v1/auth/google", nil)
 		req.RemoteAddr = ip
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)

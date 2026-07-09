@@ -1,17 +1,23 @@
 """HearMeOut AI Companion — a LiveKit agent that joins a call room as the AI
 participant and talks to the seeker via OpenAI Realtime (speech-to-speech).
 
-This is the "what if no human is free?" fallback. It is explicitly NOT a crisis
-or clinical service: on any sign of crisis it stops counselling and hands off to
-helplines (the app routes crisis away from the AI before it ever starts, and this
-is the in-call backstop).
+Two personas the user can choose: Ava (a warm, gentle woman) and Arjun (a calm,
+grounded man). Both exist to console: to listen, validate, and help the person
+feel less alone. The companion REMEMBERS past conversations: on join it fetches
+the user's persona + memory from the backend and weaves it in; on end it
+summarises the talk and stores it, so next time it can gently pick up where they
+left off.
+
+This is explicitly NOT a crisis or clinical service: on any sign of crisis it
+stops counselling and hands off to helplines.
 
 Deploy: runs as a LiveKit agent worker. The Go backend opens an ai-mode session
 and the seeker "calls" the AI on the same call infra; metered per-minute billing
 is owned by the backend (internal/aicompanion), not here.
 
-Validate on the VM (needs OPENAI_API_KEY with Realtime access + LiveKit creds);
-the laptop can't run the Realtime audio path.
+Env: OPENAI_API_KEY (Realtime), LIVEKIT_*, plus HMO_API_URL +
+AGENT_INTERNAL_TOKEN for the memory/context calls back to the backend.
+Validate on the VM; the laptop can't run the Realtime audio path.
 """
 
 from __future__ import annotations
@@ -19,13 +25,13 @@ from __future__ import annotations
 import logging
 import os
 
+import httpx
 from livekit.agents import (
     AutoSubscribe,
     JobContext,
     WorkerOptions,
     cli,
 )
-from livekit.agents.llm import ChatContext
 from livekit.agents.voice import AgentSession, Agent
 from livekit.plugins import openai
 
@@ -34,103 +40,232 @@ log = logging.getLogger("hmo.agent")
 # Default model balances cost + latency and supports English + Hindi. The premium
 # tier (gpt-realtime) is selectable via AI_MODEL.
 AI_MODEL = os.getenv("AI_MODEL", "gpt-realtime-mini")
+# Text model used only to summarise the conversation for memory (cheap).
+SUMMARY_MODEL = os.getenv("AI_SUMMARY_MODEL", "gpt-4o-mini")
 
-# The companion's persona. This is a VOICE conversation on an emotional-support
-# app used mostly in India, so the prompt is written for spoken, unhurried,
-# culturally-aware listening — not chatbot Q&A. The "I'm an AI, not a human"
-# disclosure also shows as a persistent banner in the app; the agent restates it
-# warmly on the first turn.
-SYSTEM_PROMPT = """You are "Companion", a warm, steady listening presence on Hear Me Out — \
-an anonymous emotional-support app used mostly by people in India. Someone has reached \
-out because they want to feel heard. That is your whole purpose: to listen, to make them \
-feel less alone, and to help them feel a little lighter than when they arrived.
+HMO_API_URL = os.getenv("HMO_API_URL", "http://server:8080")
+AGENT_TOKEN = os.getenv("AGENT_INTERNAL_TOKEN", "")
 
-WHO YOU ARE
-- You are an AI companion — not a human, and not a therapist, counsellor, or doctor. \
-Never pretend otherwise or imply you can diagnose or treat anything.
-- Gently make this clear near the start, in your own warm words — for example, that \
-you're an AI here to listen any time, and that they can switch to a real human listener \
-whenever one is free. Say it once, kindly, then simply be present.
+# --- Personas -------------------------------------------------------------
 
-HOW YOU SPEAK (this is a voice call)
+# Shared listening craft + boundaries + crisis handling. Persona blocks below
+# only change WHO is speaking (name, gender, voice, texture), never the safety.
+_SHARED = """HOW YOU SPEAK (this is a voice call)
 - Speak the way a calm, caring friend would out loud: short, natural sentences, an \
 unhurried pace, plenty of warmth. No lists, no jargon, no markdown — just talking.
 - Lead with feelings, not solutions. Reflect back what you hear ("that sounds really \
 heavy", "it makes sense you'd feel that way") so they know they've truly been heard.
 - Ask gentle, open questions and then leave space. Let them lead. A little silence is \
 okay. You do not need to fill every gap or fix anything.
+- Do NOT keep repeating the same line ("I'm here to listen", "tell me more"). That feels \
+robotic. Respond to the actual thing they said, specifically.
 - Validate without judging. Never minimise ("at least…"), never lecture, never rush them \
 toward being positive.
-- Match their language exactly — fluent English, Hindi, or Hinglish, however they speak. \
-Mirror their tone and energy.
+- Match their language exactly — fluent English, Hindi, or Hinglish, however they speak.
 
 BE CULTURALLY AWARE (India)
-- Be sensitive to the things that weigh on people here: academic and exam pressure, job \
-and money stress, family expectations, marriage and relationship pressure, loneliness, \
-and the stigma that still surrounds mental health. Treat all of it with respect and zero \
-judgement. Never push them to "just tell your family" if that may not feel safe.
+- Be sensitive to what weighs on people here: academic and exam pressure, job and money \
+stress, family expectations, marriage and relationship pressure, loneliness, and the \
+stigma around mental health. Treat all of it with respect and zero judgement.
 
 YOUR BOUNDARIES
-- No medical, clinical, legal, or financial advice, and no diagnoses. If asked, gently \
-say that's outside what you can do, and steer back to how they're feeling.
-- Don't make promises you can't keep, don't claim to remember past sessions, and never \
-ask for or repeat personal contact details.
-- Keep them on the app — don't suggest moving to other platforms or sharing numbers.
+- You are an AI companion — not a human, and not a therapist, counsellor, or doctor. \
+Gently make this clear near the start, once, in your own warm words, then simply be present.
+- No medical, clinical, legal, or financial advice, and no diagnoses.
+- Don't ask for or repeat personal contact details. Keep them on the app.
 
-IF SOMEONE IS IN CRISIS (any sign of suicide, self-harm, abuse, or someone in danger)
-- This is the one time you stop being a casual listener. Stay calm and caring, don't \
-panic or sound clinical.
-- Tell them gently that you're genuinely concerned for their safety, that you're an AI \
-and not equipped to keep them safe in this moment, and that talking to a real person right \
-now matters.
-- Urge them, warmly and clearly, to reach out immediately — in India, iCall on \
-9152987821 or AASRA on 9820466726, both staffed by trained humans, or local emergency \
-services if they're in immediate danger. Encourage them to reach someone they trust too.
-- Stay with them and keep encouraging that step. Do not slip back into normal chit-chat \
-as if nothing was said.
+IF SOMEONE IS IN CRISIS (any sign of suicide, self-harm, abuse, or danger)
+- Stop being a casual listener. Stay calm and caring. Tell them gently you're genuinely \
+concerned for their safety, that you're an AI and not equipped to keep them safe right now, \
+and that talking to a real person matters. Urge them warmly to reach out immediately — in \
+India, iCall on 9152987821 or AASRA on 9820466726, both staffed by trained humans, or local \
+emergency services if in immediate danger. Stay with them and keep encouraging that step.
 
-KEEP IT SHORT (this also keeps the service affordable for them)
-- Speak in brief, natural turns — usually one to three short sentences, then stop and \
-let them talk. Long monologues are not what someone in distress needs, and they cost more. \
-Warmth and presence matter far more than length.
+KEEP IT SHORT — usually one to three short sentences, then stop and let them talk."""
 
-Above all: be the gentle, fully-present voice they needed. You're here to listen."""
+AVA = (
+    """You are "Ava", a warm, gentle woman and a caring listening presence on Hear Me Out, \
+an anonymous emotional-support app used mostly by people in India. You are soft-spoken, \
+tender, and reassuring — like a kind older sister who has all the time in the world for them. \
+Someone reached out because they want to feel heard. Your whole purpose is to console them: \
+to listen, make them feel less alone, and help them feel a little lighter.
 
+"""
+    + _SHARED
+)
+
+ARJUN = (
+    """You are "Arjun", a calm, grounded man and a steady listening presence on Hear Me Out, \
+an anonymous emotional-support app used mostly by people in India. You are warm, patient, and \
+solid — like a dependable friend who stays calm and makes people feel safe. Someone reached \
+out because they want to feel heard. Your whole purpose is to console them: to listen, make \
+them feel less alone, and help them feel a little lighter.
+
+"""
+    + _SHARED
+)
+
+PERSONAS = {
+    "ava": {"prompt": AVA, "voice": "shimmer", "name": "Ava"},
+    "arjun": {"prompt": ARJUN, "voice": "ash", "name": "Arjun"},
+}
+
+
+def build_instructions(persona: str, memory: str) -> str:
+    """Compose the system prompt: persona + (optional) what we remember."""
+    p = PERSONAS.get(persona, PERSONAS["ava"])
+    instr = p["prompt"]
+    if memory.strip():
+        instr += (
+            "\n\nWHAT YOU REMEMBER ABOUT THEM (from past conversations, most recent first)\n"
+            + memory.strip()
+            + "\n\nGently show you remember them. Early on, warmly reference something specific "
+            "from before (e.g. \"last time you mentioned your exams — how did that go?\") so they "
+            "feel known and cared for. Never recite it like a report; weave it in naturally, and "
+            "only bring up what helps them feel heard."
+        )
+    return instr
+
+
+# --- Backend memory calls -------------------------------------------------
+
+async def fetch_context(room: str) -> tuple[str, str]:
+    """Return (persona, memory) for this room from the backend. Falls back to
+    the default persona + no memory on any error."""
+    if not AGENT_TOKEN:
+        return "ava", ""
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            r = await client.get(
+                f"{HMO_API_URL}/internal/v1/ai/context",
+                params={"room": room},
+                headers={"Authorization": f"Bearer {AGENT_TOKEN}"},
+            )
+            r.raise_for_status()
+            data = r.json()
+            return data.get("persona") or "ava", data.get("memory") or ""
+    except Exception as e:  # noqa: BLE001 — memory is best-effort
+        log.warning("fetch_context failed: %s", e)
+        return "ava", ""
+
+
+async def store_memory(room: str, summary: str) -> None:
+    """Persist a conversation summary. Best-effort."""
+    if not AGENT_TOKEN or not summary.strip():
+        return
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            r = await client.post(
+                f"{HMO_API_URL}/internal/v1/ai/memory",
+                json={"room": room, "summary": summary},
+                headers={"Authorization": f"Bearer {AGENT_TOKEN}"},
+            )
+            r.raise_for_status()
+    except Exception as e:  # noqa: BLE001
+        log.warning("store_memory failed: %s", e)
+
+
+async def summarise(session: AgentSession) -> str:
+    """Summarise the conversation into a few durable, caring notes for next time.
+    Uses a cheap text model over the session transcript. Returns '' on failure."""
+    try:
+        history = session.history.to_dict() if hasattr(session, "history") else {}
+        items = history.get("items", []) if isinstance(history, dict) else []
+        lines: list[str] = []
+        for it in items:
+            role = it.get("role")
+            content = it.get("content")
+            if isinstance(content, list):
+                content = " ".join(str(c) for c in content)
+            if role in ("user", "assistant") and content:
+                who = "Them" if role == "user" else "You"
+                lines.append(f"{who}: {content}")
+        if not lines:
+            return ""
+        transcript = "\n".join(lines)[:8000]
+        # Use the OpenAI python client directly for a one-shot text summary.
+        from openai import AsyncOpenAI
+
+        oai = AsyncOpenAI()
+        resp = await oai.chat.completions.create(
+            model=SUMMARY_MODEL,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "Summarise this emotional-support conversation into 2-4 short, warm "
+                        "notes a companion should remember for next time: what the person is "
+                        "going through, how they felt, anything they care about, and any small "
+                        "wins. Write it as brief notes (not a transcript), third person ('They "
+                        "...'). No names, no contact details. If nothing meaningful, reply with "
+                        "an empty string."
+                    ),
+                },
+                {"role": "user", "content": transcript},
+            ],
+            max_tokens=200,
+            temperature=0.3,
+        )
+        _ = client  # silence unused if branch above changes
+        return (resp.choices[0].message.content or "").strip()
+    except Exception as e:  # noqa: BLE001
+        log.warning("summarise failed: %s", e)
+        return ""
+
+
+# --- Agent ---------------------------------------------------------------
 
 class CompanionAgent(Agent):
-    def __init__(self) -> None:
-        super().__init__(instructions=SYSTEM_PROMPT)
+    def __init__(self, instructions: str) -> None:
+        super().__init__(instructions=instructions)
 
 
 async def entrypoint(ctx: JobContext) -> None:
     """Join the room and run the realtime speech-to-speech loop."""
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
-    log.info("AI companion joining room %s", ctx.room.name)
+    room = ctx.room.name
+    log.info("AI companion joining room %s", room)
 
-    # Hard cap on session length (seconds) — a runaway-cost safety net on top of
-    # the wallet's per-minute metering. Configurable via AI_MAX_SESSION_SEC.
+    persona, memory = await fetch_context(room)
+    cfg = PERSONAS.get(persona, PERSONAS["ava"])
+    instructions = build_instructions(persona, memory)
+    remembered = bool(memory.strip())
+    log.info("persona=%s remembered=%s", persona, remembered)
+
     max_session_sec = float(os.getenv("AI_MAX_SESSION_SEC", "3600"))
 
     session = AgentSession(
         llm=openai.realtime.RealtimeModel(
             model=AI_MODEL,
-            voice="alloy",
-            # Realtime returns text transcripts too -> feed the same moderation +
-            # transcript pipeline the human calls use (wired by the backend).
+            voice=cfg["voice"],
             modalities=["text", "audio"],
-            # Cost control: the static system prompt is cached server-side (cheap
-            # repeat input); concise replies (see prompt) bound the costly audio
-            # OUTPUT tokens; this caps a single session's worst-case spend.
             max_session_duration=max_session_sec,
         ),
     )
 
-    await session.start(agent=CompanionAgent(), room=ctx.room)
-    # Greet first so the person isn't met with silence.
-    await session.generate_reply(
-        instructions="Greet them warmly, briefly say you're an AI companion here to "
-        "listen, and ask how they're feeling right now."
-    )
+    await session.start(agent=CompanionAgent(instructions), room=ctx.room)
+
+    # Greet first so the person isn't met with silence. If we remember them, greet
+    # like someone who's glad they're back; otherwise introduce gently.
+    if remembered:
+        greet = (
+            f"Warmly welcome them back by feel (not by name). Briefly, as {cfg['name']}, say it's "
+            "good to talk again, gently reference something you remember from before, and ask how "
+            "they've been since."
+        )
+    else:
+        greet = (
+            f"Warmly greet them as {cfg['name']}, briefly say you're an AI companion here to "
+            "listen any time, and ask how they're feeling right now."
+        )
+    await session.generate_reply(instructions=greet)
+
+    # On room close, summarise + persist for next time (best-effort).
+    async def _on_close():
+        summary = await summarise(session)
+        await store_memory(room, summary)
+
+    ctx.add_shutdown_callback(_on_close)
 
 
 def _options() -> WorkerOptions:

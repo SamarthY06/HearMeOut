@@ -39,7 +39,11 @@ func (h *Handler) config(w http.ResponseWriter, _ *http.Request) {
 
 func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 	p, _ := auth.PrincipalFrom(r.Context())
-	id, err := h.svc.Start(r.Context(), p.AccountID)
+	var body struct {
+		Persona string `json:"persona"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&body)
+	id, err := h.svc.Start(r.Context(), p.AccountID, body.Persona)
 	if err != nil {
 		mapErr(w, err)
 		return

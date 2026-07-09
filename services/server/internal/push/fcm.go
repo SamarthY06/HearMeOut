@@ -69,6 +69,40 @@ func (f *FCMSender) Send(ctx context.Context, device devices.Device, payload Cal
 	return nil
 }
 
+// Notify delivers a visible tray notification (title + body) to an Android
+// device. Non-Android or token-less devices are skipped.
+func (f *FCMSender) Notify(ctx context.Context, device devices.Device, n Notification) error {
+	if device.Platform != "android" || device.FCMToken == "" {
+		return nil
+	}
+	msg := map[string]any{
+		"message": map[string]any{
+			"token":        device.FCMToken,
+			"notification": map[string]string{"title": n.Title, "body": n.Body},
+			"android":      map[string]any{"priority": "normal"},
+		},
+	}
+	body, err := json.Marshal(msg)
+	if err != nil {
+		return fmt.Errorf("fcm: marshal notify: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.endpoint, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("fcm: notify request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := f.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("fcm: notify send: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<12))
+		return fmt.Errorf("fcm: notify status %d: %s", resp.StatusCode, string(b))
+	}
+	return nil
+}
+
 // buildFCMMessage assembles a high-priority data-only message. Data values must
 // be strings; the client turns them into the native incoming-call UI.
 func buildFCMMessage(token string, p CallPush) map[string]any {

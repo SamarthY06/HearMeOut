@@ -52,19 +52,19 @@ func TestStart_RequiresOneMinuteBalance(t *testing.T) {
 	seeker := uuid.New()
 	// Rate 1500 paise/min; balance 1000 < rate -> can't start.
 	svc := NewService(newWallet(1000), &fakeSessions{}, true, 1500)
-	if _, err := svc.Start(ctx, seeker); err != ErrInsufficient {
+	if _, err := svc.Start(ctx, seeker, ""); err != ErrInsufficient {
 		t.Errorf("start with < 1 min balance = %v, want ErrInsufficient", err)
 	}
 	// Exactly one minute -> starts.
 	svc2 := NewService(newWallet(1500), &fakeSessions{}, true, 1500)
-	if _, err := svc2.Start(ctx, seeker); err != nil {
+	if _, err := svc2.Start(ctx, seeker, ""); err != nil {
 		t.Errorf("start with 1 min balance: %v", err)
 	}
 }
 
 func TestStart_Disabled(t *testing.T) {
 	svc := NewService(newWallet(100000), &fakeSessions{}, false, 1500)
-	if _, err := svc.Start(context.Background(), uuid.New()); err != ErrDisabled {
+	if _, err := svc.Start(context.Background(), uuid.New(), ""); err != ErrDisabled {
 		t.Errorf("disabled start = %v, want ErrDisabled", err)
 	}
 }
@@ -76,7 +76,7 @@ func TestTick_MetersAndWindsDown(t *testing.T) {
 	sess := &fakeSessions{}
 	svc := NewService(w, sess, true, 1500)
 
-	sid, err := svc.Start(ctx, seeker)
+	sid, err := svc.Start(ctx, seeker, "")
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}

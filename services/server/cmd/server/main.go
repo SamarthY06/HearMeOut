@@ -16,11 +16,13 @@ import (
 	"github.com/hearmeout/hearmeout/services/server/internal/admin"
 	"github.com/hearmeout/hearmeout/services/server/internal/aicompanion"
 	"github.com/hearmeout/hearmeout/services/server/internal/auth"
+	"github.com/hearmeout/hearmeout/services/server/internal/auth/social"
 	"github.com/hearmeout/hearmeout/services/server/internal/calls"
 	"github.com/hearmeout/hearmeout/services/server/internal/chatlog"
 	hmocrypto "github.com/hearmeout/hearmeout/services/server/internal/crypto"
 	"github.com/hearmeout/hearmeout/services/server/internal/devices"
 	"github.com/hearmeout/hearmeout/services/server/internal/discovery"
+	"github.com/hearmeout/hearmeout/services/server/internal/email"
 	"github.com/hearmeout/hearmeout/services/server/internal/payments"
 	"github.com/hearmeout/hearmeout/services/server/internal/platform/cache"
 	"github.com/hearmeout/hearmeout/services/server/internal/platform/config"
@@ -90,6 +92,27 @@ func main() {
 		auth.NewTokenIssuer(cfg.JWTSigningKey),
 		cfg.PhoneHMACSecret,
 	)
+	// Social sign-in (identity) — Google always, Apple for iOS. Either is disabled
+	// if its audience isn't configured.
+	var googleVerifier, appleVerifier social.Verifier
+	if cfg.GoogleWebClientID != "" {
+		googleVerifier = social.NewGoogleVerifier(cfg.GoogleWebClientID)
+		logger.Info("google sign-in enabled")
+	}
+	if cfg.AppleBundleID != "" {
+		appleVerifier = social.NewAppleVerifier(cfg.AppleBundleID)
+		logger.Info("apple sign-in enabled", "bundle", cfg.AppleBundleID)
+	}
+	authSvc.SetSocialVerifiers(googleVerifier, appleVerifier)
+	// Phone-number validation (format/plausibility; HLR lookup nil = off).
+	authSvc.SetPhoneValidator(auth.NewPhoneValidator(cfg.PhoneRegion, nil))
+	// Welcome email: Resend in prod, logging mock otherwise.
+	var welcomeMailer email.Mailer = email.LogMailer{Log: logger}
+	if cfg.ResendAPIKey != "" {
+		welcomeMailer = email.NewResendMailer(cfg.ResendAPIKey, cfg.EmailFrom)
+		logger.Info("welcome email enabled", "provider", "resend")
+	}
+	authSvc.SetMailer(welcomeMailer)
 	authHandler := auth.NewHandler(authSvc)
 	authMW := authSvc.Middleware()
 
@@ -169,11 +192,11 @@ func main() {
 	// Wallet escrow: hold the session fee at request, settle to the listener on
 	// end, release on no-match/cancel.
 	walletRepo := wallet.NewRepo(pool.Pool)
-	// Demo-wallet seeding for allowlisted test phones (QA calling/AI without real
-	// payments). Only wired when TEST_PHONES is configured; safe on prod.
-	if seeder := wallet.NewLoginSeeder(walletRepo, cfg.TestPhones, int64(cfg.TestWalletPaise)); seeder.Enabled() {
+	// Demo-wallet seeding for allowlisted test emails (QA calling/AI without real
+	// payments). Only wired when TEST_EMAILS is configured; safe on prod.
+	if seeder := wallet.NewLoginSeeder(walletRepo, cfg.TestEmails, int64(cfg.TestWalletPaise)); seeder.Enabled() {
 		authSvc.SetLoginSeeder(seeder)
-		logger.Info("test-phone wallet seeding enabled", "phones", len(cfg.TestPhones), "seed_paise", cfg.TestWalletPaise)
+		logger.Info("test-email wallet seeding enabled", "emails", len(cfg.TestEmails), "seed_paise", cfg.TestWalletPaise)
 	}
 	payoutHandler := wallet.NewPayoutHandler(walletRepo, authMW)
 	go runWeeklyPayoutWorker(ctx, walletRepo, logger)
@@ -212,7 +235,10 @@ func main() {
 	// AI companion: speech-to-speech fallback (metered per-minute from the wallet).
 	// The LiveKit agent (services/agent) joins the room as the AI participant.
 	aiSvc := aicompanion.NewService(walletRepo, sessionRepo, cfg.AIEnabled, int64(cfg.AIRatePaisePerMin))
+	aiMemory := aicompanion.NewMemoryRepo(pool.Pool)
+	aiSvc.SetMemory(aiMemory)
 	aiHandler := aicompanion.NewHandler(aiSvc, authMW)
+	aiInternalHandler := aicompanion.NewInternalHandler(aiMemory, cfg.AgentInternalToken)
 
 	// Auto-verify new listeners outside production for easy testing.
 	profileHandler := profile.NewHandler(profileRepo, authMW, cfg.Env != "prod")
@@ -391,6 +417,7 @@ func main() {
 			scheduleHandler.RegisterRoutes(mux)
 			reportsHandler.RegisterRoutes(mux)
 			aiHandler.RegisterRoutes(mux)
+			aiInternalHandler.RegisterRoutes(mux)
 		},
 	})
 

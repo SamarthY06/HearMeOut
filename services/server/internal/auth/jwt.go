@@ -32,8 +32,8 @@ type Claims struct {
 
 // TokenIssuer mints and verifies JWTs with a symmetric key (HS256).
 type TokenIssuer struct {
-	key   []byte
-	now   func() time.Time // injectable for tests
+	key []byte
+	now func() time.Time // injectable for tests
 }
 
 // NewTokenIssuer creates an issuer from the signing key.

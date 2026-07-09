@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS ai_memories;
+ALTER TABLE accounts DROP COLUMN IF EXISTS ai_persona;

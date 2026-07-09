@@ -41,13 +41,23 @@ type Config struct {
 	AIEnabled           bool
 	AIRatePaisePerMin   int
 	AIModel             string
+	AgentInternalToken  string // shared bearer for the AI agent's context/memory calls
 	WaitlistEnabled     bool
 	DevEndpoints        bool
-	// TestPhones are E.164 numbers granted a demo wallet balance on login, so QA
+	// TestEmails are provider emails granted a demo wallet balance on login, so QA
 	// can exercise paid calling/AI without real payments. Empty = disabled (prod
-	// default). Safe by construction: only these exact numbers are ever credited.
-	TestPhones      []string
+	// default). Safe by construction: only these exact emails are ever credited.
+	TestEmails      []string
 	TestWalletPaise int // seed amount in paise (default ₹5000)
+
+	// Social sign-in (Google / Apple) — the identity providers.
+	GoogleWebClientID string // OAuth Web client id; the ID-token audience for all platforms
+	AppleBundleID     string // app bundle id; the Sign in with Apple token audience
+	PhoneRegion       string // default region for phone parsing (e.g. "IN")
+
+	// Welcome email (Resend). Empty API key => mock/log mailer.
+	ResendAPIKey string
+	EmailFrom    string // e.g. `HearMeOut <hello@hearmeout.me>`
 	RazorpayKeyID       string
 	RazorpayKeySecret   string
 	RazorpayWebhookSec  string
@@ -128,10 +138,16 @@ func Load() (*Config, error) {
 		AIEnabled:           getEnv("AI_ENABLED", "false") == "true",
 		AIRatePaisePerMin:   getInt("AI_RATE_PAISE_PER_MIN", 1000),
 		AIModel:             getEnv("AI_MODEL", "gpt-realtime-mini"),
+		AgentInternalToken:  getEnv("AGENT_INTERNAL_TOKEN", ""),
 		WaitlistEnabled:     getEnv("WAITLIST_ENABLED", "false") == "true",
 		DevEndpoints:        getEnv("DEV_ENDPOINTS_ENABLED", "false") == "true",
-		TestPhones:          getCSV("TEST_PHONES"),
+		TestEmails:          getCSV("TEST_EMAILS"),
 		TestWalletPaise:     getInt("TEST_WALLET_PAISE", 500000),
+		GoogleWebClientID:   getEnv("GOOGLE_WEB_CLIENT_ID", ""),
+		AppleBundleID:       getEnv("APPLE_BUNDLE_ID", "me.hearmeout.app"),
+		PhoneRegion:         getEnv("PHONE_REGION", "IN"),
+		ResendAPIKey:        getEnv("RESEND_API_KEY", ""),
+		EmailFrom:           getEnv("EMAIL_FROM", "HearMeOut <hello@hearmeout.me>"),
 		RazorpayKeyID:       getEnv("RAZORPAY_KEY_ID", ""),
 		RazorpayKeySecret:   getEnv("RAZORPAY_KEY_SECRET", ""),
 		RazorpayWebhookSec:  getEnv("RAZORPAY_WEBHOOK_SECRET", ""),

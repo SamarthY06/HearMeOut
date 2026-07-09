@@ -56,12 +56,16 @@ type Service struct {
 	sessions   Sessions
 	enabled    bool
 	ratePerMin int64 // paise charged per minute (price, includes margin)
+	memory     *MemoryRepo
 }
 
 // NewService wires the AI companion service.
 func NewService(w Wallet, s Sessions, enabled bool, ratePaisePerMin int64) *Service {
 	return &Service{wallet: w, sessions: s, enabled: enabled, ratePerMin: ratePaisePerMin}
 }
+
+// SetMemory attaches the memory/persona store (persona persistence on Start).
+func (s *Service) SetMemory(m *MemoryRepo) { s.memory = m }
 
 // Enabled reports whether the AI companion is available.
 func (s *Service) Enabled() bool { return s.enabled && s.ratePerMin > 0 }
@@ -72,7 +76,7 @@ func (s *Service) RatePerMin() int64 { return s.ratePerMin }
 // Start opens an AI session for a seeker. It requires at least one minute of
 // balance up front (so we never start a call the user can't afford a moment of).
 // Crisis routing is the caller's responsibility — never call Start for a crisis.
-func (s *Service) Start(ctx context.Context, seekerID uuid.UUID) (uuid.UUID, error) {
+func (s *Service) Start(ctx context.Context, seekerID uuid.UUID, persona string) (uuid.UUID, error) {
 	if !s.Enabled() {
 		return uuid.Nil, ErrDisabled
 	}
@@ -82,6 +86,11 @@ func (s *Service) Start(ctx context.Context, seekerID uuid.UUID) (uuid.UUID, err
 	}
 	if bal < s.ratePerMin {
 		return uuid.Nil, ErrInsufficient
+	}
+	// Persist the chosen companion (best-effort; a missing/invalid value keeps the
+	// prior choice). The agent reads it back via the internal context endpoint.
+	if s.memory != nil && persona != "" {
+		_ = s.memory.SetPersona(ctx, seekerID, persona)
 	}
 	sessionID, err := s.sessions.CreateAISession(ctx, seekerID)
 	if err != nil {

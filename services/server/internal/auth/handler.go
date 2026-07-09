@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+
+	"github.com/hearmeout/hearmeout/services/server/internal/auth/social"
 )
 
 // Handler exposes auth HTTP endpoints.
@@ -17,23 +19,29 @@ func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 // RegisterRoutes mounts auth routes on the mux. Protected routes are wrapped
 // with the auth middleware.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("POST /v1/auth/otp/request", h.requestOTP)
-	mux.HandleFunc("POST /v1/auth/otp/verify", h.verifyOTP)
+	// Social sign-in (identity). Phone-OTP has been retired.
+	mux.HandleFunc("POST /v1/auth/google", h.google)
+	mux.HandleFunc("POST /v1/auth/apple", h.apple)
 	mux.HandleFunc("POST /v1/auth/refresh", h.refresh)
 	mux.Handle("GET /v1/me", h.svc.Middleware()(http.HandlerFunc(h.me)))
 	// Required by App Store Guideline 5.1.1(v): any app with account creation
 	// must provide in-app account deletion.
 	mux.Handle("DELETE /v1/me", h.svc.Middleware()(http.HandlerFunc(h.deleteMe)))
+	// Collect + validate the member's phone as a contact attribute (not identity,
+	// not OTP-verified).
+	mux.Handle("POST /v1/me/phone", h.svc.Middleware()(http.HandlerFunc(h.setPhone)))
 }
 
-type otpRequestBody struct {
-	Phone string `json:"phone"`
+type googleBody struct {
+	IDToken string `json:"id_token"`
 }
 
-type otpVerifyBody struct {
+type appleBody struct {
+	IdentityToken string `json:"identity_token"`
+}
+
+type phoneBody struct {
 	Phone string `json:"phone"`
-	Role  string `json:"role"`
-	Code  string `json:"code"`
 }
 
 type refreshBody struct {
@@ -64,29 +72,48 @@ func toDTO(a Account) accountDTO {
 	}
 }
 
-func (h *Handler) requestOTP(w http.ResponseWriter, r *http.Request) {
-	var body otpRequestBody
+func (h *Handler) google(w http.ResponseWriter, r *http.Request) {
+	var body googleBody
 	if !decode(w, r, &body) {
 		return
 	}
-	if err := h.svc.RequestOTP(r.Context(), body.Phone); err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "otp_sent"})
-}
-
-func (h *Handler) verifyOTP(w http.ResponseWriter, r *http.Request) {
-	var body otpVerifyBody
-	if !decode(w, r, &body) {
-		return
-	}
-	acc, tokens, err := h.svc.VerifyOTP(r.Context(), body.Phone, body.Role, body.Code)
+	acc, tokens, err := h.svc.LoginWithGoogle(r.Context(), body.IDToken)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"account": toDTO(acc), "tokens": tokens})
+}
+
+func (h *Handler) apple(w http.ResponseWriter, r *http.Request) {
+	var body appleBody
+	if !decode(w, r, &body) {
+		return
+	}
+	acc, tokens, err := h.svc.LoginWithApple(r.Context(), body.IdentityToken)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"account": toDTO(acc), "tokens": tokens})
+}
+
+func (h *Handler) setPhone(w http.ResponseWriter, r *http.Request) {
+	p, ok := PrincipalFrom(r.Context())
+	if !ok {
+		writeError(w, ErrInvalidToken)
+		return
+	}
+	var body phoneBody
+	if !decode(w, r, &body) {
+		return
+	}
+	e164, err := h.svc.SetPhone(r.Context(), p.AccountID, body.Phone)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"phone": e164})
 }
 
 func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
@@ -153,7 +180,15 @@ func errorBody(code, msg string) map[string]any {
 func writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrInvalidInput):
-		writeJSON(w, http.StatusBadRequest, errorBody("invalid_input", "invalid phone or role"))
+		writeJSON(w, http.StatusBadRequest, errorBody("invalid_input", "invalid input"))
+	case errors.Is(err, ErrProviderDisabled):
+		writeJSON(w, http.StatusServiceUnavailable, errorBody("provider_disabled", "this sign-in method is unavailable"))
+	case errors.Is(err, social.ErrInvalidToken):
+		writeJSON(w, http.StatusUnauthorized, errorBody("invalid_token", "sign-in could not be verified"))
+	case errors.Is(err, ErrInvalidPhone):
+		writeJSON(w, http.StatusBadRequest, errorBody("invalid_phone", "enter a valid phone number"))
+	case errors.Is(err, ErrPhoneNotLive):
+		writeJSON(w, http.StatusBadRequest, errorBody("phone_unreachable", "this number could not be verified"))
 	case errors.Is(err, ErrOTPTooSoon):
 		writeJSON(w, http.StatusTooManyRequests, errorBody("otp_too_soon", "please wait before requesting another code"))
 	case errors.Is(err, ErrOTPRateLimited):

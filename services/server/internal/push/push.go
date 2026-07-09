@@ -28,6 +28,19 @@ type Sender interface {
 	Send(ctx context.Context, device devices.Device, payload CallPush) error
 }
 
+// Notification is a user-visible tray message (re-engagement pings, etc.) — a
+// title + body, unlike the silent high-priority CallPush.
+type Notification struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+}
+
+// Notifier delivers a visible tray notification to a single device. Implemented
+// by FCMSender (Android); a mock is used in dev/test.
+type Notifier interface {
+	Notify(ctx context.Context, device devices.Device, n Notification) error
+}
+
 // DeviceLister loads a user's registered devices (implemented by devices.Repo).
 type DeviceLister interface {
 	ListByAccount(ctx context.Context, accountID uuid.UUID) ([]devices.Device, error)
@@ -73,6 +86,7 @@ type MockSender struct {
 	logger *slog.Logger
 	mu     sync.Mutex
 	Sent   []SentPush
+	Notifs []Notification
 }
 
 // SentPush captures a delivered mock push.
@@ -98,3 +112,17 @@ func (m *MockSender) Send(_ context.Context, device devices.Device, payload Call
 
 // Count returns how many pushes were sent (test helper).
 func (m *MockSender) Count() int { m.mu.Lock(); defer m.mu.Unlock(); return len(m.Sent) }
+
+// Notify records a visible notification (mock).
+func (m *MockSender) Notify(_ context.Context, device devices.Device, n Notification) error {
+	m.mu.Lock()
+	m.Notifs = append(m.Notifs, n)
+	m.mu.Unlock()
+	if m.logger != nil {
+		m.logger.Info("mock notification sent", "platform", device.Platform, "title", n.Title)
+	}
+	return nil
+}
+
+// NotifCount returns how many notifications were sent (test helper).
+func (m *MockSender) NotifCount() int { m.mu.Lock(); defer m.mu.Unlock(); return len(m.Notifs) }
