@@ -5,11 +5,15 @@ import type { Account, Tokens } from '@/lib/types';
 
 const TOKENS_KEY = 'hmo.tokens';
 const ACCOUNT_KEY = 'hmo.account';
+const AVATAR_KEY = 'hmo.avatar';
 
 interface AuthState {
   hydrated: boolean;
   account: Account | null;
   tokens: Tokens | null;
+  /** Chosen avatar: a mascot id or an uploaded photo uri. Client-persisted. */
+  avatar: string | null;
+  setAvatar: (v: string) => void;
   hydrate: () => Promise<void>;
   loginWithGoogle: (idToken: string) => Promise<Account>;
   loginWithApple: (identityToken: string) => Promise<Account>;
@@ -28,16 +32,24 @@ export const useAuth = create<AuthState>((set, get) => ({
   hydrated: false,
   account: null,
   tokens: null,
+  avatar: null,
+
+  setAvatar: (v) => {
+    void storage.setItem(AVATAR_KEY, v);
+    set({ avatar: v });
+  },
 
   hydrate: async () => {
     try {
-      const [tRaw, aRaw] = await Promise.all([
+      const [tRaw, aRaw, av] = await Promise.all([
         storage.getItem(TOKENS_KEY),
         storage.getItem(ACCOUNT_KEY),
+        storage.getItem(AVATAR_KEY),
       ]);
       set({
         tokens: tRaw ? (JSON.parse(tRaw) as Tokens) : null,
         account: aRaw ? (JSON.parse(aRaw) as Account) : null,
+        avatar: av ?? null,
         hydrated: true,
       });
     } catch {

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, gradients, spacing } from '@/theme';
@@ -12,12 +13,18 @@ interface Props {
   gradient?: boolean;
 }
 
-/** Base screen wrapper: safe area + calm (optionally gradient) background. */
+/** Base screen wrapper: safe area + calm (optionally gradient) background. A
+ *  gentle app-wide fade-in on mount keeps navigation feeling soft, not abrupt. */
 export function Screen({ children, padded = true, gradient = false }: Props) {
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       {gradient && <LinearGradient colors={gradients.bg} style={StyleSheet.absoluteFill} />}
-      <View style={[styles.body, padded && styles.padded]}>{children}</View>
+      <Animated.View
+        entering={FadeIn.duration(260)}
+        style={[styles.body, padded && styles.padded]}
+      >
+        {children}
+      </Animated.View>
     </SafeAreaView>
   );
 }

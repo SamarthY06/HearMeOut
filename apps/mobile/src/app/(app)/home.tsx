@@ -120,12 +120,13 @@ function useScheduleConnect() {
 
 function Header() {
   const account = useAuth((s) => s.account);
+  const avatar = useAuth((s) => s.avatar);
   const logout = useAuth((s) => s.logout);
   const router = useRouter();
   return (
     <View style={styles.header}>
       <View style={styles.headerLeft}>
-        <Avatar name={account?.alias ?? "You"} size={46} />
+        <Avatar name={account?.alias ?? "You"} size={46} avatar={avatar} />
         <View>
           <Txt variant="muted">You are</Txt>
           <Txt variant="heading">{account?.alias ?? "Anonymous"}</Txt>

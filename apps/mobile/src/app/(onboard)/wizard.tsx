@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Image, Pressable, StyleSheet, View } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { appAlert } from '@/components/AppAlert';
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Button';
@@ -11,11 +12,12 @@ import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
 import { Txt } from '@/components/Text';
 import { ApiRequestError, api } from '@/lib/api';
+import { AVATARS } from '@/lib/avatars';
 import { GENDERS, LANGUAGES, PROMPT_QUESTIONS, TOPICS } from '@/lib/options';
 import { isPlausiblePhone, normalizePhone } from '@/lib/phone';
 import type { Gender, Prompt } from '@/lib/types';
 import { useAuth } from '@/store/auth';
-import { spacing } from '@/theme';
+import { colors, radius, spacing } from '@/theme';
 
 const STEPS = 6;
 // Three prompts are offered during onboarding; users may answer any of them.
@@ -29,6 +31,23 @@ export default function OnboardWizard() {
   const router = useRouter();
   const account = useAuth((s) => s.account);
   const refreshAccount = useAuth((s) => s.refreshAccount);
+  const avatar = useAuth((s) => s.avatar);
+  const setAvatar = useAuth((s) => s.setAvatar);
+
+  const uploadAvatar = async () => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      appAlert('Photos needed', 'Allow photo access to upload an avatar.');
+      return;
+    }
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.7,
+    });
+    if (!res.canceled && res.assets[0]) setAvatar(res.assets[0].uri);
+  };
 
   const [step, setStep] = useState(0);
   const [name, setName] = useState(account?.alias ?? '');
@@ -119,13 +138,30 @@ export default function OnboardWizard() {
         {step === 0 && (
           <View style={styles.step}>
             <View style={styles.avatarWrap}>
-              <Avatar name={name || '?'} size={72} />
+              <Avatar name={name || '?'} size={84} avatar={avatar} />
             </View>
-            <Txt variant="title">Pick a name</Txt>
+            <Txt variant="title">Pick your look</Txt>
             <Txt variant="muted" style={styles.lead}>
-              This is the pseudonym others will see. It is not your real name and never reveals who
-              you are. We picked one for you - keep it or change it.
+              Choose a character, or upload your own. No real photo needed, it&apos;s how others see
+              you.
             </Txt>
+            <View style={styles.avatarGrid}>
+              {AVATARS.map((a) => (
+                <Pressable
+                  key={a.id}
+                  onPress={() => setAvatar(a.id)}
+                  style={[styles.avatarCell, avatar === a.id && styles.avatarCellSel]}
+                >
+                  <Image source={a.image} style={styles.avatarCellImg} />
+                </Pressable>
+              ))}
+              <Pressable onPress={uploadAvatar} style={[styles.avatarCell, styles.avatarUpload]}>
+                <Txt style={styles.avatarUploadPlus}>＋</Txt>
+                <Txt variant="muted" style={styles.avatarUploadTxt}>
+                  Upload
+                </Txt>
+              </Pressable>
+            </View>
             <TextField label="Display name" value={name} onChangeText={setName} maxLength={40} />
           </View>
         )}
@@ -242,6 +278,25 @@ const styles = StyleSheet.create({
   step: { gap: spacing.md },
   avatarWrap: { alignItems: 'center', marginBottom: spacing.sm },
   lead: { lineHeight: 22 },
+  avatarGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, justifyContent: 'space-between' },
+  avatarCell: {
+    width: '22%',
+    aspectRatio: 1,
+    borderRadius: radius.md,
+    overflow: 'hidden',
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  avatarCellSel: { borderColor: colors.primary },
+  avatarCellImg: { width: '100%', height: '100%' },
+  avatarUpload: {
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarUploadPlus: { color: colors.primary, fontSize: 22, fontWeight: '800', lineHeight: 24 },
+  avatarUploadTxt: { fontSize: 10 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   footer: { flexDirection: 'row', gap: spacing.md, paddingVertical: spacing.md },
   back: { flex: 1 },
