@@ -245,7 +245,7 @@ func main() {
 	aiInternalHandler := aicompanion.NewInternalHandler(aiMemory, cfg.AgentInternalToken)
 
 	// Auto-verify new listeners outside production for easy testing.
-	profileHandler := profile.NewHandler(profileRepo, authMW, cfg.Env != "prod")
+	profileHandler := profile.NewHandler(profileRepo, authMW, cfg.Env != "prod" || cfg.ListenerAutoVerify)
 
 	discoveryHandler := discovery.NewHandler(discovery.NewRepo(pool.Pool), matcher, authMW, emailGate, true)
 
