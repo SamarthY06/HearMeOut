@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -71,6 +72,21 @@ func (s *Service) LoginWithGoogle(ctx context.Context, idToken string) (Account,
 		return Account{}, TokenPair{}, err
 	}
 	return s.loginWithIdentity(ctx, ident)
+}
+
+// LoginDev logs a user in by email with NO provider verification — a demo/QA
+// backdoor for testing the app without real Google/Apple credentials. It is only
+// reachable when the server explicitly enables it (see handler wiring) and MUST
+// be off for a public launch. Treated as its own provider ("dev") so these
+// accounts are distinct and easy to purge.
+func (s *Service) LoginDev(ctx context.Context, email string) (Account, TokenPair, error) {
+	email = strings.TrimSpace(strings.ToLower(email))
+	if email == "" {
+		return Account{}, TokenPair{}, ErrInvalidInput
+	}
+	return s.loginWithIdentity(ctx, social.Identity{
+		Provider: "dev", Subject: "dev:" + email, Email: email, EmailVerified: true,
+	})
 }
 
 // LoginWithApple verifies a Sign in with Apple identity token and logs the user

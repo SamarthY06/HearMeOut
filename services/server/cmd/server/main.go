@@ -114,6 +114,10 @@ func main() {
 	}
 	authSvc.SetMailer(welcomeMailer)
 	authHandler := auth.NewHandler(authSvc)
+	if cfg.DevLoginEnabled {
+		authHandler.SetDevLogin(true)
+		logger.Warn("DEV LOGIN ENABLED - email-only backdoor is live; remove DEV_LOGIN_ENABLED before public launch")
+	}
 	authMW := authSvc.Middleware()
 
 	ev := events.New(cfg.CentrifugoAPIURL, cfg.CentrifugoAPIKey)

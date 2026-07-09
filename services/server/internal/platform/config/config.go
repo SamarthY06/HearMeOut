@@ -54,6 +54,7 @@ type Config struct {
 	GoogleWebClientID string // OAuth Web client id; the ID-token audience for all platforms
 	AppleBundleID     string // app bundle id; the Sign in with Apple token audience
 	PhoneRegion       string // default region for phone parsing (e.g. "IN")
+	DevLoginEnabled   bool   // email-only login backdoor for demos/QA; MUST be off for public launch
 
 	// Welcome email (Resend). Empty API key => mock/log mailer.
 	ResendAPIKey string
@@ -146,6 +147,7 @@ func Load() (*Config, error) {
 		GoogleWebClientID:   getEnv("GOOGLE_WEB_CLIENT_ID", ""),
 		AppleBundleID:       getEnv("APPLE_BUNDLE_ID", "me.hearmeout.app"),
 		PhoneRegion:         getEnv("PHONE_REGION", "IN"),
+		DevLoginEnabled:     getEnv("DEV_LOGIN_ENABLED", "false") == "true",
 		ResendAPIKey:        getEnv("RESEND_API_KEY", ""),
 		EmailFrom:           getEnv("EMAIL_FROM", "HearMeOut <hello@hearmeout.me>"),
 		RazorpayKeyID:       getEnv("RAZORPAY_KEY_ID", ""),

@@ -10,11 +10,15 @@ import (
 
 // Handler exposes auth HTTP endpoints.
 type Handler struct {
-	svc *Service
+	svc      *Service
+	devLogin bool // when true, mounts the /v1/auth/dev backdoor (demo/QA only)
 }
 
 // NewHandler builds the auth HTTP handler.
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
+
+// SetDevLogin enables the email-only dev login backdoor (off by default).
+func (h *Handler) SetDevLogin(on bool) { h.devLogin = on }
 
 // RegisterRoutes mounts auth routes on the mux. Protected routes are wrapped
 // with the auth middleware.
@@ -22,6 +26,9 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	// Social sign-in (identity). Phone-OTP has been retired.
 	mux.HandleFunc("POST /v1/auth/google", h.google)
 	mux.HandleFunc("POST /v1/auth/apple", h.apple)
+	if h.devLogin {
+		mux.HandleFunc("POST /v1/auth/dev", h.dev)
+	}
 	mux.HandleFunc("POST /v1/auth/refresh", h.refresh)
 	mux.Handle("GET /v1/me", h.svc.Middleware()(http.HandlerFunc(h.me)))
 	// Required by App Store Guideline 5.1.1(v): any app with account creation
@@ -91,6 +98,21 @@ func (h *Handler) apple(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	acc, tokens, err := h.svc.LoginWithApple(r.Context(), body.IdentityToken)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"account": toDTO(acc), "tokens": tokens})
+}
+
+func (h *Handler) dev(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Email string `json:"email"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	acc, tokens, err := h.svc.LoginDev(r.Context(), body.Email)
 	if err != nil {
 		writeError(w, err)
 		return
