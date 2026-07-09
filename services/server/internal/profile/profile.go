@@ -187,10 +187,22 @@ func (r *Repo) BecomeListener(ctx context.Context, id uuid.UUID, bio string, aut
 	_, err := r.pool.Exec(ctx,
 		`INSERT INTO listeners (account_id, bio, verification_status)
 		 VALUES ($1, $2, $3::verification_status)
-		 ON CONFLICT (account_id) DO UPDATE SET bio = EXCLUDED.bio, updated_at = now()`,
+		 ON CONFLICT (account_id) DO UPDATE SET bio = EXCLUDED.bio,
+		   verification_status = CASE WHEN $3::verification_status = 'verified'
+		     THEN 'verified' ELSE listeners.verification_status END,
+		   updated_at = now()`,
 		id, bio, status)
 	if err != nil {
 		return fmt.Errorf("profile: become listener: %w", err)
+	}
+	// When auto-verifying (QA), also clear the account-level gate so a tester can
+	// go online from the "Apply to listen" step alone, even if the separate video
+	// upload flakes. Both gates (accounts + listeners) then read 'verified'.
+	if autoVerify {
+		if _, err := r.pool.Exec(ctx,
+			`UPDATE accounts SET verification_status='verified', updated_at=now() WHERE id=$1`, id); err != nil {
+			return fmt.Errorf("profile: become listener: verify account: %w", err)
+		}
 	}
 	return nil
 }
