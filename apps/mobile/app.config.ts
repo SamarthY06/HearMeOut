@@ -30,7 +30,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // of git); locally it falls back to the on-disk file for dev.
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
     adaptiveIcon: {
-      backgroundColor: '#0B132B',
+      backgroundColor: '#FBF7EF',
       foregroundImage: './assets/images/android-icon-foreground.png',
       backgroundImage: './assets/images/android-icon-background.png',
       monochromeImage: './assets/images/android-icon-monochrome.png',
@@ -105,7 +105,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     [
       'expo-splash-screen',
       {
-        backgroundColor: '#0B132B',
+        backgroundColor: '#FBF7EF',
         image: './assets/images/splash-icon.png',
         imageWidth: 96,
       },

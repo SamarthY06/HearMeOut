@@ -171,7 +171,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.xl,
     paddingTop: spacing.lg,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.1)',
+    borderTopColor: 'rgba(23,58,54,0.10)',
     gap: spacing.sm,
   },
   devLabel: { fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.8 },

@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { appAlert } from '@/components/AppAlert';
 import { BreathingOrb } from '@/components/BreathingOrb';
 import { Button } from '@/components/Button';
@@ -10,17 +10,10 @@ import { Txt } from '@/components/Text';
 import { api, ApiRequestError } from '@/lib/api';
 import { callManager } from '@/lib/call';
 import { useT } from '@/lib/i18n';
-import { colors, font, radius, spacing } from '@/theme';
+import { PERSONAS, type PersonaId } from '@/lib/personas';
+import { colors, elevation, font, radius, spacing } from '@/theme';
 
 const rupees = (paise: number) => `₹${(paise / 100).toFixed(0)}`;
-
-type PersonaId = 'ava' | 'arjun';
-// The two companions the seeker can choose. Both console + remember past talks;
-// they differ in voice and texture. Kept in sync with the agent (companion.py).
-const COMPANIONS: { id: PersonaId; name: string; blurb: string }[] = [
-  { id: 'ava', name: 'Ava', blurb: 'Warm and gentle. Like a caring older sister who has all the time for you.' },
-  { id: 'arjun', name: 'Arjun', blurb: 'Calm and grounded. A steady, dependable friend who makes you feel safe.' },
-];
 
 // AI companion session: the seeker "calls" the AI on the same call infra. A
 // persistent banner discloses it's an AI; a live meter shows the running cost
@@ -118,28 +111,50 @@ export default function AISessionScreen() {
     return (
       <Screen gradient>
         <QuickExit />
-        <View style={styles.center}>
-          <BreathingOrb />
-          <Txt variant="heading" style={styles.title}>
-            Who would you like to talk to?
-          </Txt>
-          <Txt variant="muted" style={styles.sub}>
-            Both are AI companions here to listen, any time. Pick who feels right.
-          </Txt>
-          <View style={styles.chooser}>
-            {COMPANIONS.map((c) => (
-              <Pressable key={c.id} style={styles.companion} onPress={() => setPersona(c.id)}>
-                <Txt variant="heading">{c.name}</Txt>
-                <Txt variant="muted" style={styles.companionBlurb}>
-                  {c.blurb}
+        <Txt variant="heading" style={styles.chooseTitle}>
+          Meet your companion
+        </Txt>
+        <Txt variant="muted" style={styles.chooseSub}>
+          An AI who listens any time, and remembers your past talks.
+        </Txt>
+        <ScrollView
+          contentContainerStyle={styles.chooser}
+          showsVerticalScrollIndicator={false}
+        >
+          {PERSONAS.map((p) => (
+            <Pressable key={p.id} style={styles.pcard} onPress={() => setPersona(p.id)}>
+              <Image source={p.image} style={styles.pimg} />
+              <View style={styles.pinfo}>
+                <View style={styles.pnameRow}>
+                  <Txt variant="heading" style={styles.pname}>
+                    {p.name}
+                  </Txt>
+                  <Txt variant="muted" style={styles.page}>
+                    {p.age}
+                  </Txt>
+                </View>
+                <Txt style={styles.ptag}>{p.tagline}</Txt>
+                <Txt variant="muted" style={styles.pabout}>
+                  {p.about}
                 </Txt>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-        <View style={styles.actions}>
-          <Button label="Back" variant="ghost" onPress={() => router.back()} />
-        </View>
+                <View style={styles.pmeta}>
+                  <Txt style={styles.pmetaLabel}>Best for</Txt>
+                  <Txt variant="muted" style={styles.pmetaVal}>
+                    {p.bestFor}
+                  </Txt>
+                </View>
+                <View style={styles.pmeta}>
+                  <Txt style={styles.pmetaLabel}>Feels like</Txt>
+                  <Txt variant="muted" style={styles.pmetaVal}>
+                    {p.vibe}
+                  </Txt>
+                </View>
+                <Button label={`Start talking with ${p.name}`} onPress={() => setPersona(p.id)} style={styles.pcta} />
+              </View>
+            </Pressable>
+          ))}
+          <Button label="Back" variant="ghost" onPress={() => router.back()} style={styles.pback} />
+        </ScrollView>
       </Screen>
     );
   }
@@ -198,14 +213,27 @@ const styles = StyleSheet.create({
   },
   meterValue: { fontWeight: '800', fontSize: font.body },
   actions: { gap: spacing.sm, paddingBottom: spacing.lg },
-  chooser: { alignSelf: 'stretch', gap: spacing.md, marginTop: spacing.xl },
-  companion: {
+  chooseTitle: { marginTop: spacing.md },
+  chooseSub: { marginTop: spacing.xs, marginBottom: spacing.md },
+  chooser: { gap: spacing.lg, paddingBottom: spacing.xl },
+  pcard: {
     backgroundColor: colors.surface,
-    borderRadius: radius.lg,
+    borderRadius: radius.xl,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: spacing.lg,
-    gap: spacing.xs,
+    overflow: 'hidden',
+    ...elevation.md,
   },
-  companionBlurb: { lineHeight: 20 },
+  pimg: { width: '100%', height: 190, resizeMode: 'cover' },
+  pinfo: { padding: spacing.lg, gap: spacing.xs },
+  pnameRow: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
+  pname: {},
+  page: { fontSize: font.body },
+  ptag: { color: colors.primary, fontFamily: 'Inter_600SemiBold', marginTop: -2 },
+  pabout: { lineHeight: 21, marginTop: spacing.xs },
+  pmeta: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
+  pmetaLabel: { color: colors.text, fontFamily: 'Inter_600SemiBold', width: 74, fontSize: font.small },
+  pmetaVal: { flex: 1, fontSize: font.small, lineHeight: 18 },
+  pcta: { marginTop: spacing.md },
+  pback: { marginTop: spacing.sm },
 });

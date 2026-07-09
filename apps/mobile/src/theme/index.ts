@@ -1,39 +1,44 @@
 // "Quietly premium" design tokens — calm, warm, safety-first, with depth + motion.
 // (Calm × Apple, not gamified.) Existing keys are preserved so all screens keep working.
 
+// LIGHT theme — warm daylight. Anchored on our own teal (not the copycat's
+// violet), on a warm ivory ground with honey + coral warmth. The token names are
+// preserved so every screen keeps working; only the values flipped dark->light.
+// Button labels use `bg` (now ivory) so they read light-on-teal, still legible.
 export const colors = {
-  // Layered dark surfaces (deeper + more premium than the old flat navy).
-  bg: '#0A0F24',
-  bgElevated: '#0E1533',
-  surface: '#161E3A',
-  surfaceAlt: '#1E2747',
-  surfaceRaised: '#26314F',
-  overlay: 'rgba(6,10,24,0.74)',
-  // Accents.
-  primary: '#5BC0BE',
-  primaryDark: '#3A9D9B',
-  primarySoft: 'rgba(91,192,190,0.14)',
-  accent: '#FF8A5B',
+  // Warm ivory ground + white cards (was layered dark navy).
+  bg: '#FBF7EF',
+  bgElevated: '#FFFFFF',
+  surface: '#FFFFFF',
+  surfaceAlt: '#F4EFE4',
+  surfaceRaised: '#FFFFFF',
+  overlay: 'rgba(23,58,54,0.30)',
+  // Accents — teal primary, warm coral + honey.
+  primary: '#12A093',
+  primaryDark: '#0C766E',
+  primarySoft: 'rgba(18,160,147,0.12)',
+  accent: '#FF7A5C',
   accentDark: '#F2685B',
-  // Text.
-  text: '#F5F7FB',
-  textMuted: '#9DA3B4',
-  // Lines.
-  border: '#2A3556',
-  borderSoft: 'rgba(255,255,255,0.06)',
-  // Status. danger darkened from #E6475D so white text clears WCAG AA with a
-  // comfortable margin (was the weakest button contrast at ~4.9:1).
-  danger: '#D22C46',
-  success: '#5BC07A',
+  honey: '#F4A93C',
+  honeySoft: 'rgba(244,169,60,0.16)',
+  // Text — deep warm teal-charcoal on light.
+  text: '#173A36',
+  textMuted: '#6E7E79',
+  // Lines — warm, soft.
+  border: '#ECE4D6',
+  borderSoft: 'rgba(23,58,54,0.06)',
+  // Status.
+  danger: '#E4573D',
+  success: '#3FA576',
 } as const;
 
 // Gradients for backgrounds, the breathing orb, and primary/call CTAs.
 export const gradients = {
-  bg: ['#0A0F24', '#0E1838'] as [string, string],
-  orb: ['#5BC0BE', '#3A6FB0'] as [string, string],
-  orbSoft: ['rgba(91,192,190,0.35)', 'rgba(58,111,176,0.05)'] as [string, string],
-  primary: ['#5BC0BE', '#3A9D9B'] as [string, string],
-  call: ['#FF8A5B', '#F2685B'] as [string, string],
+  bg: ['#FBF7EF', '#F3F8F3'] as [string, string],
+  orb: ['#4FD6C6', '#0C766E'] as [string, string],
+  orbSoft: ['rgba(18,160,147,0.30)', 'rgba(12,118,110,0.04)'] as [string, string],
+  primary: ['#1FB6A8', '#0C766E'] as [string, string],
+  call: ['#FFA061', '#FF7A5C'] as [string, string],
 } as const;
 
 export const spacing = {
@@ -86,10 +91,12 @@ export const typography = {
 } as const;
 
 // Soft elevation (iOS-style shadows + Android elevation).
+// Soft, teal-tinted shadows for the light theme (dark drop-shadows look muddy on
+// a warm ground; a low-opacity teal reads as gentle depth).
 export const elevation = {
-  sm: { shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 3 },
-  md: { shadowColor: '#000', shadowOpacity: 0.24, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
-  lg: { shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 28, shadowOffset: { width: 0, height: 14 }, elevation: 16 },
+  sm: { shadowColor: '#0C766E', shadowOpacity: 0.10, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 3 },
+  md: { shadowColor: '#0C766E', shadowOpacity: 0.14, shadowRadius: 22, shadowOffset: { width: 0, height: 10 }, elevation: 8 },
+  lg: { shadowColor: '#173A36', shadowOpacity: 0.18, shadowRadius: 34, shadowOffset: { width: 0, height: 16 }, elevation: 16 },
 } as const;
 
 // Motion presets (springs + durations) for Reanimated.

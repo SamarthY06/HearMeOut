@@ -8,7 +8,7 @@ interface Props {
 
 // Deterministic warm color per pseudonym so avatars feel personal but reveal
 // nothing identifying.
-const PALETTE = ['#5BC0BE', '#FF8A5B', '#9B5DE5', '#00BBF9', '#F15BB5', '#FEE440', '#5BC07A'];
+const PALETTE = ['#12A093', '#0C766E', '#F4A93C', '#FF7A5C', '#3FA576', '#2FA6A0', '#E4573D'];
 
 function colorFor(name: string): string {
   let h = 0;
