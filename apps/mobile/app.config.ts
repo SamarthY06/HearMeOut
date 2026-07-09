@@ -124,6 +124,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ],
     // Bump Gradle JVM memory so local release builds don't OOM during KSP.
     './plugins/withGradleMemory',
+    // use_modular_headers! in the Podfile so Google Sign-In's Swift deps
+    // (AppCheckCore -> GoogleUtilities/RecaptchaInterop) link as static libs.
+    './plugins/withModularHeaders',
   ],
   experiments: {
     typedRoutes: true,
