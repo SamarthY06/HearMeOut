@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { appAlert } from '@/components/AppAlert';
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Button';
@@ -12,6 +12,7 @@ import { TextField } from '@/components/TextField';
 import { Txt } from '@/components/Text';
 import { ApiRequestError, api } from '@/lib/api';
 import { GENDERS, LANGUAGES, PROMPT_QUESTIONS, TOPICS } from '@/lib/options';
+import { isPlausiblePhone, normalizePhone } from '@/lib/phone';
 import type { Gender, Prompt } from '@/lib/types';
 import { useAuth } from '@/store/auth';
 import { spacing } from '@/theme';
@@ -19,8 +20,6 @@ import { spacing } from '@/theme';
 const STEPS = 6;
 // Three prompts are offered during onboarding; users may answer any of them.
 const WIZARD_PROMPTS = PROMPT_QUESTIONS.slice(0, 3);
-
-const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim());
 
 function toggle(list: string[], item: string): string[] {
   return list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
@@ -38,12 +37,9 @@ export default function OnboardWizard() {
   const [topics, setTopics] = useState<string[]>([]);
   const [about, setAbout] = useState('');
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  // Seeker verification = email (light, keeps anonymity). Selfie/liveness is only
-  // required later, when someone chooses to become a listener.
-  const [email, setEmail] = useState('');
-  const [emailCode, setEmailCode] = useState('');
-  const [codeSent, setCodeSent] = useState(false);
-  const [sending, setSending] = useState(false);
+  // Email is already verified by the social sign-in provider, so onboarding just
+  // collects a phone number as a contact detail (validated server-side, no OTP).
+  const [phone, setPhone] = useState('');
   const [saving, setSaving] = useState(false);
 
   const canNext =
@@ -51,28 +47,11 @@ export default function OnboardWizard() {
     (step === 1 && gender !== null) ||
     (step === 2 && languages.length > 0) ||
     step === 3 ||
-    step === 4 ||
-    (step === 5 && codeSent && emailCode.trim().length >= 4);
+    (step === 4 && about.trim().length > 0) ||
+    (step === 5 && isPlausiblePhone(normalizePhone(phone)));
 
   const promptList = (): Prompt[] =>
     WIZARD_PROMPTS.map((q) => ({ q, a: (answers[q] ?? '').trim() })).filter((p) => p.a.length > 0);
-
-  const sendCode = async () => {
-    if (!isEmail(email)) {
-      appAlert('Enter a valid email', 'We send a short code to confirm it.');
-      return;
-    }
-    setSending(true);
-    try {
-      await api.emailStart(email.trim());
-      setCodeSent(true);
-      appAlert('Code sent', `We sent a 6-digit code to ${email.trim()}.`);
-    } catch (e) {
-      appAlert('Could not send code', e instanceof ApiRequestError ? e.message : 'Try again');
-    } finally {
-      setSending(false);
-    }
-  };
 
   const finish = async () => {
     setSaving(true);
@@ -86,13 +65,19 @@ export default function OnboardWizard() {
         prompts: promptList(),
         onboarded: true,
       });
-      // Confirm the email, this is what unlocks searching/browsing for seekers.
-      await api.emailVerify(emailCode.trim());
+      // Store the phone (validated + canonicalised server-side). Not a login,
+      // just a contact detail; a rejection here shouldn't trap the user.
+      try {
+        await api.submitPhone(normalizePhone(phone));
+      } catch (e) {
+        setSaving(false);
+        appAlert('Check your number', e instanceof ApiRequestError ? e.message : 'Enter a valid phone number');
+        return;
+      }
       await refreshAccount();
       router.replace('/(app)/home');
     } catch (e) {
-      const msg = e instanceof ApiRequestError ? e.message : 'That code didn’t match, try again';
-      appAlert('Could not finish', msg);
+      appAlert('Could not finish', e instanceof ApiRequestError ? e.message : 'Please try again');
     } finally {
       setSaving(false);
     }
@@ -206,7 +191,7 @@ export default function OnboardWizard() {
           <View style={styles.step}>
             <Txt variant="title">Tell people about you</Txt>
             <Txt variant="muted" style={styles.lead}>
-              A few warm words help others feel at ease. Skip anything you like - never share details
+              A few warm words help others feel at ease. This one is required, never share details
               that identify you.
             </Txt>
             <TextField
@@ -232,39 +217,18 @@ export default function OnboardWizard() {
 
         {step === 5 && (
           <View style={styles.step}>
-            <Txt variant="title">Confirm your email</Txt>
+            <Txt variant="title">Your phone number</Txt>
             <Txt variant="muted" style={styles.lead}>
               We use it only to keep the space genuine and to reach you about your account. It stays
               private, never shown to other members. You stay anonymous.
             </Txt>
             <TextField
-              label="Email"
-              value={email}
-              onChangeText={setEmail}
-              placeholder="you@example.com"
-              autoCapitalize="none"
-              keyboardType="email-address"
-              editable={!codeSent}
+              label="Phone number"
+              value={phone}
+              onChangeText={setPhone}
+              placeholder="+91 98xxxxxxxx"
+              keyboardType="phone-pad"
             />
-            {!codeSent ? (
-              <Button label={sending ? 'Sending…' : 'Send code'} onPress={sendCode} loading={sending} />
-            ) : (
-              <>
-                <TextField
-                  label="6-digit code"
-                  value={emailCode}
-                  onChangeText={setEmailCode}
-                  placeholder="123456"
-                  keyboardType="number-pad"
-                  maxLength={6}
-                />
-                <Pressable onPress={() => setCodeSent(false)}>
-                  <Txt variant="muted" style={styles.resend}>
-                    Wrong email? Change it
-                  </Txt>
-                </Pressable>
-              </>
-            )}
           </View>
         )}
       </KeyboardAwareScrollView>
@@ -279,7 +243,6 @@ const styles = StyleSheet.create({
   avatarWrap: { alignItems: 'center', marginBottom: spacing.sm },
   lead: { lineHeight: 22 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  resend: { textAlign: 'center', paddingVertical: spacing.sm },
   footer: { flexDirection: 'row', gap: spacing.md, paddingVertical: spacing.md },
   back: { flex: 1 },
   cont: { flex: 2 },

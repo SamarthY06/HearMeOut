@@ -31,6 +31,7 @@ import {
   type SessionOfferedEvent,
 } from "@/lib/types";
 import { useAuth } from "@/store/auth";
+import { useExitConfirm } from "@/lib/useExitConfirm";
 import { colors, font, radius, spacing } from "@/theme";
 
 // Gender preference options for the seeker intake. "Anyone" is the default so
@@ -46,6 +47,7 @@ export default function HomeScreen() {
   const [mode, setMode] = useState<Role>("seeker");
   const { t } = useT();
   useScheduleConnect();
+  useExitConfirm();
   return (
     <Screen gradient>
       <Header />
@@ -132,8 +134,17 @@ function Header() {
       <Pressable
         hitSlop={10}
         onPress={() => {
-          void logout();
-          router.replace("/(auth)/phone");
+          appAlert("Log out?", "You can sign back in anytime.", [
+            { text: "Cancel", style: "cancel" },
+            {
+              text: "Log out",
+              style: "destructive",
+              onPress: () => {
+                void logout();
+                router.replace("/(auth)/sign-in");
+              },
+            },
+          ]);
         }}
       >
         <Txt variant="muted">Log out</Txt>

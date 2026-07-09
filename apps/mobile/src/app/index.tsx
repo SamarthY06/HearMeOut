@@ -13,7 +13,7 @@ export default function Index() {
       </View>
     );
   }
-  if (!tokens) return <Redirect href="/(auth)/phone" />;
+  if (!tokens) return <Redirect href="/(auth)/sign-in" />;
   if (account && !account.onboarded) return <Redirect href="/(onboard)/wizard" />;
   return <Redirect href="/(app)/home" />;
 }

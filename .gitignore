@@ -53,3 +53,7 @@ deploy/secrets/
 
 # Maestro test screenshots (artifacts)
 apps/mobile/maestro/*.png
+
+# Mobile local build outputs + logs
+apps/mobile/build/
+apps/mobile/*.log

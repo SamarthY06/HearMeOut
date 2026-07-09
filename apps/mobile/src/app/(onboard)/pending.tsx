@@ -111,8 +111,17 @@ export default function VerificationPending() {
       <View style={styles.footer}>
         <Pressable
           onPress={() => {
-            void logout();
-            router.replace('/(auth)/phone');
+            appAlert('Log out?', 'You can sign back in anytime.', [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Log out',
+                style: 'destructive',
+                onPress: () => {
+                  void logout();
+                  router.replace('/(auth)/sign-in');
+                },
+              },
+            ]);
           }}
         >
           <Txt variant="muted">Log out</Txt>

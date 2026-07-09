@@ -11,7 +11,9 @@ interface AuthState {
   account: Account | null;
   tokens: Tokens | null;
   hydrate: () => Promise<void>;
-  login: (phone: string, code: string) => Promise<Account>;
+  loginWithGoogle: (idToken: string) => Promise<Account>;
+  loginWithApple: (identityToken: string) => Promise<Account>;
+  loginDev: (email: string) => Promise<Account>;
   refreshAccount: () => Promise<Account | null>;
   setAccount: (a: Account) => void;
   setTokens: (t: Tokens) => void;
@@ -43,8 +45,22 @@ export const useAuth = create<AuthState>((set, get) => ({
     }
   },
 
-  login: async (phone, code) => {
-    const { account, tokens } = await api.verifyOtp(phone, code);
+  loginWithGoogle: async (idToken) => {
+    const { account, tokens } = await api.googleSignIn(idToken);
+    await Promise.all([persist(TOKENS_KEY, tokens), persist(ACCOUNT_KEY, account)]);
+    set({ account, tokens });
+    return account;
+  },
+
+  loginWithApple: async (identityToken) => {
+    const { account, tokens } = await api.appleSignIn(identityToken);
+    await Promise.all([persist(TOKENS_KEY, tokens), persist(ACCOUNT_KEY, account)]);
+    set({ account, tokens });
+    return account;
+  },
+
+  loginDev: async (email) => {
+    const { account, tokens } = await api.devLogin(email);
     await Promise.all([persist(TOKENS_KEY, tokens), persist(ACCOUNT_KEY, account)]);
     set({ account, tokens });
     return account;

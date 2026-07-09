@@ -170,19 +170,29 @@ async function tryRefresh(): Promise<boolean> {
 }
 
 export const api = {
-  // --- auth ---
-  requestOtp: (phone: string) =>
-    request<{ status: string }>('/v1/auth/otp/request', {
+  // --- auth (social sign-in) ---
+  googleSignIn: (idToken: string) =>
+    request<{ account: Account; tokens: Tokens }>('/v1/auth/google', {
       method: 'POST',
-      body: { phone },
+      body: { id_token: idToken },
       auth: false,
     }),
-  verifyOtp: (phone: string, code: string) =>
-    request<{ account: Account; tokens: Tokens }>('/v1/auth/otp/verify', {
+  appleSignIn: (identityToken: string) =>
+    request<{ account: Account; tokens: Tokens }>('/v1/auth/apple', {
       method: 'POST',
-      body: { phone, code },
+      body: { identity_token: identityToken },
       auth: false,
     }),
+  // Demo/QA backdoor: email-only login (only works when the server enables it).
+  devLogin: (email: string) =>
+    request<{ account: Account; tokens: Tokens }>('/v1/auth/dev', {
+      method: 'POST',
+      body: { email },
+      auth: false,
+    }),
+  // Collect the member's phone as a validated contact attribute (not identity).
+  submitPhone: (phone: string) =>
+    request<{ phone: string }>('/v1/me/phone', { method: 'POST', body: { phone } }),
   me: () => request<{ account: Account }>('/v1/me'),
 
   // --- profile ---
@@ -280,12 +290,6 @@ export const api = {
   withdraw: () =>
     request<{ withdrawn_paise: number; status: string }>('/v1/me/payout/withdraw', { method: 'POST' }),
 
-  // --- seeker email verification (light "phone + email" gate) ---
-  emailStart: (email: string) =>
-    request<{ sent: boolean }>('/v1/me/email', { method: 'POST', body: { email } }),
-  emailVerify: (code: string) =>
-    request<{ email_verified: boolean }>('/v1/me/email/verify', { method: 'POST', body: { code } }),
-
   // --- safety: report + block ---
   report: (body: { session_id: string; reason: string; details?: string; block?: boolean }) =>
     request<{ id: string; message: string }>('/v1/reports', { method: 'POST', body }),
@@ -309,7 +313,11 @@ export const api = {
 
   // --- AI companion (speech-to-speech fallback) ---
   aiConfig: () => request<{ enabled: boolean; rate_paise_per_min: number }>('/v1/ai/config'),
-  aiStart: () => request<{ session_id: string; rate_paise_per_min: number }>('/v1/ai/start', { method: 'POST' }),
+  aiStart: (persona?: string) =>
+    request<{ session_id: string; rate_paise_per_min: number }>('/v1/ai/start', {
+      method: 'POST',
+      body: { persona },
+    }),
   aiTick: (sessionId: string, minuteIndex: number) =>
     request<{ session_id: string; minute_index: number; charged_paise: number; balance_paise: number; continue: boolean }>(
       `/v1/ai/${sessionId}/tick`,

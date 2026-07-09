@@ -24,8 +24,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   android: {
     package: 'com.hearmeout.app',
     // versionCode is managed locally (eas.json appVersionSource=local). Bump on
-    // every Play upload; 4 was the last cloud build, so this AAB is 5.
-    versionCode: 5,
+    // every Play upload; 5 was the prior AAB, so this social-auth build is 6.
+    versionCode: 6,
     // On EAS builds this resolves to the GOOGLE_SERVICES_JSON file secret (kept out
     // of git); locally it falls back to the on-disk file for dev.
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
@@ -49,9 +49,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   ios: {
     bundleIdentifier: 'me.hearmeout.app',
-    // TestFlight already has build 1 (the earlier cloud build); bump so this
-    // upload isn't rejected as a duplicate. Increment on each iOS upload.
-    buildNumber: '2',
+    // Increment on each iOS upload (TestFlight rejects duplicates). Build 2 was
+    // the prior upload; this social-auth build is 3.
+    buildNumber: '3',
     supportsTablet: false,
     infoPlist: {
       // Uses only standard/exempt encryption (HTTPS); auto-answers App Store
@@ -67,12 +67,24 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
     entitlements: {
       'aps-environment': 'production',
+      // Required for Sign in with Apple (App Store Guideline 4.8 when offering
+      // Google sign-in). The capability is enabled on the App ID in the portal.
+      'com.apple.developer.applesignin': ['Default'],
     },
+    usesAppleSignIn: true,
   },
   plugins: [
     'expo-router',
     'expo-dev-client',
     'expo-secure-store',
+    'expo-apple-authentication',
+    // Google Sign-In native module. iOS needs the reversed client id as a URL
+    // scheme; supplied via env so the professor's (temporary) client can be
+    // swapped for HearMeOut's own without a code change.
+    [
+      '@react-native-google-signin/google-signin',
+      { iosUrlScheme: process.env.EXPO_PUBLIC_GOOGLE_IOS_URL_SCHEME ?? 'com.googleusercontent.apps.placeholder' },
+    ],
     [
       'expo-notifications',
       {

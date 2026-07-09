@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { appAlert } from '@/components/AppAlert';
 import { BreathingOrb } from '@/components/BreathingOrb';
 import { Button } from '@/components/Button';
@@ -14,6 +14,14 @@ import { colors, font, radius, spacing } from '@/theme';
 
 const rupees = (paise: number) => `₹${(paise / 100).toFixed(0)}`;
 
+type PersonaId = 'ava' | 'arjun';
+// The two companions the seeker can choose. Both console + remember past talks;
+// they differ in voice and texture. Kept in sync with the agent (companion.py).
+const COMPANIONS: { id: PersonaId; name: string; blurb: string }[] = [
+  { id: 'ava', name: 'Ava', blurb: 'Warm and gentle. Like a caring older sister who has all the time for you.' },
+  { id: 'arjun', name: 'Arjun', blurb: 'Calm and grounded. A steady, dependable friend who makes you feel safe.' },
+];
+
 // AI companion session: the seeker "calls" the AI on the same call infra. A
 // persistent banner discloses it's an AI; a live meter shows the running cost
 // and the client ticks the backend each minute (which winds the call down when
@@ -26,14 +34,18 @@ export default function AISessionScreen() {
   const [minutes, setMinutes] = useState(0);
   const [spent, setSpent] = useState(0);
   const [status, setStatus] = useState<'connecting' | 'live' | 'ended'>('connecting');
+  // Chosen companion. Null = show the chooser first (don't auto-start).
+  const [persona, setPersona] = useState<PersonaId | null>(null);
   const minuteRef = useRef(0);
 
   // Start the AI session + join the LiveKit room (the agent is the AI participant).
+  // Waits until the user has chosen a companion.
   useEffect(() => {
+    if (!persona) return;
     let active = true;
     (async () => {
       try {
-        const s = await api.aiStart();
+        const s = await api.aiStart(persona);
         if (!active) return;
         setSessionId(s.session_id);
         setRatePerMin(s.rate_paise_per_min);
@@ -64,7 +76,7 @@ export default function AISessionScreen() {
     return () => {
       active = false;
     };
-  }, [router]);
+  }, [router, persona]);
 
   // Per-minute meter: tick the backend; wind down on insufficient balance.
   useEffect(() => {
@@ -100,6 +112,37 @@ export default function AISessionScreen() {
     if (msg) appAlert('Session ended', msg);
     router.replace('/(app)/home');
   };
+
+  // Companion chooser: shown before the session starts.
+  if (!persona) {
+    return (
+      <Screen gradient>
+        <QuickExit />
+        <View style={styles.center}>
+          <BreathingOrb />
+          <Txt variant="heading" style={styles.title}>
+            Who would you like to talk to?
+          </Txt>
+          <Txt variant="muted" style={styles.sub}>
+            Both are AI companions here to listen, any time. Pick who feels right.
+          </Txt>
+          <View style={styles.chooser}>
+            {COMPANIONS.map((c) => (
+              <Pressable key={c.id} style={styles.companion} onPress={() => setPersona(c.id)}>
+                <Txt variant="heading">{c.name}</Txt>
+                <Txt variant="muted" style={styles.companionBlurb}>
+                  {c.blurb}
+                </Txt>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+        <View style={styles.actions}>
+          <Button label="Back" variant="ghost" onPress={() => router.back()} />
+        </View>
+      </Screen>
+    );
+  }
 
   return (
     <Screen gradient>
@@ -155,4 +198,14 @@ const styles = StyleSheet.create({
   },
   meterValue: { fontWeight: '800', fontSize: font.body },
   actions: { gap: spacing.sm, paddingBottom: spacing.lg },
+  chooser: { alignSelf: 'stretch', gap: spacing.md, marginTop: spacing.xl },
+  companion: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    gap: spacing.xs,
+  },
+  companionBlurb: { lineHeight: 20 },
 });

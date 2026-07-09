@@ -29,7 +29,8 @@
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://api.hearmeout.me",
-        "EXPO_PUBLIC_CENTRIFUGO_URL": "wss://api.hearmeout.me/connection/websocket"
+        "EXPO_PUBLIC_CENTRIFUGO_URL": "wss://api.hearmeout.me/connection/websocket",
+        "EXPO_PUBLIC_ALLOW_DEV_LOGIN": "true"
       }
     },
     "production": {
@@ -42,7 +43,8 @@
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://api.hearmeout.me",
-        "EXPO_PUBLIC_CENTRIFUGO_URL": "wss://api.hearmeout.me/connection/websocket"
+        "EXPO_PUBLIC_CENTRIFUGO_URL": "wss://api.hearmeout.me/connection/websocket",
+        "EXPO_PUBLIC_ALLOW_DEV_LOGIN": "true"
       }
     }
   },

@@ -16,7 +16,7 @@ export default function AppLayout() {
   }, [tokens]);
 
   if (hydrated && !tokens) {
-    return <Redirect href="/(auth)/phone" />;
+    return <Redirect href="/(auth)/sign-in" />;
   }
   if (hydrated && tokens && account && !account.onboarded) {
     return <Redirect href="/(onboard)/wizard" />;

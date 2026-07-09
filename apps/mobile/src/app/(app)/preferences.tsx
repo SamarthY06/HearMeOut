@@ -83,7 +83,7 @@ export default function PreferencesScreen() {
                     try {
                       await api.deleteAccount();
                       await logout();
-                      router.replace('/(auth)/phone');
+                      router.replace('/(auth)/sign-in');
                     } catch (e) {
                       appAlert('Could not delete account', e instanceof Error ? e.message : 'Try again');
                     } finally {

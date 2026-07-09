@@ -99,6 +99,19 @@ services:
       AI_ENABLED: ${AI_ENABLED:-false}
       AI_RATE_PAISE_PER_MIN: ${AI_RATE_PAISE_PER_MIN:-1500}
       AI_MODEL: ${AI_MODEL:-gpt-4o-mini-realtime-preview}
+      # Shared bearer the agent uses for its context/memory calls back to us.
+      AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-}
+
+      # Social sign-in (identity) + phone validation + welcome email.
+      GOOGLE_WEB_CLIENT_ID: ${GOOGLE_WEB_CLIENT_ID:-}
+      APPLE_BUNDLE_ID: ${APPLE_BUNDLE_ID:-me.hearmeout.app}
+      PHONE_REGION: ${PHONE_REGION:-IN}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-HearMeOut <hello@hearmeout.me>}
+      # Demo-wallet seeding by provider email (QA). Empty for public launch.
+      TEST_EMAILS: ${TEST_EMAILS:-}
+      # Email-only login backdoor for demos/QA. MUST be off for public launch.
+      DEV_LOGIN_ENABLED: ${DEV_LOGIN_ENABLED:-false}
 
       # SMS OTP (MSG91). Empty -> mock sender (dev only; set for real OTPs).
       SMS_PROVIDER: ${SMS_PROVIDER:-}
@@ -186,9 +199,36 @@ services:
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
       OPENAI_API_KEY: ${OPENAI_API_KEY}
       AI_MODEL: ${AI_MODEL:-gpt-4o-mini-realtime-preview}
+      AI_SUMMARY_MODEL: ${AI_SUMMARY_MODEL:-gpt-4o-mini}
+      # Backend access for persona + cross-session memory (in-network URL).
+      HMO_API_URL: http://server:8080
+      AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-}
     command: ["python", "companion.py", "start"]
     depends_on:
       - server
+
+  # Re-engagement notification microservice: a few warm pushes a day at random
+  # times to every device ("You're not alone…"). Its own process (a Postgres slot
+  # claim makes it safe to scale). Shares the server image; runs the notifier bin.
+  notifier:
+    build:
+      context: ..
+      dockerfile: services/server/Dockerfile
+    restart: unless-stopped
+    entrypoint: ["/app/notifier"]
+    environment:
+      ENV: prod
+      TZ: Asia/Kolkata
+      DATABASE_URL: postgres://hmo:${POSTGRES_PASSWORD}@postgres:5432/hearmeout?sslmode=disable
+      FCM_CREDENTIALS_FILE: ${FCM_CREDENTIALS_FILE:-}
+      FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
+      NOTIFY_PER_DAY: ${NOTIFY_PER_DAY:-3}
+      NOTIFY_START_HOUR: ${NOTIFY_START_HOUR:-10}
+      NOTIFY_END_HOUR: ${NOTIFY_END_HOUR:-21}
+    volumes:
+      - ./secrets:/secrets:ro
+    depends_on:
+      postgres: { condition: service_healthy }
 
   # Self-hosted LLM — only started with `--profile llm` (needs an 8GB+ VM).
   # The default 4GB deploy uses OpenAI moderation and skips this.
