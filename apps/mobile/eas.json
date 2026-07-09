@@ -14,9 +14,11 @@
         "simulator": true
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "http://10.0.2.2:8080",
-        "EXPO_PUBLIC_CENTRIFUGO_URL": "ws://10.0.2.2:8000/connection/websocket"
-      }
+        "EXPO_PUBLIC_API_URL": "https://api.hearmeout.me",
+        "EXPO_PUBLIC_CENTRIFUGO_URL": "wss://api.hearmeout.me/connection/websocket",
+        "EXPO_PUBLIC_ALLOW_DEV_LOGIN": "true"
+      },
+      "channel": "preview"
     },
     "preview": {
       "distribution": "internal",

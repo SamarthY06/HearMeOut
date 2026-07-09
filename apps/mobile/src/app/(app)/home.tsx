@@ -4,6 +4,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import { useCallback, useEffect, useState } from "react";
 import {
   AppState,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -32,7 +33,9 @@ import {
 } from "@/lib/types";
 import { useAuth } from "@/store/auth";
 import { useExitConfirm } from "@/lib/useExitConfirm";
-import { colors, font, radius, spacing } from "@/theme";
+import { colors, elevation, font, radius, spacing } from "@/theme";
+
+const HERO = require("../../../assets/art/hero.png");
 
 // Gender preference options for the seeker intake. "Anyone" is the default so
 // matching stays unbiased; picking a specific option becomes a hard filter.
@@ -163,25 +166,29 @@ function SeekerPane() {
   return (
     <>
       <View style={styles.body}>
-        <Txt style={styles.bigTitle}>{t("home.feeling")}</Txt>
-        <Txt variant="muted" style={styles.lead}>
-          {t("home.lead")}
-        </Txt>
+        <View style={styles.heroCard}>
+          <Image source={HERO} style={styles.heroImg} />
+          <View style={styles.heroBody}>
+            <Txt style={styles.heroTitle}>{t("home.feeling")}</Txt>
+            <Txt variant="muted" style={styles.heroLead}>
+              {t("home.lead")}
+            </Txt>
+            <Button label={t("home.quickChat")} onPress={() => setIntakeMode("chat")} />
+          </View>
+        </View>
 
-        <View style={styles.actions}>
-          <Button
-            label={t("home.quickChat")}
-            onPress={() => setIntakeMode("chat")}
-          />
+        <View style={styles.actionRow}>
           <Button
             label={t("home.quickCall")}
             variant="secondary"
             onPress={() => setIntakeMode("call")}
+            style={styles.rowBtn}
           />
           <Button
             label={t("home.browse")}
             variant="ghost"
             onPress={() => router.push("/(app)/browse")}
+            style={styles.rowBtn}
           />
         </View>
       </View>
@@ -786,6 +793,28 @@ const styles = StyleSheet.create({
   body: { flex: 1, justifyContent: "center", gap: spacing.md },
   lead: { lineHeight: 22 },
   actions: { gap: spacing.md, marginTop: spacing.lg },
+  // Home hero card (matches the redesign frame): cozy illustration on top, the
+  // greeting + primary "Quick chat" CTA inside a white rounded card.
+  heroCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: colors.borderSoft,
+    overflow: "hidden",
+    ...elevation.md,
+  },
+  heroImg: { width: "100%", height: 150, resizeMode: "cover" },
+  heroBody: { padding: spacing.lg, gap: spacing.sm },
+  heroTitle: {
+    fontSize: 24,
+    lineHeight: 30,
+    fontWeight: "800",
+    color: colors.text,
+    fontFamily: "PlusJakartaSans_800ExtraBold",
+  },
+  heroLead: { lineHeight: 21, marginBottom: spacing.xs },
+  actionRow: { flexDirection: "row", gap: spacing.md, marginTop: spacing.md },
+  rowBtn: { flex: 1 },
   toggleRow: {
     flexDirection: "row",
     justifyContent: "space-between",

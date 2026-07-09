@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { appAlert } from '@/components/AppAlert';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
@@ -84,13 +85,19 @@ export default function WalletScreen() {
         <Button label="Back" variant="ghost" onPress={() => router.back()} />
       </View>
 
-      <View style={styles.balanceCard}>
+      <LinearGradient
+        colors={['#E4F3ED', '#FCEBC8']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.balanceCard}
+      >
         <Txt variant="muted">Balance</Txt>
         <Txt style={styles.balance}>₹{balance == null ? '…' : (balance / 100).toFixed(0)}</Txt>
         <Txt variant="muted" style={styles.note}>
-          Each 30-minute session is ₹50, it goes straight to your listener.
+          Add a little whenever you're ready. Each 30-minute session is ₹50, it goes straight to
+          your listener.
         </Txt>
-      </View>
+      </LinearGradient>
 
       <Txt variant="heading" style={styles.addTitle}>
         Add money
@@ -122,17 +129,15 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
   },
   balanceCard: {
-    backgroundColor: colors.surface,
     borderRadius: radius.xl,
     padding: spacing.xl,
-    borderWidth: 1,
-    borderColor: colors.borderSoft,
     marginTop: spacing.md,
+    alignItems: 'center',
     ...elevation.md,
   },
   balance: { ...typography.display, color: colors.primary, marginTop: spacing.xs },
-  note: { marginTop: spacing.sm, lineHeight: 20 },
-  addTitle: { marginTop: spacing.xl, marginBottom: spacing.md },
+  note: { marginTop: spacing.sm, lineHeight: 20, textAlign: 'center' },
+  addTitle: { marginTop: spacing.lg, marginBottom: spacing.md },
   actions: { gap: spacing.sm },
   devNote: { textAlign: 'center', marginTop: spacing.lg },
 });
