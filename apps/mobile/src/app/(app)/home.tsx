@@ -638,10 +638,18 @@ function ListenerAvailable() {
       await api.setAvailability(value);
       setOnline(value);
     } catch (e) {
-      appAlert(
-        "Could not update",
-        e instanceof Error ? e.message : "Try again",
-      );
+      // Verification gate: show a friendly, status-specific title instead of the
+      // generic "Could not update" so a listener awaiting review isn't confused.
+      if (e instanceof ApiRequestError && e.code === "verification_pending") {
+        appAlert("Verification under review", e.message);
+      } else if (
+        e instanceof ApiRequestError &&
+        (e.code === "verification_required" || e.code === "verification_rejected")
+      ) {
+        appAlert("Verify to go online", e.message);
+      } else {
+        appAlert("Could not update", e instanceof Error ? e.message : "Try again");
+      }
     } finally {
       setBusy(false);
     }

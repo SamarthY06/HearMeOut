@@ -154,7 +154,7 @@ func main() {
 	if selfieStore != nil {
 		verificationStore = selfieStore
 	}
-	verificationHandler := verification.NewHandler(verificationRepo, verificationStore, authMW, cfg.Env != "prod")
+	verificationHandler := verification.NewHandler(verificationRepo, verificationStore, authMW, cfg.Env != "prod" || cfg.ListenerAutoVerify)
 
 	emailSvc := verification.NewEmailService(pool.Pool, rdb.Client, logger, verification.MockEmailSender{Log: logger}, cfg.Env != "prod", cfg.MasterOTP)
 	emailHandler := verification.NewEmailHandler(emailSvc, authMW)

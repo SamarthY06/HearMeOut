@@ -55,6 +55,7 @@ type Config struct {
 	AppleBundleID     string // app bundle id; the Sign in with Apple token audience
 	PhoneRegion       string // default region for phone parsing (e.g. "IN")
 	DevLoginEnabled   bool   // email-only login backdoor for demos/QA; MUST be off for public launch
+	ListenerAutoVerify bool  // auto-approve listener identity submissions (QA); MUST be off for public launch
 
 	// Welcome email (Resend). Empty API key => mock/log mailer.
 	ResendAPIKey string
@@ -148,6 +149,7 @@ func Load() (*Config, error) {
 		AppleBundleID:       getEnv("APPLE_BUNDLE_ID", "me.hearmeout.app"),
 		PhoneRegion:         getEnv("PHONE_REGION", "IN"),
 		DevLoginEnabled:     getEnv("DEV_LOGIN_ENABLED", "false") == "true",
+		ListenerAutoVerify:  getEnv("LISTENER_AUTO_VERIFY", "false") == "true",
 		ResendAPIKey:        getEnv("RESEND_API_KEY", ""),
 		EmailFrom:           getEnv("EMAIL_FROM", "HearMeOut <hello@hearmeout.me>"),
 		RazorpayKeyID:       getEnv("RAZORPAY_KEY_ID", ""),

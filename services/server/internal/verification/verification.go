@@ -228,7 +228,20 @@ func RequireVerified(repo *Repo) func(http.Handler) http.Handler {
 				return
 			}
 			if s != "verified" {
-				writeErr(w, http.StatusForbidden, "verification_required", "complete identity verification to continue")
+				// Distinguish "submitted, awaiting review" from "not submitted / rejected"
+				// so the client can show the right message instead of implying the user
+				// never verified.
+				switch s {
+				case "pending":
+					writeErr(w, http.StatusForbidden, "verification_pending",
+						"Your verification is under review. We'll let you know the moment it's approved.")
+				case "rejected":
+					writeErr(w, http.StatusForbidden, "verification_rejected",
+						"Your verification wasn't approved. Please record your video again.")
+				default:
+					writeErr(w, http.StatusForbidden, "verification_required",
+						"Record your verification video to go online as a listener.")
+				}
 				return
 			}
 			next.ServeHTTP(w, r)
