@@ -10,12 +10,17 @@ import { Screen } from '@/components/Screen';
 import { Txt } from '@/components/Text';
 import { api } from '@/lib/api';
 import { config } from '@/lib/config';
-import { colors, elevation, radius, spacing, typography } from '@/theme';
+import { useT } from '@/lib/i18n';
+import { radius, spacing, typography } from '@/theme';
+import { useTheme, useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 const AMOUNTS = [5000, 10000, 20000]; // paise → ₹50 / ₹100 / ₹200
 
 export default function WalletScreen() {
   const router = useRouter();
+  const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
+  const { gradients } = useTheme();
   // When sent here from the AI companion (insufficient balance), bounce back to
   // the AI session once they've topped up.
   const { returnTo } = useLocalSearchParams<{ returnTo?: string }>();
@@ -71,7 +76,7 @@ export default function WalletScreen() {
         setBalance(w.balance_paise);
         maybeReturn(w.balance_paise);
       } catch {
-        appAlert('Could not add money', e instanceof Error ? e.message : 'Try again');
+        appAlert(t('wallet.couldNotAdd'), e instanceof Error ? e.message : t('common.retry'));
       }
     } finally {
       setPending(null);
@@ -81,32 +86,31 @@ export default function WalletScreen() {
   return (
     <Screen gradient>
       <View style={styles.header}>
-        <Txt variant="heading">Wallet</Txt>
-        <Button label="Back" variant="ghost" onPress={() => router.back()} />
+        <Txt variant="heading">{t('wallet.title')}</Txt>
+        <Button label={t('common.back')} variant="ghost" onPress={() => router.back()} />
       </View>
 
       <LinearGradient
-        colors={['#E4F3ED', '#FCEBC8']}
+        colors={gradients.card}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={styles.balanceCard}
       >
-        <Txt variant="muted">Balance</Txt>
+        <Txt variant="muted">{t('wallet.balance')}</Txt>
         <Txt style={styles.balance}>₹{balance == null ? '…' : (balance / 100).toFixed(0)}</Txt>
         <Txt variant="muted" style={styles.note}>
-          Add a little whenever you're ready. Each 30-minute session is ₹50, it goes straight to
-          your listener.
+          {t('wallet.note')}
         </Txt>
       </LinearGradient>
 
       <Txt variant="heading" style={styles.addTitle}>
-        Add money
+        {t('wallet.addMoney')}
       </Txt>
       <View style={styles.actions}>
         {AMOUNTS.map((a) => (
           <Button
             key={a}
-            label={`Add ₹${a / 100}`}
+            label={t('wallet.add', { amount: a / 100 })}
             onPress={() => topup(a)}
             loading={pending === a}
             disabled={pending !== null && pending !== a}
@@ -115,13 +119,13 @@ export default function WalletScreen() {
       </View>
 
       <Txt variant="muted" style={styles.devNote}>
-        Secure UPI / card payment via Razorpay.
+        {t('wallet.razorpay')}
       </Txt>
     </Screen>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -133,9 +137,9 @@ const styles = StyleSheet.create({
     padding: spacing.xl,
     marginTop: spacing.md,
     alignItems: 'center',
-    ...elevation.md,
+    ...t.elevation.md,
   },
-  balance: { ...typography.display, color: colors.primary, marginTop: spacing.xs },
+  balance: { ...typography.display, color: t.colors.primary, marginTop: spacing.xs },
   note: { marginTop: spacing.sm, lineHeight: 20, textAlign: 'center' },
   addTitle: { marginTop: spacing.lg, marginBottom: spacing.md },
   actions: { gap: spacing.sm },

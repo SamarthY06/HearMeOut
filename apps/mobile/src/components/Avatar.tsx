@@ -1,6 +1,7 @@
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { avatarSource } from '@/lib/avatars';
-import { colors, radius } from '@/theme';
+import { radius } from '@/theme';
+import { useTheme } from '@/theme/ThemeProvider';
 
 interface Props {
   name: string;
@@ -22,6 +23,7 @@ function colorFor(name: string): string {
 /** Circular avatar: a chosen illustrated character / uploaded photo, else a
  *  warm gradient initial derived from the pseudonym. */
 export function Avatar({ name, size = 48, avatar }: Props) {
+  const { colors } = useTheme();
   const src = avatarSource(avatar);
   if (src) {
     return (

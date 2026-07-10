@@ -116,10 +116,23 @@ PERSONAS = {
 }
 
 
-def build_instructions(persona: str, memory: str) -> str:
-    """Compose the system prompt: persona + (optional) what we remember."""
+# When the user picks Hindi in the app we pin the companion to Hindi so the whole
+# experience (UI + bot) is Hindi. In English mode we leave the default behaviour,
+# which already matches the user in English or Hinglish.
+_HINDI_DIRECTIVE = (
+    "\n\nLANGUAGE\n- The person has chosen Hindi for the app. Speak to them in warm, "
+    "natural, conversational Hindi (Devanagari), the way a caring friend in India would. "
+    "You may keep common English words that Hindi speakers use naturally (Hinglish), but "
+    "lead in Hindi. Do not switch to full English unless they clearly ask you to."
+)
+
+
+def build_instructions(persona: str, memory: str, language: str = "") -> str:
+    """Compose the system prompt: persona + language pin + (optional) what we remember."""
     p = PERSONAS.get(persona, PERSONAS["ava"])
     instr = p["prompt"]
+    if language == "hi":
+        instr += _HINDI_DIRECTIVE
     if memory.strip():
         instr += (
             "\n\nWHAT YOU REMEMBER ABOUT THEM (from past conversations, most recent first)\n"
@@ -134,11 +147,11 @@ def build_instructions(persona: str, memory: str) -> str:
 
 # --- Backend memory calls -------------------------------------------------
 
-async def fetch_context(room: str) -> tuple[str, str]:
-    """Return (persona, memory) for this room from the backend. Falls back to
-    the default persona + no memory on any error."""
+async def fetch_context(room: str) -> tuple[str, str, str]:
+    """Return (persona, memory, language) for this room from the backend. Falls
+    back to the default persona + no memory + no language pin on any error."""
     if not AGENT_TOKEN:
-        return "ava", ""
+        return "ava", "", ""
     try:
         async with httpx.AsyncClient(timeout=8) as client:
             r = await client.get(
@@ -148,10 +161,14 @@ async def fetch_context(room: str) -> tuple[str, str]:
             )
             r.raise_for_status()
             data = r.json()
-            return data.get("persona") or "ava", data.get("memory") or ""
+            return (
+                data.get("persona") or "ava",
+                data.get("memory") or "",
+                data.get("language") or "",
+            )
     except Exception as e:  # noqa: BLE001 — memory is best-effort
         log.warning("fetch_context failed: %s", e)
-        return "ava", ""
+        return "ava", "", ""
 
 
 async def store_memory(room: str, summary: str) -> None:
@@ -231,11 +248,11 @@ async def entrypoint(ctx: JobContext) -> None:
     room = ctx.room.name
     log.info("AI companion joining room %s", room)
 
-    persona, memory = await fetch_context(room)
+    persona, memory, language = await fetch_context(room)
     cfg = PERSONAS.get(persona, PERSONAS["ava"])
-    instructions = build_instructions(persona, memory)
+    instructions = build_instructions(persona, memory, language)
     remembered = bool(memory.strip())
-    log.info("persona=%s remembered=%s", persona, remembered)
+    log.info("persona=%s remembered=%s language=%s", persona, remembered, language or "auto")
 
     max_session_sec = float(os.getenv("AI_MAX_SESSION_SEC", "3600"))
 
@@ -263,6 +280,8 @@ async def entrypoint(ctx: JobContext) -> None:
             f"Warmly greet them as {cfg['name']}, briefly say you're an AI companion here to "
             "listen any time, and ask how they're feeling right now."
         )
+    if language == "hi":
+        greet += " Speak in warm, natural Hindi."
     await session.generate_reply(instructions=greet)
 
     # On room close, summarise + persist for next time (best-effort).

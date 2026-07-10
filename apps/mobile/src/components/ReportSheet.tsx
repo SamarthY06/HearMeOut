@@ -2,27 +2,33 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { appAlert } from '@/components/AppAlert';
 import { api, ApiRequestError } from '@/lib/api';
-import { colors, font, radius, spacing } from '@/theme';
+import { useT } from '@/lib/i18n';
+import { font, radius, spacing } from '@/theme';
+import { useTheme, useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 import { Button } from './Button';
 import { Chip } from './Chip';
 import { Txt } from './Text';
 import { Icon } from './Icon';
 import { TextField } from './TextField';
 
-// Report reasons mirror the server's accepted values (internal/reports).
-const REASONS: { value: string; label: string }[] = [
-  { value: 'harassment', label: 'Harassment' },
-  { value: 'inappropriate', label: 'Inappropriate / sexual' },
-  { value: 'uncomfortable', label: 'Made me uncomfortable' },
-  { value: 'spam', label: 'Spam / ads' },
-  { value: 'money_or_contact', label: 'Asked for money / contact' },
-  { value: 'safety', label: 'Safety concern' },
-  { value: 'other', label: 'Other' },
+// Report reasons mirror the server's accepted values (internal/reports). The
+// value sent to the backend stays fixed; only the visible label is localized.
+const REASONS: { value: string; labelKey: string }[] = [
+  { value: 'harassment', labelKey: 'report.reasonHarassment' },
+  { value: 'inappropriate', labelKey: 'report.reasonInappropriate' },
+  { value: 'uncomfortable', labelKey: 'report.reasonUncomfortable' },
+  { value: 'spam', labelKey: 'report.reasonSpam' },
+  { value: 'money_or_contact', labelKey: 'report.reasonMoney' },
+  { value: 'safety', labelKey: 'report.reasonSafety' },
+  { value: 'other', labelKey: 'report.reasonOther' },
 ];
 
 // ReportSheet lets a participant report the other person in a session, with an
 // optional block. Shown from the in-session header (⋮) and post-session.
 export function ReportSheet({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
+  const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
+  const { colors } = useTheme();
   const [reason, setReason] = useState<string | null>(null);
   const [details, setDetails] = useState('');
   const [block, setBlock] = useState(true);
@@ -30,16 +36,16 @@ export function ReportSheet({ sessionId, onClose }: { sessionId: string; onClose
 
   const submit = async () => {
     if (!reason) {
-      appAlert('Pick a reason', 'Let us know what happened.');
+      appAlert(t('report.pickReason'), t('report.pickReasonBody'));
       return;
     }
     setBusy(true);
     try {
       const res = await api.report({ session_id: sessionId, reason, details: details.trim() || undefined, block });
-      appAlert('Thank you', res.message ?? 'Our team will review this.');
+      appAlert(t('report.thanksTitle'), res.message ?? t('report.thanksBody'));
       onClose();
     } catch (e) {
-      appAlert('Could not report', e instanceof ApiRequestError ? e.message : 'Please try again.');
+      appAlert(t('report.couldNotReport'), e instanceof ApiRequestError ? e.message : t('auth.tryAgain'));
     } finally {
       setBusy(false);
     }
@@ -48,20 +54,20 @@ export function ReportSheet({ sessionId, onClose }: { sessionId: string; onClose
   return (
     <View style={styles.overlay}>
       <View style={styles.sheet}>
-        <Txt variant="heading">Report this person</Txt>
+        <Txt variant="heading">{t('report.title')}</Txt>
         <Txt variant="muted" style={styles.lead}>
-          You&apos;re anonymous. This won&apos;t be shown to them.
+          {t('report.lead')}
         </Txt>
         <View style={styles.chips}>
           {REASONS.map((r) => (
-            <Chip key={r.value} label={r.label} selected={reason === r.value} onPress={() => setReason(r.value)} />
+            <Chip key={r.value} label={t(r.labelKey)} selected={reason === r.value} onPress={() => setReason(r.value)} />
           ))}
         </View>
         <TextField
           label=""
           value={details}
           onChangeText={setDetails}
-          placeholder="Anything else we should know? (optional)"
+          placeholder={t('report.detailsPlaceholder')}
           maxLength={1000}
           multiline
         />
@@ -69,18 +75,18 @@ export function ReportSheet({ sessionId, onClose }: { sessionId: string; onClose
           <View style={[styles.check, block && styles.checkOn]}>
             {block && <Icon name="checkmark" size={16} color={colors.bg} />}
           </View>
-          <Txt>Also block them (you won&apos;t be matched again)</Txt>
+          <Txt>{t('report.alsoBlock')}</Txt>
         </Pressable>
         <View style={styles.actions}>
-          <Button label="Submit report" onPress={submit} loading={busy} />
-          <Button label="Cancel" variant="ghost" onPress={onClose} />
+          <Button label={t('report.submit')} onPress={submit} loading={busy} />
+          <Button label={t('common.cancel')} variant="ghost" onPress={onClose} />
         </View>
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   overlay: {
     position: 'absolute',
     top: 0,
@@ -91,7 +97,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: colors.surface,
+    backgroundColor: t.colors.surface,
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
     padding: spacing.lg,
@@ -105,11 +111,11 @@ const styles = StyleSheet.create({
     height: 24,
     borderRadius: radius.sm,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: t.colors.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  checkOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  checkMark: { color: colors.bg, fontSize: font.small },
+  checkOn: { backgroundColor: t.colors.primary, borderColor: t.colors.primary },
+  checkMark: { color: t.colors.bg, fontSize: font.small },
   actions: { gap: spacing.sm, marginTop: spacing.sm },
 });

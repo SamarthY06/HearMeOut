@@ -76,7 +76,7 @@ func (s *Service) RatePerMin() int64 { return s.ratePerMin }
 // Start opens an AI session for a seeker. It requires at least one minute of
 // balance up front (so we never start a call the user can't afford a moment of).
 // Crisis routing is the caller's responsibility — never call Start for a crisis.
-func (s *Service) Start(ctx context.Context, seekerID uuid.UUID, persona string) (uuid.UUID, error) {
+func (s *Service) Start(ctx context.Context, seekerID uuid.UUID, persona, language string) (uuid.UUID, error) {
 	if !s.Enabled() {
 		return uuid.Nil, ErrDisabled
 	}
@@ -87,10 +87,14 @@ func (s *Service) Start(ctx context.Context, seekerID uuid.UUID, persona string)
 	if bal < s.ratePerMin {
 		return uuid.Nil, ErrInsufficient
 	}
-	// Persist the chosen companion (best-effort; a missing/invalid value keeps the
-	// prior choice). The agent reads it back via the internal context endpoint.
+	// Persist the chosen companion + language (best-effort; a missing/invalid value
+	// keeps the prior choice). The agent reads them back via the internal context
+	// endpoint so it can embody the persona and speak the selected language.
 	if s.memory != nil && persona != "" {
 		_ = s.memory.SetPersona(ctx, seekerID, persona)
+	}
+	if s.memory != nil && language != "" {
+		_ = s.memory.SetLanguage(ctx, seekerID, language)
 	}
 	sessionID, err := s.sessions.CreateAISession(ctx, seekerID)
 	if err != nil {

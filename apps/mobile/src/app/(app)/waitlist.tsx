@@ -6,10 +6,14 @@ import { BreathingOrb } from '@/components/BreathingOrb';
 import { Screen } from '@/components/Screen';
 import { Txt } from '@/components/Text';
 import { api } from '@/lib/api';
-import { colors, spacing, typography } from '@/theme';
+import { useT } from '@/lib/i18n';
+import { spacing, typography } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 export default function WaitlistScreen() {
   const router = useRouter();
+  const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   const [position, setPosition] = useState<number | null>(null);
   const [admitted, setAdmitted] = useState(false);
 
@@ -39,26 +43,25 @@ export default function WaitlistScreen() {
         <BreathingOrb size={130} />
         {admitted ? (
           <>
-            <Txt style={styles.title}>You&apos;re in</Txt>
+            <Txt style={styles.title}>{t('wait.inTitle')}</Txt>
             <Txt variant="muted" style={styles.lead}>
-              Thanks for waiting. You can start a session now.
+              {t('wait.inLead')}
             </Txt>
-            <Button label="Enter Hear Me Out" onPress={() => router.replace('/(app)/home')} />
+            <Button label={t('wait.enter')} onPress={() => router.replace('/(app)/home')} />
           </>
         ) : (
           <>
-            <Txt variant="muted">You&apos;re on the waitlist</Txt>
+            <Txt variant="muted">{t('wait.onList')}</Txt>
             <Txt style={styles.position}>#{position ?? '…'}</Txt>
             <Txt variant="muted" style={styles.lead}>
-              We open seats in small batches so every seeker gets a kind listener quickly. We&apos;ll
-              let you in soon.
+              {t('wait.onListLead')}
             </Txt>
             <View style={styles.actions}>
               <Button
-                label="Skip the line, become a listener"
+                label={t('wait.skipLine')}
                 onPress={() => router.replace('/(app)/home')}
               />
-              <Button label="Back" variant="ghost" onPress={() => router.replace('/(app)/home')} />
+              <Button label={t('common.back')} variant="ghost" onPress={() => router.replace('/(app)/home')} />
             </View>
           </>
         )}
@@ -67,10 +70,10 @@ export default function WaitlistScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
-  title: { ...typography.display, color: colors.text, marginTop: spacing.lg },
-  position: { ...typography.display, fontSize: 56, lineHeight: 64, color: colors.primary },
+  title: { ...typography.display, color: t.colors.text, marginTop: spacing.lg },
+  position: { ...typography.display, fontSize: 56, lineHeight: 64, color: t.colors.primary },
   lead: { textAlign: 'center', lineHeight: 22, paddingHorizontal: spacing.lg },
   actions: { alignSelf: 'stretch', gap: spacing.sm, marginTop: spacing.lg },
 });

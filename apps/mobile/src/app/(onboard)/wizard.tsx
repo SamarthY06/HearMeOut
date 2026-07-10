@@ -13,11 +13,13 @@ import { TextField } from '@/components/TextField';
 import { Txt } from '@/components/Text';
 import { ApiRequestError, api } from '@/lib/api';
 import { AVATARS } from '@/lib/avatars';
+import { tGender, tLanguage, tPrompt, tTopic, useT } from '@/lib/i18n';
 import { GENDERS, LANGUAGES, PROMPT_QUESTIONS, TOPICS } from '@/lib/options';
 import { isPlausiblePhone, normalizePhone } from '@/lib/phone';
 import type { Gender, Prompt } from '@/lib/types';
 import { useAuth } from '@/store/auth';
-import { colors, radius, spacing } from '@/theme';
+import { radius, spacing } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 const STEPS = 6;
 // Three prompts are offered during onboarding; users may answer any of them.
@@ -28,6 +30,8 @@ function toggle(list: string[], item: string): string[] {
 }
 
 export default function OnboardWizard() {
+  const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const account = useAuth((s) => s.account);
   const refreshAccount = useAuth((s) => s.refreshAccount);
@@ -37,7 +41,7 @@ export default function OnboardWizard() {
   const uploadAvatar = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      appAlert('Photos needed', 'Allow photo access to upload an avatar.');
+      appAlert(t('ob.photosNeeded'), t('ob.photosNeededBody'));
       return;
     }
     const res = await ImagePicker.launchImageLibraryAsync({
@@ -90,13 +94,13 @@ export default function OnboardWizard() {
         await api.submitPhone(normalizePhone(phone));
       } catch (e) {
         setSaving(false);
-        appAlert('Check your number', e instanceof ApiRequestError ? e.message : 'Enter a valid phone number');
+        appAlert(t('ob.checkNumber'), e instanceof ApiRequestError ? e.message : t('ob.checkNumberBody'));
         return;
       }
       await refreshAccount();
       router.replace('/(app)/home');
     } catch (e) {
-      appAlert('Could not finish', e instanceof ApiRequestError ? e.message : 'Please try again');
+      appAlert(t('ob.couldNotFinish'), e instanceof ApiRequestError ? e.message : 'Please try again');
     } finally {
       setSaving(false);
     }
@@ -119,14 +123,14 @@ export default function OnboardWizard() {
           <View style={styles.footer}>
             {step > 0 && (
               <Button
-                label="Back"
+                label={t('common.back')}
                 variant="ghost"
                 onPress={() => setStep((s) => s - 1)}
                 style={styles.back}
               />
             )}
             <Button
-              label={step === STEPS - 1 ? 'Finish' : 'Continue'}
+              label={step === STEPS - 1 ? t('common.finish') : t('common.continue')}
               onPress={next}
               loading={saving}
               disabled={!canNext}
@@ -140,10 +144,9 @@ export default function OnboardWizard() {
             <View style={styles.avatarWrap}>
               <Avatar name={name || '?'} size={84} avatar={avatar} />
             </View>
-            <Txt variant="title">Pick your look</Txt>
+            <Txt variant="title">{t('ob.look')}</Txt>
             <Txt variant="muted" style={styles.lead}>
-              Choose a character, or upload your own. No real photo needed, it&apos;s how others see
-              you.
+              {t('ob.lookLead')}
             </Txt>
             <View style={styles.avatarGrid}>
               {AVATARS.map((a) => (
@@ -158,25 +161,25 @@ export default function OnboardWizard() {
               <Pressable onPress={uploadAvatar} style={[styles.avatarCell, styles.avatarUpload]}>
                 <Txt style={styles.avatarUploadPlus}>＋</Txt>
                 <Txt variant="muted" style={styles.avatarUploadTxt}>
-                  Upload
+                  {t('common.upload')}
                 </Txt>
               </Pressable>
             </View>
-            <TextField label="Display name" value={name} onChangeText={setName} maxLength={40} />
+            <TextField label={t('ob.displayName')} value={name} onChangeText={setName} maxLength={40} />
           </View>
         )}
 
         {step === 1 && (
           <View style={styles.step}>
-            <Txt variant="title">How do you identify?</Txt>
+            <Txt variant="title">{t('ob.gender')}</Txt>
             <Txt variant="muted" style={styles.lead}>
-              This helps people find someone they feel comfortable with. You can choose not to say.
+              {t('ob.genderLead')}
             </Txt>
             <View style={styles.chips}>
               {GENDERS.map((g) => (
                 <Chip
                   key={g.value}
-                  label={g.label}
+                  label={tGender(g.value)}
                   selected={gender === g.value}
                   onPress={() => setGender(g.value)}
                 />
@@ -187,15 +190,15 @@ export default function OnboardWizard() {
 
         {step === 2 && (
           <View style={styles.step}>
-            <Txt variant="title">Languages</Txt>
+            <Txt variant="title">{t('ob.languages')}</Txt>
             <Txt variant="muted" style={styles.lead}>
-              Which languages are you comfortable talking in?
+              {t('ob.languagesLead')}
             </Txt>
             <View style={styles.chips}>
               {LANGUAGES.map((l) => (
                 <Chip
                   key={l}
-                  label={l}
+                  label={tLanguage(l)}
                   selected={languages.includes(l)}
                   onPress={() => setLanguages((cur) => toggle(cur, l))}
                 />
@@ -206,17 +209,17 @@ export default function OnboardWizard() {
 
         {step === 3 && (
           <View style={styles.step}>
-            <Txt variant="title">What&apos;s on your mind?</Txt>
+            <Txt variant="title">{t('ob.mind')}</Txt>
             <Txt variant="muted" style={styles.lead}>
-              Pick anything that fits. We use this to connect you with the right person. Optional.
+              {t('ob.mindLead')}
             </Txt>
             <View style={styles.chips}>
-              {TOPICS.map((t) => (
+              {TOPICS.map((topic) => (
                 <Chip
-                  key={t}
-                  label={t}
-                  selected={topics.includes(t)}
-                  onPress={() => setTopics((cur) => toggle(cur, t))}
+                  key={topic}
+                  label={tTopic(topic)}
+                  selected={topics.includes(topic)}
+                  onPress={() => setTopics((cur) => toggle(cur, topic))}
                 />
               ))}
             </View>
@@ -225,26 +228,25 @@ export default function OnboardWizard() {
 
         {step === 4 && (
           <View style={styles.step}>
-            <Txt variant="title">Tell people about you</Txt>
+            <Txt variant="title">{t('ob.about')}</Txt>
             <Txt variant="muted" style={styles.lead}>
-              A few warm words help others feel at ease. This one is required, never share details
-              that identify you.
+              {t('ob.aboutLead')}
             </Txt>
             <TextField
-              label="About me"
+              label={t('ob.aboutMe')}
               value={about}
               onChangeText={setAbout}
-              placeholder="I'm a calm listener who loves quiet mornings..."
+              placeholder={t('ob.aboutPlaceholder')}
               maxLength={600}
               multiline
             />
-            {WIZARD_PROMPTS.map((q) => (
+            {WIZARD_PROMPTS.map((q, index) => (
               <TextField
                 key={q}
-                label={q}
+                label={tPrompt(q, index)}
                 value={answers[q] ?? ''}
-                onChangeText={(t) => setAnswers((cur) => ({ ...cur, [q]: t }))}
-                placeholder="Your answer (optional)"
+                onChangeText={(text) => setAnswers((cur) => ({ ...cur, [q]: text }))}
+                placeholder={t('ob.answerPlaceholder')}
                 maxLength={280}
               />
             ))}
@@ -253,16 +255,15 @@ export default function OnboardWizard() {
 
         {step === 5 && (
           <View style={styles.step}>
-            <Txt variant="title">Your phone number</Txt>
+            <Txt variant="title">{t('ob.phone')}</Txt>
             <Txt variant="muted" style={styles.lead}>
-              We use it only to keep the space genuine and to reach you about your account. It stays
-              private, never shown to other members. You stay anonymous.
+              {t('ob.phoneLead')}
             </Txt>
             <TextField
-              label="Phone number"
+              label={t('ob.phoneLabel')}
               value={phone}
               onChangeText={setPhone}
-              placeholder="+91 98xxxxxxxx"
+              placeholder={t('ob.phonePlaceholder')}
               keyboardType="phone-pad"
             />
           </View>
@@ -272,7 +273,7 @@ export default function OnboardWizard() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   top: { paddingVertical: spacing.md },
   content: { flexGrow: 1, justifyContent: 'center', paddingVertical: spacing.lg },
   step: { gap: spacing.md },
@@ -284,18 +285,18 @@ const styles = StyleSheet.create({
     aspectRatio: 1,
     borderRadius: radius.md,
     overflow: 'hidden',
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: t.colors.surfaceAlt,
     borderWidth: 2,
     borderColor: 'transparent',
   },
-  avatarCellSel: { borderColor: colors.primary },
+  avatarCellSel: { borderColor: t.colors.primary },
   avatarCellImg: { width: '100%', height: '100%' },
   avatarUpload: {
-    backgroundColor: colors.primarySoft,
+    backgroundColor: t.colors.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarUploadPlus: { color: colors.primary, fontSize: 22, fontWeight: '800', lineHeight: 24 },
+  avatarUploadPlus: { color: t.colors.primary, fontSize: 22, fontWeight: '800', lineHeight: 24 },
   avatarUploadTxt: { fontSize: 10 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   footer: { flexDirection: 'row', gap: spacing.md, paddingVertical: spacing.md },

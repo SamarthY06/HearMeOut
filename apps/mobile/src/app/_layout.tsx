@@ -15,8 +15,9 @@ import {
 } from '@expo-google-fonts/plus-jakarta-sans';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold } from '@expo-google-fonts/inter';
 import { AppAlertHost } from '@/components/AppAlert';
+import { hydrateLang } from '@/lib/i18n';
 import { useAuth } from '@/store/auth';
-import { colors } from '@/theme';
+import { hydrateTheme, useTheme } from '@/theme/ThemeProvider';
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -33,6 +34,8 @@ export default function RootLayout() {
 
   useEffect(() => {
     void hydrate();
+    void hydrateLang();
+    void hydrateTheme();
   }, [hydrate]);
 
   useEffect(() => {
@@ -43,6 +46,13 @@ export default function RootLayout() {
 
   if (!fontsLoaded) return null;
 
+  return <ThemedRoot />;
+}
+
+// ThemedRoot reads the active theme so a runtime theme switch re-renders the
+// whole tree from the root down (backgrounds + status bar included).
+function ThemedRoot() {
+  const { colors } = useTheme();
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.bg }}>
       <KeyboardProvider>

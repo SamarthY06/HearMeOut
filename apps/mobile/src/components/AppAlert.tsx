@@ -3,7 +3,8 @@ import { Modal, Pressable, StyleSheet, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { BlurView } from 'expo-blur';
 import { Txt } from './Text';
-import { colors, elevation, fonts, radius, spacing } from '@/theme';
+import { fonts, radius, spacing } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 /**
  * Calm, on-brand replacement for React Native's stock Alert.alert (which renders
@@ -58,6 +59,7 @@ export function appAlert(
 
 /** Host component: mount once near the app root. Renders the active alert. */
 export function AppAlertHost() {
+  const styles = useThemedStyles(makeStyles);
   const [opts, setOpts] = useState<AlertOptions | null>(null);
   const mounted = useRef(true);
 
@@ -129,18 +131,18 @@ export function AppAlertHost() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   overlay: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
   overlayPress: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
   card: {
     width: '100%',
     maxWidth: 380,
-    backgroundColor: colors.surface,
+    backgroundColor: t.colors.surface,
     borderRadius: radius.xl,
     borderWidth: 1,
-    borderColor: colors.borderSoft,
+    borderColor: t.colors.borderSoft,
     padding: spacing.xl,
-    ...elevation.lg,
+    ...t.elevation.lg,
   },
   title: { marginBottom: spacing.sm },
   message: { lineHeight: 22, marginBottom: spacing.lg },
@@ -151,10 +153,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  btnPrimary: { backgroundColor: colors.primary },
-  btnDanger: { backgroundColor: colors.danger },
-  btnGhost: { backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border },
-  btnLabel: { fontFamily: fonts.bodySemi, color: colors.text, fontSize: 16 },
-  btnLabelPrimary: { color: colors.bg },
-  btnLabelDanger: { color: colors.text },
+  btnPrimary: { backgroundColor: t.colors.primary },
+  btnDanger: { backgroundColor: t.colors.danger },
+  btnGhost: { backgroundColor: t.colors.surfaceAlt, borderWidth: 1, borderColor: t.colors.border },
+  btnLabel: { fontFamily: fonts.bodySemi, color: t.colors.text, fontSize: 16 },
+  btnLabelPrimary: { color: t.colors.bg },
+  btnLabelDanger: { color: t.colors.text },
 });

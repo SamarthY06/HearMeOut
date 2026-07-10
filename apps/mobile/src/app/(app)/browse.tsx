@@ -1,19 +1,24 @@
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { FlatList, ScrollView, StyleSheet, View } from 'react-native';
 import { Avatar } from '@/components/Avatar';
 import { Rating, VerifiedBadge } from '@/components/Badges';
+import { BottomTabs } from '@/components/BottomTabs';
 import { Card } from '@/components/Card';
 import { Chip } from '@/components/Chip';
 import { Screen } from '@/components/Screen';
 import { Txt } from '@/components/Text';
 import { api, type ListenerFilters } from '@/lib/api';
-import { GENDERS, genderLabel, LANGUAGES, TOPICS } from '@/lib/options';
+import { tGender, tLanguage, tTopic, useT } from '@/lib/i18n';
+import { GENDERS, LANGUAGES, TOPICS } from '@/lib/options';
 import type { Gender, ListenerCard } from '@/lib/types';
-import { colors, radius, spacing } from '@/theme';
+import { radius, spacing } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 export default function BrowseScreen() {
   const router = useRouter();
+  const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   const [gender, setGender] = useState<Gender | null>(null);
   const [language, setLanguage] = useState<string | null>(null);
   const [topic, setTopic] = useState<string | null>(null);
@@ -43,28 +48,25 @@ export default function BrowseScreen() {
   return (
     <Screen>
       <View style={styles.header}>
-        <Txt variant="heading">Browse listeners</Txt>
-        <Pressable onPress={() => router.back()}>
-          <Txt variant="muted">Close</Txt>
-        </Pressable>
+        <Txt variant="heading">{t('browse.title')}</Txt>
       </View>
 
       <View style={styles.filters}>
         <FilterRow
-          label="Gender"
-          options={[{ value: '', label: 'Any' }, ...GENDERS.map((g) => ({ value: g.value, label: g.label }))]}
+          label={t('browse.gender')}
+          options={[{ value: '', label: t('browse.any') }, ...GENDERS.map((g) => ({ value: g.value, label: tGender(g.value) }))]}
           selected={gender ?? ''}
           onSelect={(v) => setGender((v as Gender) || null)}
         />
         <FilterRow
-          label="Language"
-          options={[{ value: '', label: 'Any' }, ...LANGUAGES.map((l) => ({ value: l, label: l }))]}
+          label={t('browse.language')}
+          options={[{ value: '', label: t('browse.any') }, ...LANGUAGES.map((l) => ({ value: l, label: tLanguage(l) }))]}
           selected={language ?? ''}
           onSelect={(v) => setLanguage(v || null)}
         />
         <FilterRow
-          label="Topic"
-          options={[{ value: '', label: 'Any' }, ...TOPICS.map((t) => ({ value: t, label: t }))]}
+          label={t('browse.topic')}
+          options={[{ value: '', label: t('browse.any') }, ...TOPICS.map((tp) => ({ value: tp, label: tTopic(tp) }))]}
           selected={topic ?? ''}
           onSelect={(v) => setTopic(v || null)}
         />
@@ -73,11 +75,12 @@ export default function BrowseScreen() {
       <FlatList
         data={listeners}
         keyExtractor={(item) => item.id}
+        style={styles.flatList}
         contentContainerStyle={styles.list}
         showsVerticalScrollIndicator={false}
         ListEmptyComponent={
           <Txt variant="muted" style={styles.empty}>
-            {loading ? 'Finding listeners...' : 'No one matches these filters right now. Try widening them.'}
+            {loading ? t('browse.finding') : t('browse.none')}
           </Txt>
         }
         renderItem={({ item }) => (
@@ -89,7 +92,7 @@ export default function BrowseScreen() {
                   {item.alias}
                 </Txt>
                 <Txt variant="muted">
-                  {genderLabel(item.gender)} - {item.languages.join(', ') || 'Any language'}
+                  {tGender(item.gender)} - {item.languages.map(tLanguage).join(', ') || t('browse.anyLanguage')}
                 </Txt>
               </View>
               {item.available ? <View style={styles.dot} /> : null}
@@ -105,10 +108,10 @@ export default function BrowseScreen() {
             ) : null}
             {item.topics.length > 0 ? (
               <View style={styles.topicRow}>
-                {item.topics.slice(0, 4).map((t) => (
-                  <View key={t} style={styles.topicPill}>
+                {item.topics.slice(0, 4).map((tp) => (
+                  <View key={tp} style={styles.topicPill}>
                     <Txt variant="muted" style={styles.topicText}>
-                      {t}
+                      {tTopic(tp)}
                     </Txt>
                   </View>
                 ))}
@@ -117,6 +120,7 @@ export default function BrowseScreen() {
           </Card>
         )}
       />
+      <BottomTabs active="discover" />
     </Screen>
   );
 }
@@ -132,6 +136,7 @@ function FilterRow({
   selected: string;
   onSelect: (value: string) => void;
 }) {
+  const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.filterRow}>
       <Txt variant="muted" style={styles.filterLabel}>
@@ -151,7 +156,7 @@ function FilterRow({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -162,16 +167,17 @@ const styles = StyleSheet.create({
   filterRow: { gap: spacing.xs },
   filterLabel: { fontSize: 13 },
   filterChips: { gap: spacing.sm, paddingRight: spacing.md },
+  flatList: { flex: 1 },
   list: { gap: spacing.md, paddingVertical: spacing.md },
   empty: { textAlign: 'center', marginTop: spacing.xl, lineHeight: 22 },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   cardInfo: { flex: 1, gap: 2 },
   name: { fontWeight: '700' },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
-  dot: { width: 10, height: 10, borderRadius: radius.pill, backgroundColor: colors.success },
+  dot: { width: 10, height: 10, borderRadius: radius.pill, backgroundColor: t.colors.success },
   topicRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   topicPill: {
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: t.colors.surfaceAlt,
     borderRadius: radius.pill,
     paddingHorizontal: spacing.sm,
     paddingVertical: 2,

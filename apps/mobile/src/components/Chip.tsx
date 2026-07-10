@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet, Text } from 'react-native';
-import { colors, font, fonts, radius, spacing } from '@/theme';
+import { font, fonts, radius, spacing } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 interface Props {
   label: string;
@@ -8,6 +9,7 @@ interface Props {
 }
 
 export function Chip({ label, selected, onPress }: Props) {
+  const styles = useThemedStyles(makeStyles);
   return (
     <Pressable
       onPress={onPress}
@@ -18,15 +20,16 @@ export function Chip({ label, selected, onPress }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  chip: {
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-  },
-  selected: { backgroundColor: colors.primary, borderColor: colors.primary },
-  unselected: { backgroundColor: 'transparent', borderColor: colors.border },
-  label: { color: colors.textMuted, fontSize: font.small, fontFamily: fonts.bodySemi },
-  labelSelected: { color: colors.bg },
-});
+const makeStyles = (t: ThemedTokens) =>
+  StyleSheet.create({
+    chip: {
+      paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.pill,
+      borderWidth: 1,
+    },
+    selected: { backgroundColor: t.colors.primary, borderColor: t.colors.primary },
+    unselected: { backgroundColor: 'transparent', borderColor: t.colors.border },
+    label: { color: t.colors.textMuted, fontSize: font.small, fontFamily: fonts.bodySemi },
+    labelSelected: { color: t.colors.bg },
+  });

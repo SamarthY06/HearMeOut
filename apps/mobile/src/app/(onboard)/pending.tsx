@@ -7,8 +7,10 @@ import { Button } from '@/components/Button';
 import { Screen } from '@/components/Screen';
 import { Txt } from '@/components/Text';
 import { ApiRequestError, api } from '@/lib/api';
+import { useT } from '@/lib/i18n';
 import { useAuth } from '@/store/auth';
-import { colors, radius, spacing } from '@/theme';
+import { radius, spacing } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 function mimeFor(uri: string): 'image/jpeg' | 'image/png' {
   return uri.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
@@ -17,6 +19,8 @@ function mimeFor(uri: string): 'image/jpeg' | 'image/png' {
 // Pending/rejected verification screen. Unverified accounts land here (via the
 // (app) guard) and can re-check status or resubmit a selfie.
 export default function VerificationPending() {
+  const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const account = useAuth((s) => s.account);
   const refreshAccount = useAuth((s) => s.refreshAccount);
@@ -49,7 +53,7 @@ export default function VerificationPending() {
     try {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) {
-        appAlert('Camera needed', 'Allow camera access to retake your verification selfie.');
+        appAlert(t('pending.cameraNeeded'), t('pending.cameraBody'));
         return;
       }
       const result = await ImagePicker.launchCameraAsync({
@@ -70,7 +74,7 @@ export default function VerificationPending() {
       const acc = await refreshAccount();
       if (acc?.verification_status === 'verified') router.replace('/(app)/home');
     } catch (e) {
-      appAlert('Could not resubmit', e instanceof ApiRequestError ? e.message : 'Try again');
+      appAlert(t('pending.couldNotResubmit'), e instanceof ApiRequestError ? e.message : t('common.retry'));
     } finally {
       setResubmitting(false);
     }
@@ -86,21 +90,19 @@ export default function VerificationPending() {
             {rejected ? '!' : '...'}
           </Txt>
         </View>
-        <Txt variant="title">{rejected ? 'Verification needs another try' : 'Verifying you'}</Txt>
+        <Txt variant="title">{rejected ? t('pending.needsTry') : t('pending.verifying')}</Txt>
         <Txt variant="muted" style={styles.lead}>
-          {rejected
-            ? "We couldn't confirm your selfie. Please retake it in good light, with your face clearly visible."
-            : 'Thanks for your selfie. Our team is reviewing it to keep the community safe. This is usually quick - you can check back in a moment.'}
+          {rejected ? t('pending.rejectedLead') : t('pending.verifyingLead')}
         </Txt>
 
         <View style={styles.actions}>
           <Button
-            label={checking ? 'Checking...' : 'Check status'}
+            label={checking ? t('pending.checking') : t('pending.checkStatus')}
             onPress={refresh}
             loading={checking}
           />
           <Button
-            label={rejected ? 'Retake selfie' : 'Resubmit selfie'}
+            label={rejected ? t('pending.retake') : t('pending.resubmit')}
             variant="ghost"
             onPress={resubmit}
             loading={resubmitting}
@@ -111,10 +113,10 @@ export default function VerificationPending() {
       <View style={styles.footer}>
         <Pressable
           onPress={() => {
-            appAlert('Log out?', 'You can sign back in anytime.', [
-              { text: 'Cancel', style: 'cancel' },
+            appAlert(t('home.logoutTitle'), t('home.logoutBody'), [
+              { text: t('common.cancel'), style: 'cancel' },
               {
-                text: 'Log out',
+                text: t('common.logout'),
                 style: 'destructive',
                 onPress: () => {
                   void logout();
@@ -124,14 +126,14 @@ export default function VerificationPending() {
             ]);
           }}
         >
-          <Txt variant="muted">Log out</Txt>
+          <Txt variant="muted">{t('common.logout')}</Txt>
         </Pressable>
       </View>
     </Screen>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   body: { flex: 1, justifyContent: 'center', gap: spacing.md, alignItems: 'center' },
   badge: {
     width: 84,
@@ -141,9 +143,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: spacing.sm,
   },
-  badgePending: { backgroundColor: colors.surfaceAlt },
-  badgeReject: { backgroundColor: colors.danger },
-  badgeText: { color: colors.text },
+  badgePending: { backgroundColor: t.colors.surfaceAlt },
+  badgeReject: { backgroundColor: t.colors.danger },
+  badgeText: { color: t.colors.text },
   lead: { lineHeight: 22, textAlign: 'center' },
   actions: { gap: spacing.md, alignSelf: 'stretch', marginTop: spacing.lg },
   footer: { alignItems: 'center', paddingVertical: spacing.md },

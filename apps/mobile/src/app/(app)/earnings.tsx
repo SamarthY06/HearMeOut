@@ -8,7 +8,9 @@ import { SegmentedControl } from '@/components/SegmentedControl';
 import { TextField } from '@/components/TextField';
 import { Txt } from '@/components/Text';
 import { api, ApiRequestError } from '@/lib/api';
-import { colors, elevation, radius, spacing, typography } from '@/theme';
+import { useT } from '@/lib/i18n';
+import { radius, spacing, typography } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 type Earnings = {
   balance_paise: number;
@@ -22,6 +24,8 @@ const rupees = (p: number) => `₹${(p / 100).toFixed(0)}`;
 
 export default function EarningsScreen() {
   const router = useRouter();
+  const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   const [e, setE] = useState<Earnings | null>(null);
 
   const load = useCallback(async () => {
@@ -38,29 +42,28 @@ export default function EarningsScreen() {
   return (
     <Screen gradient>
       <View style={styles.header}>
-        <Txt variant="heading">Earnings</Txt>
-        <Button label="Back" variant="ghost" onPress={() => router.back()} />
+        <Txt variant="heading">{t('earn.title')}</Txt>
+        <Button label={t('common.back')} variant="ghost" onPress={() => router.back()} />
       </View>
 
       <View style={styles.card}>
-        <Txt variant="muted">Lifetime earned</Txt>
+        <Txt variant="muted">{t('earn.lifetime')}</Txt>
         <Txt style={styles.big}>{e ? rupees(e.lifetime_earned_paise) : '…'}</Txt>
         <Txt variant="muted" style={styles.note}>
-          Available to withdraw: {e ? rupees(e.balance_paise) : '…'}
+          {t('earn.available', { amount: e ? rupees(e.balance_paise) : '…' })}
         </Txt>
       </View>
 
       <View style={styles.statsRow}>
-        <Stat label="Sessions" value={e ? String(e.total_sessions) : '–'} />
-        <Stat label="Rating" value={e && e.rating > 0 ? e.rating.toFixed(1) : '–'} />
-        <Stat label="Missed" value={e ? String(e.ghost_count) : '–'} />
+        <Stat label={t('earn.sessions')} value={e ? String(e.total_sessions) : '–'} />
+        <Stat label={t('earn.rating')} value={e && e.rating > 0 ? e.rating.toFixed(1) : '–'} />
+        <Stat label={t('earn.missed')} value={e ? String(e.ghost_count) : '–'} />
       </View>
 
       <PayoutDetails balancePaise={e?.balance_paise ?? 0} onChanged={load} />
 
       <Txt variant="muted" style={styles.devNote}>
-        Each ₹50 a seeker pays lands in your wallet when the call ends. Choose how it reaches your
-        bank below.
+        {t('earn.devNote')}
       </Txt>
     </Screen>
   );
@@ -70,6 +73,8 @@ export default function EarningsScreen() {
 // instant), and the on-demand "Withdraw now". Money is already in their wallet
 // after each completed call; this is how it reaches their bank.
 function PayoutDetails({ balancePaise, onChanged }: { balancePaise: number; onChanged: () => void }) {
+  const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   const [upi, setUpi] = useState('');
   const [saved, setSaved] = useState<string | null>(null);
   const [cadence, setCadence] = useState<'weekly' | 'instant'>('weekly');
@@ -97,7 +102,7 @@ function PayoutDetails({ balancePaise, onChanged }: { balancePaise: number; onCh
       setUpi('');
       await load();
     } catch (e) {
-      appAlert('Could not save', e instanceof ApiRequestError ? e.message : 'Enter a valid UPI like name@bank');
+      appAlert(t('earn.couldNotSave'), e instanceof ApiRequestError ? e.message : t('earn.invalidUpi'));
     } finally {
       setBusy(false);
     }
@@ -116,10 +121,10 @@ function PayoutDetails({ balancePaise, onChanged }: { balancePaise: number; onCh
     setBusy(true);
     try {
       const r = await api.withdraw();
-      appAlert('Withdrawal started', `₹${(r.withdrawn_paise / 100).toFixed(0)} is on its way to your UPI.`);
+      appAlert(t('earn.withdrawStarted'), t('earn.withdrawOnWay', { amount: `₹${(r.withdrawn_paise / 100).toFixed(0)}` }));
       onChanged();
     } catch (e) {
-      appAlert('Could not withdraw', e instanceof ApiRequestError ? e.message : 'Try again');
+      appAlert(t('earn.couldNotWithdraw'), e instanceof ApiRequestError ? e.message : t('common.retry'));
     } finally {
       setBusy(false);
     }
@@ -128,33 +133,33 @@ function PayoutDetails({ balancePaise, onChanged }: { balancePaise: number; onCh
   return (
     <View style={styles.payout}>
       <Txt variant="heading" style={styles.payoutTitle}>
-        Where you get paid
+        {t('earn.whereePaid')}
       </Txt>
       {saved && !editing ? (
         <>
-          <Txt variant="muted">UPI ID</Txt>
+          <Txt variant="muted">{t('earn.upiId')}</Txt>
           <Txt style={styles.upiVal}>{saved}</Txt>
-          <Button label="Change UPI" variant="ghost" onPress={() => setEditing(true)} />
+          <Button label={t('earn.changeUpi')} variant="ghost" onPress={() => setEditing(true)} />
 
           <Txt variant="muted" style={styles.cadenceLabel}>
-            How often?
+            {t('earn.howOften')}
           </Txt>
           <SegmentedControl<'weekly' | 'instant'>
             segments={[
-              { value: 'weekly', label: 'Weekly (free)' },
-              { value: 'instant', label: 'Instant' },
+              { value: 'weekly', label: t('earn.weekly') },
+              { value: 'instant', label: t('earn.instant') },
             ]}
             value={cadence}
             onChange={changeCadence}
           />
           <Txt variant="muted" style={styles.disclaimer}>
             {cadence === 'weekly'
-              ? 'Weekly payouts are free, we batch everyone together once a week, so there’s no transfer fee.'
-              : 'Instant transfers reach you right away but may carry a small payout fee. Weekly is free.'}
+              ? t('earn.weeklyDisclaimer')
+              : t('earn.instantDisclaimer')}
           </Txt>
 
           <Button
-            label="Withdraw now"
+            label={t('earn.withdrawNow')}
             onPress={withdrawNow}
             loading={busy}
             disabled={balancePaise < 10000}
@@ -162,20 +167,20 @@ function PayoutDetails({ balancePaise, onChanged }: { balancePaise: number; onCh
           />
           {balancePaise < 10000 ? (
             <Txt variant="muted" style={styles.minNote}>
-              You can withdraw once you’ve earned ₹100. Or leave it on weekly, it pays out automatically.
+              {t('earn.minNote')}
             </Txt>
           ) : null}
         </>
       ) : (
         <>
           <TextField
-            label="Your UPI ID"
+            label={t('earn.yourUpi')}
             value={upi}
             onChangeText={setUpi}
-            placeholder="name@bank"
+            placeholder={t('earn.upiPlaceholder')}
             autoCapitalize="none"
           />
-          <Button label="Save UPI" onPress={save} loading={busy} disabled={upi.trim().length < 3} />
+          <Button label={t('earn.saveUpi')} onPress={save} loading={busy} disabled={upi.trim().length < 3} />
         </>
       )}
     </View>
@@ -183,6 +188,7 @@ function PayoutDetails({ balancePaise, onChanged }: { balancePaise: number; onCh
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
+  const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.stat}>
       <Txt style={styles.statValue}>{value}</Txt>
@@ -191,7 +197,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -199,38 +205,38 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
   },
   card: {
-    backgroundColor: colors.surface,
+    backgroundColor: t.colors.surface,
     borderRadius: radius.xl,
     padding: spacing.xl,
     borderWidth: 1,
-    borderColor: colors.borderSoft,
+    borderColor: t.colors.borderSoft,
     marginTop: spacing.md,
-    ...elevation.md,
+    ...t.elevation.md,
   },
-  big: { ...typography.display, color: colors.primary, marginTop: spacing.xs },
+  big: { ...typography.display, color: t.colors.primary, marginTop: spacing.xs },
   note: { marginTop: spacing.sm },
   statsRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.lg, marginBottom: spacing.xl },
   stat: {
     flex: 1,
     alignItems: 'center',
-    backgroundColor: colors.surface,
+    backgroundColor: t.colors.surface,
     borderRadius: radius.lg,
     paddingVertical: spacing.lg,
     borderWidth: 1,
-    borderColor: colors.borderSoft,
+    borderColor: t.colors.borderSoft,
   },
-  statValue: { ...typography.title, color: colors.text },
+  statValue: { ...typography.title, color: t.colors.text },
   payout: {
-    backgroundColor: colors.surface,
+    backgroundColor: t.colors.surface,
     borderRadius: radius.lg,
     padding: spacing.lg,
     borderWidth: 1,
-    borderColor: colors.borderSoft,
+    borderColor: t.colors.borderSoft,
     gap: spacing.sm,
     marginBottom: spacing.lg,
   },
   payoutTitle: { marginBottom: spacing.xs },
-  upiVal: { ...typography.heading, color: colors.primary },
+  upiVal: { ...typography.heading, color: t.colors.primary },
   withdraw: { marginTop: spacing.sm },
   cadenceLabel: { marginTop: spacing.md, fontWeight: '600' },
   disclaimer: { lineHeight: 18, marginTop: spacing.xs },

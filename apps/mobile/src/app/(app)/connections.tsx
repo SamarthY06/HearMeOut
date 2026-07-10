@@ -2,15 +2,18 @@ import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { FlatList, Pressable, StyleSheet, View } from "react-native";
 import { appAlert } from "@/components/AppAlert";
+import { BottomTabs } from "@/components/BottomTabs";
 import { Screen } from "@/components/Screen";
 import { ScheduleSheet } from "@/components/ScheduleSheet";
 import { Txt } from "@/components/Text";
 import { api } from "@/lib/api";
+import { useT } from "@/lib/i18n";
 import type { Connection } from "@/lib/types";
 import { colors, radius, spacing } from "@/theme";
 
 export default function ConnectionsScreen() {
   const router = useRouter();
+  const { t } = useT();
   const [items, setItems] = useState<Connection[]>([]);
   const [loading, setLoading] = useState(true);
   const [scheduleWith, setScheduleWith] = useState<Connection | null>(null);
@@ -39,8 +42,8 @@ export default function ConnectionsScreen() {
       });
     } catch {
       appAlert(
-        `${c.listener_alias} isn't available`,
-        "They may be offline right now.",
+        t("conn.unavailable", { name: c.listener_alias }),
+        t("conn.unavailableBody"),
       );
     }
   };
@@ -48,22 +51,23 @@ export default function ConnectionsScreen() {
   return (
     <Screen>
       <View style={styles.header}>
-        <Txt variant="heading">Your people</Txt>
-        <Txt variant="muted">Listeners you&apos;ve talked with before.</Txt>
+        <Txt variant="heading">{t("conn.title")}</Txt>
+        <Txt variant="muted">{t("conn.lead")}</Txt>
       </View>
 
-      {loading ? (
-        <Txt variant="muted">Loading...</Txt>
-      ) : items.length === 0 ? (
-        <Txt variant="muted">
-          No connections yet. They&apos;ll appear here after your first talk.
-        </Txt>
-      ) : (
-        <FlatList
-          data={items}
-          keyExtractor={(i) => i.listener_id}
-          contentContainerStyle={{ gap: spacing.sm }}
-          renderItem={({ item }) => (
+      <View style={styles.list}>
+        {loading ? (
+          <Txt variant="muted">{t("common.loading")}</Txt>
+        ) : items.length === 0 ? (
+          <Txt variant="muted">
+            {t("conn.none")}
+          </Txt>
+        ) : (
+          <FlatList
+            data={items}
+            keyExtractor={(i) => i.listener_id}
+            contentContainerStyle={{ gap: spacing.sm }}
+            renderItem={({ item }) => (
             <View style={styles.card}>
               <Pressable
                 style={styles.cardMain}
@@ -75,21 +79,22 @@ export default function ConnectionsScreen() {
                   </Txt>
                   <Txt variant="muted">
                     {item.session_count}{" "}
-                    {item.session_count === 1 ? "talk" : "talks"}
+                    {item.session_count === 1 ? t("conn.talk") : t("conn.talks")}
                   </Txt>
                 </View>
-                <Txt variant="muted">Reconnect</Txt>
+                <Txt variant="muted">{t("conn.reconnect")}</Txt>
               </Pressable>
               <Pressable
                 style={styles.laterBtn}
                 onPress={() => setScheduleWith(item)}
               >
-                <Txt style={styles.laterLabel}>Talk later</Txt>
+                <Txt style={styles.laterLabel}>{t("conn.talkLater")}</Txt>
               </Pressable>
             </View>
-          )}
-        />
-      )}
+            )}
+          />
+        )}
+      </View>
 
       {scheduleWith && (
         <ScheduleSheet
@@ -98,12 +103,14 @@ export default function ConnectionsScreen() {
           onClose={() => setScheduleWith(null)}
         />
       )}
+      <BottomTabs active="people" />
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
   header: { paddingVertical: spacing.lg, gap: spacing.xs },
+  list: { flex: 1 },
   card: {
     flexDirection: "row",
     alignItems: "center",

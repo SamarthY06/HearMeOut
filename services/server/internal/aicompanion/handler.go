@@ -40,10 +40,11 @@ func (h *Handler) config(w http.ResponseWriter, _ *http.Request) {
 func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 	p, _ := auth.PrincipalFrom(r.Context())
 	var body struct {
-		Persona string `json:"persona"`
+		Persona  string `json:"persona"`
+		Language string `json:"language"`
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&body)
-	id, err := h.svc.Start(r.Context(), p.AccountID, body.Persona)
+	id, err := h.svc.Start(r.Context(), p.AccountID, body.Persona, body.Language)
 	if err != nil {
 		mapErr(w, err)
 		return

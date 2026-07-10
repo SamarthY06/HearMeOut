@@ -8,9 +8,10 @@ import Animated, {
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
-import { colors } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 function Bar({ delay, active }: { delay: number; active: boolean }) {
+  const styles = useThemedStyles(makeStyles);
   const h = useSharedValue(0.25);
   useEffect(() => {
     if (active) {
@@ -33,6 +34,7 @@ function Bar({ delay, active }: { delay: number; active: boolean }) {
 
 /** A soft, audio-reactive-looking voice waveform for the call bar. */
 export function AudioWaveform({ active, bars = 7 }: { active: boolean; bars?: number }) {
+  const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.row}>
       {Array.from({ length: bars }).map((_, i) => (
@@ -42,7 +44,7 @@ export function AudioWaveform({ active, bars = 7 }: { active: boolean; bars?: nu
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', height: 24, gap: 4 },
-  bar: { width: 3.5, height: 24, borderRadius: 2, backgroundColor: colors.primary },
+  bar: { width: 3.5, height: 24, borderRadius: 2, backgroundColor: t.colors.primary },
 });

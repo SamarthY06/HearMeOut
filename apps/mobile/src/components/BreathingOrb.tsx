@@ -8,7 +8,8 @@ import Animated, {
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
-import { colors, gradients, motion } from '@/theme';
+import { motion } from '@/theme';
+import { useTheme, useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 /**
  * A calm, breathing gradient orb with two soft halos, the "we're here, take a
@@ -16,6 +17,8 @@ import { colors, gradients, motion } from '@/theme';
  * heavy native deps.
  */
 export function BreathingOrb({ size = 200 }: { size?: number }) {
+  const { gradients } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const p = useSharedValue(0);
 
   useEffect(() => {
@@ -61,15 +64,16 @@ export function BreathingOrb({ size = 200 }: { size?: number }) {
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: { alignItems: 'center', justifyContent: 'center' },
-  ring: { position: 'absolute', overflow: 'hidden' },
-  round: { borderRadius: 9999 },
-  glow: {
-    shadowColor: colors.primary,
-    shadowOpacity: 0.55,
-    shadowRadius: 40,
-    shadowOffset: { width: 0, height: 0 },
-    elevation: 12,
-  },
-});
+const makeStyles = (t: ThemedTokens) =>
+  StyleSheet.create({
+    wrap: { alignItems: 'center', justifyContent: 'center' },
+    ring: { position: 'absolute', overflow: 'hidden' },
+    round: { borderRadius: 9999 },
+    glow: {
+      shadowColor: t.colors.primary,
+      shadowOpacity: 0.55,
+      shadowRadius: 40,
+      shadowOffset: { width: 0, height: 0 },
+      elevation: 12,
+    },
+  });

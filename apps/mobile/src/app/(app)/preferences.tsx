@@ -6,15 +6,15 @@ import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScrollView';
 import { Screen } from '@/components/Screen';
-import { SegmentedControl } from '@/components/SegmentedControl';
-import { useT, type Lang } from '@/lib/i18n';
+import { useT, tGender, tLanguage, tPrompt, tTopic } from '@/lib/i18n';
 import { TextField } from '@/components/TextField';
 import { Txt } from '@/components/Text';
 import { api } from '@/lib/api';
 import { GENDERS, LANGUAGES, PROMPT_QUESTIONS, TOPICS } from '@/lib/options';
 import type { Gender, Prompt } from '@/lib/types';
 import { useAuth } from '@/store/auth';
-import { colors, spacing } from '@/theme';
+import { spacing } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 function toggle(list: string[], item: string): string[] {
   return list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
@@ -22,7 +22,8 @@ function toggle(list: string[], item: string): string[] {
 
 export default function PreferencesScreen() {
   const router = useRouter();
-  const { lang, setLang } = useT();
+  const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   const refreshAccount = useAuth((s) => s.refreshAccount);
   const [name, setName] = useState('');
   const [gender, setGender] = useState<Gender | null>(null);
@@ -62,21 +63,21 @@ export default function PreferencesScreen() {
 
   const deleteAccount = () => {
     appAlert(
-      'Delete your account',
-      'This permanently deletes your account and removes all your data. Sessions you participated in are kept for safety records only. This cannot be undone.',
+      t('pref.deleteTitle'),
+      t('pref.deleteBody'),
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: t('common.cancel'), style: 'cancel' },
         {
-          text: 'Delete my account',
+          text: t('pref.deleteAccount'),
           style: 'destructive',
           onPress: () => {
             appAlert(
-              'Are you absolutely sure?',
-              'Type DELETE to confirm. Your wallet balance will be lost.',
+              t('pref.deleteSure'),
+              t('pref.deleteConfirm'),
               [
-                { text: 'No, go back', style: 'cancel' },
+                { text: t('pref.noGoBack'), style: 'cancel' },
                 {
-                  text: 'Yes, permanently delete',
+                  text: t('pref.yesDelete'),
                   style: 'destructive',
                   onPress: async () => {
                     setDeleting(true);
@@ -85,7 +86,7 @@ export default function PreferencesScreen() {
                       await logout();
                       router.replace('/(auth)/sign-in');
                     } catch (e) {
-                      appAlert('Could not delete account', e instanceof Error ? e.message : 'Try again');
+                      appAlert(t('pref.couldNotDelete'), e instanceof Error ? e.message : t('common.retry'));
                     } finally {
                       setDeleting(false);
                     }
@@ -101,7 +102,7 @@ export default function PreferencesScreen() {
 
   const save = async () => {
     if (name.trim().length < 2) {
-      appAlert('Please enter a display name');
+      appAlert(t('pref.enterName'));
       return;
     }
     setSaving(true);
@@ -117,7 +118,7 @@ export default function PreferencesScreen() {
       await refreshAccount();
       router.back();
     } catch (e) {
-      appAlert('Could not save', e instanceof Error ? e.message : 'Try again');
+      appAlert(t('pref.couldNotSave'), e instanceof Error ? e.message : t('common.retry'));
     } finally {
       setSaving(false);
     }
@@ -126,28 +127,28 @@ export default function PreferencesScreen() {
   if (loading)
     return (
       <Screen>
-        <Txt variant="muted">Loading...</Txt>
+        <Txt variant="muted">{t('common.loading')}</Txt>
       </Screen>
     );
 
   return (
     <Screen>
       <KeyboardAwareScrollView contentContainerStyle={styles.content}>
-        <Txt variant="heading">Your profile</Txt>
+        <Txt variant="heading">{t('pref.title')}</Txt>
         <Txt variant="muted">
-          We use these to match you with the right person. Nothing here identifies you.
+          {t('pref.lead')}
         </Txt>
 
-        <TextField label="Display name (pseudonym)" value={name} onChangeText={setName} maxLength={40} />
+        <TextField label={t('pref.displayName')} value={name} onChangeText={setName} maxLength={40} />
 
         <Txt variant="body" style={styles.section}>
-          Gender
+          {t('pref.gender')}
         </Txt>
         <View style={styles.chips}>
           {GENDERS.map((g) => (
             <Chip
               key={g.value}
-              label={g.label}
+              label={tGender(g.value)}
               selected={gender === g.value}
               onPress={() => setGender(g.value)}
             />
@@ -155,13 +156,13 @@ export default function PreferencesScreen() {
         </View>
 
         <Txt variant="body" style={styles.section}>
-          Languages
+          {t('pref.languages')}
         </Txt>
         <View style={styles.chips}>
           {LANGUAGES.map((l) => (
             <Chip
               key={l}
-              label={l}
+              label={tLanguage(l)}
               selected={languages.includes(l)}
               onPress={() => setLanguages((cur) => toggle(cur, l))}
             />
@@ -169,64 +170,54 @@ export default function PreferencesScreen() {
         </View>
 
         <Txt variant="body" style={styles.section}>
-          What&apos;s on your mind?
+          {t('pref.mind')}
         </Txt>
         <View style={styles.chips}>
-          {TOPICS.map((t) => (
+          {TOPICS.map((topic) => (
             <Chip
-              key={t}
-              label={t}
-              selected={topics.includes(t)}
-              onPress={() => setTopics((cur) => toggle(cur, t))}
+              key={topic}
+              label={tTopic(topic)}
+              selected={topics.includes(topic)}
+              onPress={() => setTopics((cur) => toggle(cur, topic))}
             />
           ))}
         </View>
 
         <Txt variant="body" style={styles.section}>
-          About me
+          {t('pref.about')}
         </Txt>
         <TextField
           value={about}
           onChangeText={setAbout}
-          placeholder="A few warm words about you"
+          placeholder={t('pref.aboutPlaceholder')}
           maxLength={600}
           multiline
         />
 
         <Txt variant="body" style={styles.section}>
-          Conversation starters
+          {t('pref.starters')}
         </Txt>
-        {PROMPT_QUESTIONS.map((q) => (
+        {PROMPT_QUESTIONS.map((q, i) => (
           <TextField
             key={q}
-            label={q}
+            label={tPrompt(q, i)}
             value={answers[q] ?? ''}
-            onChangeText={(t) => setAnswers((cur) => ({ ...cur, [q]: t }))}
-            placeholder="Your answer (optional)"
+            onChangeText={(text) => setAnswers((cur) => ({ ...cur, [q]: text }))}
+            placeholder={t('pref.answerPlaceholder')}
             maxLength={280}
           />
         ))}
 
-        <Txt variant="heading" style={styles.langHeading}>Language / भाषा</Txt>
-        <SegmentedControl<Lang>
-          segments={[
-            { value: 'en', label: 'English' },
-            { value: 'hi', label: 'हिन्दी' },
-          ]}
-          value={lang}
-          onChange={setLang}
-        />
-
-        <Button label="Save" onPress={save} loading={saving} style={styles.save} />
+        <Button label={t('common.save')} onPress={save} loading={saving} style={styles.save} />
 
         <View style={styles.dangerZone}>
-          <Txt variant="muted" style={styles.dangerLabel}>Danger zone</Txt>
+          <Txt variant="muted" style={styles.dangerLabel}>{t('pref.dangerZone')}</Txt>
           <Pressable
             style={[styles.deleteBtn, deleting && styles.deleteBtnDisabled]}
             onPress={deleteAccount}
             disabled={deleting}
           >
-            <Txt style={styles.deleteBtnLabel}>{deleting ? 'Deleting...' : 'Delete my account'}</Txt>
+            <Txt style={styles.deleteBtnLabel}>{deleting ? t('pref.deleting') : t('pref.deleteAccount')}</Txt>
           </Pressable>
         </View>
       </KeyboardAwareScrollView>
@@ -234,21 +225,20 @@ export default function PreferencesScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   content: { gap: spacing.md, paddingVertical: spacing.lg },
   section: { fontWeight: '700', marginTop: spacing.md },
-  langHeading: { marginTop: spacing.lg },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   save: { marginTop: spacing.xl },
-  dangerZone: { marginTop: spacing.xl, paddingTop: spacing.lg, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.sm },
+  dangerZone: { marginTop: spacing.xl, paddingTop: spacing.lg, borderTopWidth: 1, borderTopColor: t.colors.border, gap: spacing.sm },
   dangerLabel: { fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.8 },
   deleteBtn: {
     borderWidth: 1,
-    borderColor: colors.danger,
+    borderColor: t.colors.danger,
     borderRadius: 12,
     paddingVertical: spacing.md,
     alignItems: 'center',
   },
   deleteBtnDisabled: { opacity: 0.5 },
-  deleteBtnLabel: { color: colors.danger, fontWeight: '700' },
+  deleteBtnLabel: { color: t.colors.danger, fontWeight: '700' },
 });

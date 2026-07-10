@@ -1,9 +1,10 @@
 import { Redirect, Stack } from 'expo-router';
 import { useAuth } from '@/store/auth';
-import { colors } from '@/theme';
+import { useTheme } from '@/theme/ThemeProvider';
 
 export default function OnboardLayout() {
   const { hydrated, tokens, account } = useAuth();
+  const { colors } = useTheme();
 
   if (hydrated && !tokens) return <Redirect href="/(auth)/sign-in" />;
   // Only leave onboarding once the profile is complete AND identity verified;

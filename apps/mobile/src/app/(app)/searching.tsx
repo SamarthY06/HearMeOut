@@ -8,19 +8,24 @@ import { BreathingOrb } from '@/components/BreathingOrb';
 import { Button } from '@/components/Button';
 import { Txt } from '@/components/Text';
 import { api } from '@/lib/api';
+import { useT } from '@/lib/i18n';
 import { realtime } from '@/lib/realtime';
 import { isMatchFailed, isSessionMatched, type SessionMode } from '@/lib/types';
 import { useAuth } from '@/store/auth';
-import { colors, gradients, spacing, typography } from '@/theme';
+import { spacing, typography } from '@/theme';
+import { useTheme, useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 // After a seeker starts a search we land here and wait for a listener to accept
 // the offer (session.matched) or for the search to come up empty (match.failed).
 export default function SearchingScreen() {
   const router = useRouter();
+  const { t } = useT();
   const params = useLocalSearchParams<{ requestId: string; mode: SessionMode }>();
   const requestId = params.requestId;
   const mode = (params.mode as SessionMode) ?? 'chat';
   const myId = useAuth((s) => s.account?.id);
+  const styles = useThemedStyles(makeStyles);
+  const { gradients } = useTheme();
   const [failed, setFailed] = useState(false);
   const done = useRef(false);
 
@@ -118,15 +123,14 @@ export default function SearchingScreen() {
         <View style={styles.center}>
           <BreathingOrb size={120} />
           <Animated.View entering={FadeIn.duration(500)} style={styles.copy}>
-            <Txt style={styles.title}>No one is free right now</Txt>
+            <Txt style={styles.title}>{t('match.noneTitle')}</Txt>
             <Txt style={styles.lead}>
-              Everyone available is in a conversation. Please try again in a little while, someone
-              will be here for you.
+              {t('search.failedLead')}
             </Txt>
           </Animated.View>
         </View>
         <View style={styles.footer}>
-          <Button label="Back home" onPress={() => router.replace('/(app)/home')} />
+          <Button label={t('search.backHome')} onPress={() => router.replace('/(app)/home')} />
         </View>
       </View>
     );
@@ -138,32 +142,31 @@ export default function SearchingScreen() {
       <View style={styles.center}>
         <BreathingOrb size={150} />
         <Animated.View entering={FadeIn.duration(600)} style={styles.copy}>
-          <Txt style={styles.title}>Finding someone for you</Txt>
+          <Txt style={styles.title}>{t('search.finding')}</Txt>
           <Txt style={styles.lead}>
-            We&apos;re reaching out to a kind listener for a {mode === 'call' ? 'call' : 'chat'}. Take
-            a breath, this usually only takes a moment.
+            {t('search.findingLead', { mode: mode === 'call' ? t('search.callWord') : t('search.chat') })}
           </Txt>
         </Animated.View>
       </View>
       <View style={styles.footer}>
-        <Button label="Cancel" variant="ghost" onPress={cancel} />
+        <Button label={t('common.cancel')} variant="ghost" onPress={cancel} />
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  fill: { flex: 1, backgroundColor: colors.bg },
+const makeStyles = (t: ThemedTokens) => StyleSheet.create({
+  fill: { flex: 1, backgroundColor: t.colors.bg },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   copy: { alignItems: 'center', marginTop: spacing.xl, paddingHorizontal: spacing.xl },
   title: {
     ...typography.display,
-    color: colors.text,
+    color: t.colors.text,
     textAlign: 'center',
   },
   lead: {
     ...typography.body,
-    color: colors.textMuted,
+    color: t.colors.textMuted,
     textAlign: 'center',
     marginTop: spacing.md,
   },

@@ -1,5 +1,6 @@
 import { Text as RNText, StyleSheet, type TextProps } from 'react-native';
-import { colors, font, fonts } from '@/theme';
+import { font, fonts } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 type Variant = 'title' | 'heading' | 'body' | 'muted';
 
@@ -10,12 +11,14 @@ interface Props extends TextProps {
 /** Themed text with a few semantic sizes. Font family encodes the weight (RN
  * doesn't synthesize weights for custom fonts). */
 export function Txt({ variant = 'body', style, ...rest }: Props) {
+  const styles = useThemedStyles(makeStyles);
   return <RNText style={[styles[variant], style]} {...rest} />;
 }
 
-const styles = StyleSheet.create({
-  title: { color: colors.text, fontSize: font.title, fontFamily: fonts.display },
-  heading: { color: colors.text, fontSize: font.heading, fontFamily: fonts.displayBold },
-  body: { color: colors.text, fontSize: font.body, fontFamily: fonts.body },
-  muted: { color: colors.textMuted, fontSize: font.body, fontFamily: fonts.body },
-});
+const makeStyles = (t: ThemedTokens) =>
+  StyleSheet.create({
+    title: { color: t.colors.text, fontSize: font.title, fontFamily: fonts.display },
+    heading: { color: t.colors.text, fontSize: font.heading, fontFamily: fonts.displayBold },
+    body: { color: t.colors.text, fontSize: font.body, fontFamily: fonts.body },
+    muted: { color: t.colors.textMuted, fontSize: font.body, fontFamily: fonts.body },
+  });

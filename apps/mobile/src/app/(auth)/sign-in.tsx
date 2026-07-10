@@ -15,13 +15,17 @@ import { TextField } from '@/components/TextField';
 import { Txt } from '@/components/Text';
 import { ApiRequestError } from '@/lib/api';
 import { config } from '@/lib/config';
+import { t, useT } from '@/lib/i18n';
 import { useAuth } from '@/store/auth';
 import { spacing } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 // Sign-in: Google (both platforms) + Sign in with Apple (iOS). Identity is the
 // social account; a phone number is collected later in onboarding as a contact
 // detail, not a login. A gated dev button covers QA before real Google creds.
 export default function SignInScreen() {
+  const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const loginWithGoogle = useAuth((s) => s.loginWithGoogle);
   const loginWithApple = useAuth((s) => s.loginWithApple);
@@ -31,10 +35,20 @@ export default function SignInScreen() {
   const [appleAvailable, setAppleAvailable] = useState(false);
 
   useEffect(() => {
-    GoogleSignin.configure({
-      webClientId: config.googleWebClientId,
-      iosClientId: config.googleIosClientId || undefined,
-    });
+    // Google Sign-In on iOS needs an iosClientId (or a GoogleService-Info.plist).
+    // Until the real creds exist, calling configure() there throws and redboxes
+    // the whole screen, so skip it on iOS when no iosClientId is set. The dev/test
+    // login and Apple sign-in still work. Android configures fine with webClientId.
+    try {
+      if (Platform.OS !== 'ios' || config.googleIosClientId) {
+        GoogleSignin.configure({
+          webClientId: config.googleWebClientId,
+          iosClientId: config.googleIosClientId || undefined,
+        });
+      }
+    } catch {
+      /* Google unavailable (missing creds); dev + Apple login still work */
+    }
     if (Platform.OS === 'ios') {
       AppleAuthentication.isAvailableAsync().then(setAppleAvailable).catch(() => {});
     }
@@ -54,7 +68,7 @@ export default function SignInScreen() {
     } catch (e: unknown) {
       const code = (e as { code?: string })?.code;
       if (code === statusCodes.SIGN_IN_CANCELLED) return; // user backed out
-      appAlert('Could not sign in', errMsg(e));
+      appAlert(t('auth.failTitle'), errMsg(e));
     } finally {
       setBusy(null);
     }
@@ -74,7 +88,7 @@ export default function SignInScreen() {
       afterLogin();
     } catch (e: unknown) {
       if ((e as { code?: string })?.code === 'ERR_REQUEST_CANCELED') return;
-      appAlert('Could not sign in', errMsg(e));
+      appAlert(t('auth.failTitle'), errMsg(e));
     } finally {
       setBusy(null);
     }
@@ -82,7 +96,7 @@ export default function SignInScreen() {
 
   const onDev = async () => {
     if (!devEmail.trim()) {
-      appAlert('Enter a test email');
+      appAlert(t('auth.enterEmail'));
       return;
     }
     setBusy('dev');
@@ -90,7 +104,7 @@ export default function SignInScreen() {
       await loginDev(devEmail.trim());
       afterLogin();
     } catch (e: unknown) {
-      appAlert('Could not sign in', errMsg(e));
+      appAlert(t('auth.failTitle'), errMsg(e));
     } finally {
       setBusy(null);
     }
@@ -103,23 +117,22 @@ export default function SignInScreen() {
           <BreathingOrb size={44} />
         </View>
         <View style={styles.header}>
-          <Txt variant="title">Hear Me Out</Txt>
+          <Txt variant="title">{t('auth.title')}</Txt>
           <Txt variant="muted" style={styles.subtitle}>
-            A safe, anonymous space to talk, or to listen. Sign in to begin, your
-            name and details are never shown to anyone.
+            {t('auth.subtitle')}
           </Txt>
         </View>
 
         <View style={styles.actions}>
           <Button
-            label="Continue with Google"
+            label={t('auth.google')}
             onPress={onGoogle}
             loading={busy === 'google'}
             disabled={busy !== null && busy !== 'google'}
           />
           {Platform.OS === 'ios' && appleAvailable && (
             <Button
-              label="Continue with Apple"
+              label={t('auth.apple')}
               variant="secondary"
               onPress={onApple}
               loading={busy === 'apple'}
@@ -131,18 +144,18 @@ export default function SignInScreen() {
         {config.allowDevLogin && (
           <View style={styles.devBox}>
             <Txt variant="muted" style={styles.devLabel}>
-              Test build sign-in
+              {t('auth.testSignIn')}
             </Txt>
             <TextField
-              label="Email"
+              label={t('auth.email')}
               value={devEmail}
               onChangeText={setDevEmail}
-              placeholder="tester@example.com"
+              placeholder={t('auth.emailPlaceholder')}
               autoCapitalize="none"
               keyboardType="email-address"
             />
             <Button
-              label="Continue (test)"
+              label={t('auth.testContinue')}
               variant="ghost"
               onPress={onDev}
               loading={busy === 'dev'}
@@ -158,10 +171,10 @@ export default function SignInScreen() {
 function errMsg(e: unknown): string {
   if (e instanceof ApiRequestError) return e.message;
   if (e instanceof Error) return e.message;
-  return 'Please try again.';
+  return t('auth.tryAgain');
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   container: { flexGrow: 1, justifyContent: 'center', gap: spacing.xl },
   brand: { alignItems: 'center', marginBottom: spacing.md },
   header: { gap: spacing.md },
@@ -171,7 +184,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.xl,
     paddingTop: spacing.lg,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(23,58,54,0.10)',
+    borderTopColor: t.colors.border,
     gap: spacing.sm,
   },
   devLabel: { fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.8 },

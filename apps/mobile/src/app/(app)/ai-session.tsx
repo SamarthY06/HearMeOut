@@ -10,8 +10,9 @@ import { Txt } from '@/components/Text';
 import { api, ApiRequestError } from '@/lib/api';
 import { callManager } from '@/lib/call';
 import { useT } from '@/lib/i18n';
-import { PERSONAS, type PersonaId } from '@/lib/personas';
-import { colors, elevation, font, radius, spacing } from '@/theme';
+import { PERSONAS, personaCopy, type PersonaId } from '@/lib/personas';
+import { font, radius, spacing } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 const rupees = (paise: number) => `₹${(paise / 100).toFixed(0)}`;
 
@@ -21,7 +22,8 @@ const rupees = (paise: number) => `₹${(paise / 100).toFixed(0)}`;
 // the wallet can't cover the next minute).
 export default function AISessionScreen() {
   const router = useRouter();
-  const { t } = useT();
+  const { t, lang } = useT();
+  const styles = useThemedStyles(makeStyles);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [ratePerMin, setRatePerMin] = useState(0);
   const [minutes, setMinutes] = useState(0);
@@ -38,7 +40,7 @@ export default function AISessionScreen() {
     let active = true;
     (async () => {
       try {
-        const s = await api.aiStart(persona);
+        const s = await api.aiStart(persona, lang);
         if (!active) return;
         setSessionId(s.session_id);
         setRatePerMin(s.rate_paise_per_min);
@@ -50,19 +52,19 @@ export default function AISessionScreen() {
         setStatus('live');
       } catch (e) {
         if (e instanceof ApiRequestError && e.code === 'insufficient_balance') {
-          appAlert('Top up to talk', 'Add a little credit to talk with the AI companion.', [
-            { text: 'OK', onPress: () => router.replace({ pathname: '/(app)/wallet', params: { returnTo: 'ai' } }) },
+          appAlert(t('ai.topUp'), t('ai.topUpBody'), [
+            { text: t('common.ok'), onPress: () => router.replace({ pathname: '/(app)/wallet', params: { returnTo: 'ai' } }) },
           ]);
           return;
         }
         if (e instanceof ApiRequestError && e.code === 'ai_disabled') {
-          appAlert('Not available', 'The AI companion is unavailable right now.', [
-            { text: 'OK', onPress: () => router.back() },
+          appAlert(t('ai.notAvailable'), t('ai.notAvailableBody'), [
+            { text: t('common.ok'), onPress: () => router.back() },
           ]);
           return;
         }
-        appAlert('Could not start', e instanceof Error ? e.message : 'Try again', [
-          { text: 'OK', onPress: () => router.back() },
+        appAlert(t('ai.couldNotStart'), e instanceof Error ? e.message : t('common.retry'), [
+          { text: t('common.ok'), onPress: () => router.back() },
         ]);
       }
     })();
@@ -81,11 +83,11 @@ export default function AISessionScreen() {
         setSpent((minuteRef.current + 1) * ratePerMin);
         minuteRef.current += 1;
         if (!r.continue) {
-          appAlert('Low balance', "You're low on credit, top up to keep talking.");
+          appAlert(t('ai.lowBalance'), t('ai.lowBalanceBody'));
         }
       } catch (e) {
         if (e instanceof ApiRequestError && e.code === 'insufficient_balance') {
-          await end('Out of credit. Top up to talk again.');
+          await end(t('ai.outOfCredit'));
         }
       }
     };
@@ -102,7 +104,7 @@ export default function AISessionScreen() {
     } catch {
       /* best-effort */
     }
-    if (msg) appAlert('Session ended', msg);
+    if (msg) appAlert(t('ai.sessionEnded'), msg);
     router.replace('/(app)/home');
   };
 
@@ -112,16 +114,18 @@ export default function AISessionScreen() {
       <Screen gradient>
         <QuickExit />
         <Txt variant="heading" style={styles.chooseTitle}>
-          Meet your companion
+          {t('ai.meet')}
         </Txt>
         <Txt variant="muted" style={styles.chooseSub}>
-          An AI who listens any time, and remembers your past talks.
+          {t('ai.meetLead')}
         </Txt>
         <ScrollView
           contentContainerStyle={styles.chooser}
           showsVerticalScrollIndicator={false}
         >
-          {PERSONAS.map((p) => (
+          {PERSONAS.map((p) => {
+            const c = personaCopy(p, lang);
+            return (
             <Pressable key={p.id} style={styles.pcard} onPress={() => setPersona(p.id)}>
               <Image source={p.image} style={styles.pimg} />
               <View style={styles.pinfo}>
@@ -133,27 +137,28 @@ export default function AISessionScreen() {
                     {p.age}
                   </Txt>
                 </View>
-                <Txt style={styles.ptag}>{p.tagline}</Txt>
+                <Txt style={styles.ptag}>{c.tagline}</Txt>
                 <Txt variant="muted" style={styles.pabout}>
-                  {p.about}
+                  {c.about}
                 </Txt>
                 <View style={styles.pmeta}>
-                  <Txt style={styles.pmetaLabel}>Best for</Txt>
+                  <Txt style={styles.pmetaLabel}>{t('ai.bestFor')}</Txt>
                   <Txt variant="muted" style={styles.pmetaVal}>
-                    {p.bestFor}
+                    {c.bestFor}
                   </Txt>
                 </View>
                 <View style={styles.pmeta}>
-                  <Txt style={styles.pmetaLabel}>Feels like</Txt>
+                  <Txt style={styles.pmetaLabel}>{t('ai.feelsLike')}</Txt>
                   <Txt variant="muted" style={styles.pmetaVal}>
-                    {p.vibe}
+                    {c.vibe}
                   </Txt>
                 </View>
-                <Button label={`Start talking with ${p.name}`} onPress={() => setPersona(p.id)} style={styles.pcta} />
+                <Button label={t('ai.startWith', { name: p.name })} onPress={() => setPersona(p.id)} style={styles.pcta} />
               </View>
             </Pressable>
-          ))}
-          <Button label="Back" variant="ghost" onPress={() => router.back()} style={styles.pback} />
+            );
+          })}
+          <Button label={t('common.back')} variant="ghost" onPress={() => router.back()} style={styles.pback} />
         </ScrollView>
       </Screen>
     );
@@ -169,16 +174,16 @@ export default function AISessionScreen() {
       <View style={styles.center}>
         <BreathingOrb />
         <Txt variant="heading" style={styles.title}>
-          {status === 'connecting' ? 'Connecting…' : status === 'live' ? t('ai.title') : 'Ended'}
+          {status === 'connecting' ? t('ai.connecting') : status === 'live' ? t('ai.title') : t('ai.ended')}
         </Txt>
         <Txt variant="muted" style={styles.sub}>
           {t('ai.sub')}
         </Txt>
 
         <View style={styles.meter}>
-          <Txt variant="muted">Time</Txt>
-          <Txt style={styles.meterValue}>{minutes} min</Txt>
-          <Txt variant="muted">Spent</Txt>
+          <Txt variant="muted">{t('ai.time')}</Txt>
+          <Txt style={styles.meterValue}>{t('ai.min', { n: minutes })}</Txt>
+          <Txt variant="muted">{t('ai.spent')}</Txt>
           <Txt style={styles.meterValue}>{rupees(spent)}</Txt>
           <Txt variant="muted">{rupees(ratePerMin)}/min</Txt>
         </View>
@@ -192,14 +197,14 @@ export default function AISessionScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   banner: {
-    backgroundColor: colors.primarySoft,
+    backgroundColor: t.colors.primarySoft,
     borderRadius: radius.md,
     padding: spacing.sm,
     marginTop: spacing.sm,
   },
-  bannerText: { color: colors.primary, textAlign: 'center', fontSize: font.small, fontWeight: '700' },
+  bannerText: { color: t.colors.primary, textAlign: 'center', fontSize: font.small, fontWeight: '700' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
   title: { marginTop: spacing.lg },
   sub: { textAlign: 'center' },
@@ -217,22 +222,22 @@ const styles = StyleSheet.create({
   chooseSub: { marginTop: spacing.xs, marginBottom: spacing.md },
   chooser: { gap: spacing.lg, paddingBottom: spacing.xl },
   pcard: {
-    backgroundColor: colors.surface,
+    backgroundColor: t.colors.surface,
     borderRadius: radius.xl,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: t.colors.border,
     overflow: 'hidden',
-    ...elevation.md,
+    ...t.elevation.md,
   },
   pimg: { width: '100%', height: 190, resizeMode: 'cover' },
   pinfo: { padding: spacing.lg, gap: spacing.xs },
   pnameRow: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
   pname: {},
   page: { fontSize: font.body },
-  ptag: { color: colors.primary, fontFamily: 'Inter_600SemiBold', marginTop: -2 },
+  ptag: { color: t.colors.primary, fontFamily: 'Inter_600SemiBold', marginTop: -2 },
   pabout: { lineHeight: 21, marginTop: spacing.xs },
   pmeta: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
-  pmetaLabel: { color: colors.text, fontFamily: 'Inter_600SemiBold', width: 74, fontSize: font.small },
+  pmetaLabel: { color: t.colors.text, fontFamily: 'Inter_600SemiBold', width: 74, fontSize: font.small },
   pmetaVal: { flex: 1, fontSize: font.small, lineHeight: 18 },
   pcta: { marginTop: spacing.md },
   pback: { marginTop: spacing.sm },

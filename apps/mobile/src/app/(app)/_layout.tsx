@@ -2,10 +2,11 @@ import { Redirect, Stack, useSegments } from 'expo-router';
 import { useEffect } from 'react';
 import { registerForPush } from '@/lib/push';
 import { useAuth } from '@/store/auth';
-import { colors } from '@/theme';
+import { useTheme } from '@/theme/ThemeProvider';
 
 export default function AppLayout() {
   const { hydrated, tokens, account } = useAuth();
+  const { colors } = useTheme();
   const segments = useSegments();
   // The crisis screen is a safety lifeline; it stays reachable even before
   // identity verification is complete.

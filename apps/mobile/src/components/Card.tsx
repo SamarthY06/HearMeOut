@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
-import { colors, radius, spacing } from '@/theme';
+import { radius, spacing } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 interface Props {
   children: ReactNode;
@@ -11,6 +12,7 @@ interface Props {
 
 /** A surface container used for listener cards and grouped content. */
 export function Card({ children, onPress, selected, style }: Props) {
+  const styles = useThemedStyles(makeStyles);
   if (onPress) {
     return (
       <Pressable
@@ -29,15 +31,16 @@ export function Card({ children, onPress, selected, style }: Props) {
   return <View style={[styles.card, selected && styles.selected, style]}>{children}</View>;
 }
 
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    gap: spacing.sm,
-  },
-  selected: { borderColor: colors.primary, backgroundColor: colors.surfaceAlt },
-  pressed: { opacity: 0.85 },
-});
+const makeStyles = (t: ThemedTokens) =>
+  StyleSheet.create({
+    card: {
+      backgroundColor: t.colors.surface,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      padding: spacing.md,
+      gap: spacing.sm,
+    },
+    selected: { borderColor: t.colors.primary, backgroundColor: t.colors.surfaceAlt },
+    pressed: { opacity: 0.85 },
+  });

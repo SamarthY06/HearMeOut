@@ -3,7 +3,9 @@ import { Linking, Pressable, StyleSheet, View } from 'react-native';
 import { Button } from '@/components/Button';
 import { Screen } from '@/components/Screen';
 import { Txt } from '@/components/Text';
-import { colors, radius, spacing } from '@/theme';
+import { useT } from '@/lib/i18n';
+import { radius, spacing } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 // Helplines shown when the safety bot detects a seeker in distress. These are
 // supportive, never punitive. India-focused for the first release.
@@ -15,13 +17,14 @@ const HELPLINES = [
 
 export default function CrisisScreen() {
   const router = useRouter();
+  const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   return (
     <Screen>
       <View style={styles.body}>
-        <Txt variant="title">You&apos;re not alone</Txt>
+        <Txt variant="title">{t('crisis.title')}</Txt>
         <Txt variant="muted" style={styles.lead}>
-          It sounds like you&apos;re going through something really painful right now. You matter,
-          and people are ready to help you this moment - free and confidential.
+          {t('crisis.lead')}
         </Txt>
 
         <View style={styles.list}>
@@ -43,11 +46,11 @@ export default function CrisisScreen() {
         </View>
 
         <Txt variant="muted" style={styles.note}>
-          If you are in immediate danger, call your local emergency number.
+          {t('crisis.emergency')}
         </Txt>
       </View>
 
-      <Button label="Back to safety" variant="ghost" onPress={() => router.replace('/(app)/home')} />
+      <Button label={t('crisis.back')} variant="ghost" onPress={() => router.replace('/(app)/home')} />
     </Screen>
   );
 }
@@ -57,19 +60,19 @@ function formatNumber(n: string): string {
   return n;
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   body: { flex: 1, justifyContent: 'center', gap: spacing.md },
   lead: { lineHeight: 22 },
   list: { gap: spacing.md, marginTop: spacing.md },
   card: {
     padding: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
+    backgroundColor: t.colors.surface,
     borderWidth: 1,
-    borderColor: colors.primary,
+    borderColor: t.colors.primary,
   },
   name: { fontWeight: '700' },
   detail: { marginTop: spacing.xs },
-  number: { color: colors.primary, fontWeight: '700', fontSize: 20, marginTop: spacing.sm },
+  number: { color: t.colors.primary, fontWeight: '700', fontSize: 20, marginTop: spacing.sm },
   note: { marginTop: spacing.lg, textAlign: 'center' },
 });

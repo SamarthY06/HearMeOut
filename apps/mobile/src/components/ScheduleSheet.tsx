@@ -2,8 +2,10 @@ import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { appAlert } from '@/components/AppAlert';
 import { api, ApiRequestError } from '@/lib/api';
+import { useT } from '@/lib/i18n';
 import type { SessionMode } from '@/lib/types';
-import { colors, font, radius, spacing } from '@/theme';
+import { font, radius, spacing } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 import { Button } from './Button';
 import { Chip } from './Chip';
 import { Txt } from './Text';
@@ -41,6 +43,8 @@ export function ScheduleSheet({
   listenerAlias: string;
   onClose: () => void;
 }) {
+  const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   const opts = useMemo(() => presets(new Date()), []);
   const [pick, setPick] = useState<number | null>(null);
   const [mode, setMode] = useState<SessionMode>('chat');
@@ -48,7 +52,7 @@ export function ScheduleSheet({
 
   const submit = async () => {
     if (pick === null) {
-      appAlert('Pick a time', 'When would you like to talk?');
+      appAlert(t('schedule.pickTime'), t('schedule.pickTimeBody'));
       return;
     }
     setBusy(true);
@@ -59,10 +63,10 @@ export function ScheduleSheet({
         scheduled_at: opts[pick].at.toISOString(),
         mode,
       });
-      appAlert('Proposed', `We'll let ${listenerAlias} know. You'll both get a reminder.`);
+      appAlert(t('schedule.proposed'), t('schedule.proposedBody', { name: listenerAlias }));
       onClose();
     } catch (e) {
-      appAlert('Could not propose', e instanceof ApiRequestError ? e.message : 'Please try again.');
+      appAlert(t('schedule.couldNotPropose'), e instanceof ApiRequestError ? e.message : t('auth.tryAgain'));
     } finally {
       setBusy(false);
     }
@@ -71,34 +75,34 @@ export function ScheduleSheet({
   return (
     <View style={styles.overlay}>
       <View style={styles.sheet}>
-        <Txt variant="heading">Talk later with {listenerAlias}</Txt>
+        <Txt variant="heading">{t('schedule.title', { name: listenerAlias })}</Txt>
         <Txt variant="muted" style={styles.lead}>
-          Propose a time. They&apos;ll confirm, and you&apos;ll both get a reminder.
+          {t('schedule.lead')}
         </Txt>
 
-        <Txt variant="muted" style={styles.section}>When</Txt>
+        <Txt variant="muted" style={styles.section}>{t('schedule.when')}</Txt>
         <View style={styles.chips}>
           {opts.map((o, i) => (
             <Chip key={o.label} label={o.label} selected={pick === i} onPress={() => setPick(i)} />
           ))}
         </View>
 
-        <Txt variant="muted" style={styles.section}>How</Txt>
+        <Txt variant="muted" style={styles.section}>{t('schedule.how')}</Txt>
         <View style={styles.chips}>
-          <Chip label="Chat" selected={mode === 'chat'} onPress={() => setMode('chat')} />
-          <Chip label="Call" selected={mode === 'call'} onPress={() => setMode('call')} />
+          <Chip label={t('schedule.chat')} selected={mode === 'chat'} onPress={() => setMode('chat')} />
+          <Chip label={t('schedule.call')} selected={mode === 'call'} onPress={() => setMode('call')} />
         </View>
 
         <View style={styles.actions}>
-          <Button label="Propose time" onPress={submit} loading={busy} />
-          <Button label="Cancel" variant="ghost" onPress={onClose} />
+          <Button label={t('schedule.propose')} onPress={submit} loading={busy} />
+          <Button label={t('common.cancel')} variant="ghost" onPress={onClose} />
         </View>
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   overlay: {
     position: 'absolute',
     top: 0,
@@ -109,7 +113,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: colors.surface,
+    backgroundColor: t.colors.surface,
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
     padding: spacing.lg,

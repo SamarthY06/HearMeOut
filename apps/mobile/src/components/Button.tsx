@@ -1,7 +1,8 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, type ViewStyle } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
-import { colors, elevation, font, fonts, motion, radius, spacing } from '@/theme';
+import { font, fonts, motion, radius, spacing } from '@/theme';
+import { useTheme, useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -24,6 +25,8 @@ export function Button({
   disabled = false,
   style,
 }: Props) {
+  const { colors, elevation } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const isDisabled = disabled || loading;
   const scale = useSharedValue(1);
   const aStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
@@ -46,7 +49,7 @@ export function Button({
       disabled={isDisabled}
       style={[
         styles.base,
-        variantStyle[variant],
+        styles[variant],
         variant !== 'ghost' && elevation.sm,
         isDisabled && styles.disabled,
         aStyle,
@@ -54,7 +57,7 @@ export function Button({
       ]}
     >
       {loading ? (
-        <ActivityIndicator color={variant === 'ghost' ? colors.primary : colors.bg} />
+        <ActivityIndicator color={variant === 'ghost' ? colors.primary : colors.onPrimary} />
       ) : (
         <Text style={[styles.label, variant === 'ghost' && styles.ghostLabel]}>{label}</Text>
       )}
@@ -62,22 +65,20 @@ export function Button({
   );
 }
 
-const styles = StyleSheet.create({
-  base: {
-    height: 54,
-    borderRadius: radius.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
-  },
-  label: { color: colors.bg, fontSize: font.body, fontFamily: fonts.bodySemi },
-  ghostLabel: { color: colors.primary },
-  disabled: { opacity: 0.5 },
-});
-
-const variantStyle: Record<Variant, ViewStyle> = {
-  primary: { backgroundColor: colors.primary },
-  secondary: { backgroundColor: colors.accent },
-  danger: { backgroundColor: colors.danger },
-  ghost: { backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.primary },
-};
+const makeStyles = (t: ThemedTokens) =>
+  StyleSheet.create({
+    base: {
+      height: 54,
+      borderRadius: radius.lg,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: spacing.lg,
+    },
+    label: { color: t.colors.onPrimary, fontSize: font.body, fontFamily: fonts.bodySemi },
+    ghostLabel: { color: t.colors.primary },
+    disabled: { opacity: 0.5 },
+    primary: { backgroundColor: t.colors.primary },
+    secondary: { backgroundColor: t.colors.accent },
+    danger: { backgroundColor: t.colors.danger },
+    ghost: { backgroundColor: 'transparent', borderWidth: 1, borderColor: t.colors.primary },
+  });

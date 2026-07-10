@@ -19,6 +19,7 @@ import { QuickExit } from "@/components/QuickExit";
 import { ReportSheet } from "@/components/ReportSheet";
 import { AudioWaveform } from "@/components/AudioWaveform";
 import { api } from "@/lib/api";
+import { useT } from "@/lib/i18n";
 import { callManager } from "@/lib/call";
 import { realtime } from "@/lib/realtime";
 import {
@@ -41,6 +42,7 @@ function uid(): string {
 
 export default function SessionScreen() {
   const router = useRouter();
+  const { t } = useT();
   const params = useLocalSearchParams<{
     id: string;
     mode: SessionMode;
@@ -52,7 +54,7 @@ export default function SessionScreen() {
   const [mode, setMode] = useState<SessionMode>(
     (params.mode as SessionMode) ?? "chat",
   );
-  const peer = params.peer ?? "Anonymous";
+  const peer = params.peer ?? t("common.anonymous");
   const myId = useAuth((s) => s.account?.id);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -111,8 +113,8 @@ export default function SessionScreen() {
             if (isSessionGhosted(data)) {
               if (data.sessionId === sessionId) {
                 appAlert(
-                  "Listener didn't respond",
-                  "You haven't been charged, let's find someone else.",
+                  t("session.noResponse"),
+                  t("session.noResponseBody"),
                   [
                     {
                       text: "OK",
@@ -165,8 +167,8 @@ export default function SessionScreen() {
         if (active) {
           setCallState("ended");
           appAlert(
-            "Call could not connect",
-            e instanceof Error ? e.message : "Try again",
+            t("session.callFailed"),
+            e instanceof Error ? e.message : t("common.retry"),
           );
         }
       }
@@ -186,8 +188,8 @@ export default function SessionScreen() {
       addMessage(msg);
     } catch (e) {
       appAlert(
-        "Message not sent",
-        e instanceof Error ? e.message : "Try again",
+        t("session.msgNotSent"),
+        e instanceof Error ? e.message : t("common.retry"),
       );
     }
   };
@@ -203,8 +205,8 @@ export default function SessionScreen() {
     } catch (e) {
       setCallState("idle");
       appAlert(
-        "Could not start the call",
-        e instanceof Error ? e.message : "Try again",
+        t("session.callStartFail"),
+        e instanceof Error ? e.message : t("common.retry"),
       );
     }
   };
@@ -246,26 +248,26 @@ export default function SessionScreen() {
       <QuickExit />
       <View style={styles.header}>
         <View>
-          <Txt variant="muted">Talking with</Txt>
+          <Txt variant="muted">{t("session.talkingWith")}</Txt>
           <Txt variant="heading">{peer}</Txt>
         </View>
         <View style={styles.headerActions}>
           {mode === "chat" && !ended && (
             <Pressable style={styles.callBtn} onPress={startCall}>
-              <Txt style={styles.callBtnLabel}>Call</Txt>
+              <Txt style={styles.callBtnLabel}>{t("session.call")}</Txt>
             </Pressable>
           )}
           <Pressable
             style={styles.menuBtn}
             onPress={() => setReporting(true)}
             hitSlop={10}
-            accessibilityLabel="Report"
+            accessibilityLabel={t("session.report")}
             testID="report-button"
           >
             <Icon name="ellipsis-vertical" size={22} />
           </Pressable>
           <Pressable style={styles.endBtn} onPress={leave}>
-            <Txt style={styles.endLabel}>End</Txt>
+            <Txt style={styles.endLabel}>{t("common.end")}</Txt>
           </Pressable>
         </View>
       </View>
@@ -282,7 +284,7 @@ export default function SessionScreen() {
       {banner && (
         <Pressable style={styles.banner} onPress={() => setBanner(null)}>
           <Txt style={styles.bannerText}>{banner}</Txt>
-          <Txt style={styles.bannerDismiss}>Tap to dismiss</Txt>
+          <Txt style={styles.bannerDismiss}>{t("session.tapDismiss")}</Txt>
         </Pressable>
       )}
 
@@ -304,8 +306,7 @@ export default function SessionScreen() {
           }}
           ListEmptyComponent={
             <Txt variant="muted" style={styles.empty}>
-              Say hello when you&apos;re ready. This chat is private and
-              disappears after.
+              {t("session.sayHello")}
             </Txt>
           }
         />
@@ -315,13 +316,13 @@ export default function SessionScreen() {
             style={styles.input}
             value={draft}
             onChangeText={setDraft}
-            placeholder="Type a message"
+            placeholder={t("session.typeMessage")}
             placeholderTextColor={colors.textMuted}
             selectionColor={colors.primary}
             multiline
           />
           <Pressable style={styles.sendBtn} onPress={send}>
-            <Txt style={styles.sendLabel}>Send</Txt>
+            <Txt style={styles.sendLabel}>{t("common.send")}</Txt>
           </Pressable>
         </View>
       </KeyboardAvoidingView>
@@ -362,16 +363,17 @@ function FeedbackOverlay({
   onSubmit: (sentiment: "up" | "down", wouldReconnect: boolean) => void;
   onSkip: () => void;
 }) {
+  const { t } = useT();
   const [sentiment, setSentiment] = useState<"up" | "down" | null>(null);
   const [reconnect, setReconnect] = useState(false);
   return (
     <View style={styles.overlay}>
       <View style={styles.overlayCard}>
         <Txt variant="heading" style={styles.overlayTitle}>
-          How did that feel?
+          {t("session.howFeel")}
         </Txt>
         <Txt variant="muted" style={styles.overlayBody}>
-          Your feedback helps us find better listeners for everyone.
+          {t("session.feedbackLead")}
         </Txt>
         <View style={styles.fbRow}>
           <Pressable
@@ -383,7 +385,7 @@ function FeedbackOverlay({
               size={18}
               color={sentiment === 'up' ? colors.primary : colors.textMuted}
             />
-            <Txt style={styles.fbChoiceText}>It helped</Txt>
+            <Txt style={styles.fbChoiceText}>{t("session.helped")}</Txt>
           </Pressable>
           <Pressable
             style={[styles.fbChoice, sentiment === "down" && styles.fbChoiceOn]}
@@ -394,7 +396,7 @@ function FeedbackOverlay({
               size={18}
               color={sentiment === 'down' ? colors.primary : colors.textMuted}
             />
-            <Txt style={styles.fbChoiceText}>Not really</Txt>
+            <Txt style={styles.fbChoiceText}>{t("session.notReally")}</Txt>
           </Pressable>
         </View>
         <Pressable
@@ -402,18 +404,18 @@ function FeedbackOverlay({
           onPress={() => setReconnect((v) => !v)}
         >
           <View style={[styles.checkbox, reconnect && styles.checkboxOn]} />
-          <Txt variant="body">I&apos;d talk to {peer} again</Txt>
+          <Txt variant="body">{t("session.talkAgain", { name: peer })}</Txt>
         </Pressable>
         <Pressable
           style={[styles.overlayBtn, !sentiment && styles.overlayBtnDisabled]}
           disabled={!sentiment}
           onPress={() => sentiment && onSubmit(sentiment, reconnect)}
         >
-          <Txt style={styles.overlayBtnLabel}>Submit</Txt>
+          <Txt style={styles.overlayBtnLabel}>{t("common.submit")}</Txt>
         </Pressable>
         <Pressable onPress={onSkip}>
           <Txt variant="muted" style={styles.fbSkip}>
-            Skip
+            {t("common.skip")}
           </Txt>
         </Pressable>
       </View>
@@ -429,19 +431,20 @@ function EndedOverlay({
   reported: boolean;
   onClose: () => void;
 }) {
+  const { t } = useT();
   return (
     <View style={styles.overlay}>
       <View style={styles.overlayCard}>
         <Txt variant="heading" style={styles.overlayTitle}>
-          {reported ? "This conversation was ended" : "Conversation ended"}
+          {reported ? t("session.wasEnded") : t("session.ended")}
         </Txt>
         <Txt variant="muted" style={styles.overlayBody}>
           {reported
-            ? "Our safety system flagged a message that breaks our community guidelines. This conversation has been logged and will be reviewed."
-            : "This conversation was ended for a safety reason. You did nothing wrong - we end chats automatically when something looks unsafe."}
+            ? t("session.endedFlaggedBody")
+            : t("session.endedSafetyBody")}
         </Txt>
         <Pressable style={styles.overlayBtn} onPress={onClose}>
-          <Txt style={styles.overlayBtnLabel}>Back to home</Txt>
+          <Txt style={styles.overlayBtnLabel}>{t("session.backHome")}</Txt>
         </Pressable>
       </View>
     </View>
@@ -459,16 +462,17 @@ function CallBar({
   muted: boolean;
   onToggleMute: () => void;
 }) {
+  const { t } = useT();
   const connected = state === "connected";
   const label = connected
     ? peerOnCall
-      ? "On call"
-      : "Connected"
+      ? t("session.onCall")
+      : t("session.connected")
     : state === "reconnecting"
-      ? "Reconnecting…"
+      ? t("session.reconnecting")
       : state === "ended"
-        ? "Call ended"
-        : "Connecting…";
+        ? t("session.callEnded")
+        : t("session.connecting");
   const toggle = () => {
     Haptics.selectionAsync().catch(() => {});
     onToggleMute();
@@ -486,7 +490,7 @@ function CallBar({
         disabled={!connected}
       >
         <Txt style={[styles.muteLabel, muted && styles.muteLabelOn]}>
-          {muted ? "Unmute" : "Mute"}
+          {muted ? t("session.unmute") : t("session.mute")}
         </Txt>
       </Pressable>
     </BlurView>

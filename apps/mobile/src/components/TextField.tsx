@@ -6,7 +6,8 @@ import {
   type KeyboardTypeOptions,
   type TextInputProps,
 } from 'react-native';
-import { colors, font, fonts, radius, spacing } from '@/theme';
+import { font, fonts, radius, spacing } from '@/theme';
+import { useTheme, useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 interface Props {
   label?: string;
@@ -33,6 +34,8 @@ export function TextField({
   autoCapitalize,
   editable = true,
 }: Props) {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.wrap}>
       {label ? <Text style={styles.label}>{label}</Text> : null}
@@ -55,20 +58,21 @@ export function TextField({
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: { gap: spacing.sm },
-  label: { color: colors.textMuted, fontSize: font.small, fontFamily: fonts.bodySemi },
-  input: {
-    height: 54,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.md,
-    color: colors.text,
-    fontSize: font.body,
-    fontFamily: fonts.body,
-  },
-  multiline: { height: 110, paddingTop: spacing.md, paddingBottom: spacing.md },
-  disabled: { opacity: 0.6 },
-});
+const makeStyles = (t: ThemedTokens) =>
+  StyleSheet.create({
+    wrap: { gap: spacing.sm },
+    label: { color: t.colors.textMuted, fontSize: font.small, fontFamily: fonts.bodySemi },
+    input: {
+      height: 54,
+      borderRadius: radius.md,
+      backgroundColor: t.colors.surface,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      paddingHorizontal: spacing.md,
+      color: t.colors.text,
+      fontSize: font.body,
+      fontFamily: fonts.body,
+    },
+    multiline: { height: 110, paddingTop: spacing.md, paddingBottom: spacing.md },
+    disabled: { opacity: 0.6 },
+  });

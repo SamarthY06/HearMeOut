@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { appAlert } from "@/components/AppAlert";
 import { Avatar } from "@/components/Avatar";
+import { BottomTabs } from "@/components/BottomTabs";
 import { Button } from "@/components/Button";
 import { Screen } from "@/components/Screen";
 import { SegmentedControl } from "@/components/SegmentedControl";
@@ -22,7 +23,7 @@ import { Icon } from "@/components/Icon";
 import { api, ApiRequestError } from "@/lib/api";
 import { TOPICS } from "@/lib/options";
 import { realtime } from "@/lib/realtime";
-import { useT } from "@/lib/i18n";
+import { useT, tTopic } from "@/lib/i18n";
 import {
   isScheduleConnect,
   isSessionOffered,
@@ -33,7 +34,8 @@ import {
 } from "@/lib/types";
 import { useAuth } from "@/store/auth";
 import { useExitConfirm } from "@/lib/useExitConfirm";
-import { colors, elevation, font, radius, spacing } from "@/theme";
+import { font, radius, spacing } from "@/theme";
+import { useTheme, useThemedStyles, type ThemedTokens } from "@/theme/ThemeProvider";
 
 const HERO = require("../../../assets/art/hero.png");
 
@@ -49,6 +51,7 @@ const GENDER_PREFS: { value: GenderPref; labelKey: string }[] = [
 export default function HomeScreen() {
   const [mode, setMode] = useState<Role>("seeker");
   const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   useScheduleConnect();
   useExitConfirm();
   return (
@@ -65,6 +68,7 @@ export default function HomeScreen() {
         />
       </View>
       {mode === "seeker" ? <SeekerPane /> : <ListenerPane />}
+      <BottomTabs active="home" />
     </Screen>
   );
 }
@@ -76,6 +80,7 @@ export default function HomeScreen() {
 function useScheduleConnect() {
   const account = useAuth((s) => s.account);
   const router = useRouter();
+  const { t } = useT();
   useEffect(() => {
     if (!account?.id) return;
     const channel = `user:${account.id}`;
@@ -87,10 +92,10 @@ function useScheduleConnect() {
         if (!isScheduleConnect(data)) return;
         const iAmSeeker = data.seekerId === account.id;
         if (iAmSeeker) {
-          appAlert("Time to talk", "Your scheduled session is ready.", [
-            { text: "Later", style: "cancel" },
+          appAlert(t("home.timeToTalk"), t("home.scheduledReady"), [
+            { text: t("common.later"), style: "cancel" },
             {
-              text: "Reconnect",
+              text: t("conn.reconnect"),
               onPress: async () => {
                 try {
                   const res = await api.requestSession(data.mode, {
@@ -101,15 +106,15 @@ function useScheduleConnect() {
                     params: { requestId: res.request_id, mode: data.mode },
                   });
                 } catch {
-                  appAlert("They are not online yet", "Try again in a moment.");
+                  appAlert(t("home.notOnlineYet"), t("home.notOnlineYetBody"));
                 }
               },
             },
           ]);
         } else {
           appAlert(
-            "Scheduled session",
-            "Someone you scheduled with is ready. Go online to connect.",
+            t("home.scheduledSession"),
+            t("home.scheduledSessionBody"),
           );
         }
       });
@@ -124,35 +129,28 @@ function useScheduleConnect() {
 function Header() {
   const account = useAuth((s) => s.account);
   const avatar = useAuth((s) => s.avatar);
-  const logout = useAuth((s) => s.logout);
   const router = useRouter();
+  const { t } = useT();
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.header}>
-      <View style={styles.headerLeft}>
-        <Avatar name={account?.alias ?? "You"} size={46} avatar={avatar} />
-        <View>
-          <Txt variant="muted">You are</Txt>
-          <Txt variant="heading">{account?.alias ?? "Anonymous"}</Txt>
-        </View>
+      <View>
+        <Txt variant="muted">{t("home.you")}</Txt>
+        <Txt variant="heading">{account?.alias ?? t("common.anonymous")}</Txt>
       </View>
-      <Pressable
-        hitSlop={10}
-        onPress={() => {
-          appAlert("Log out?", "You can sign back in anytime.", [
-            { text: "Cancel", style: "cancel" },
-            {
-              text: "Log out",
-              style: "destructive",
-              onPress: () => {
-                void logout();
-                router.replace("/(auth)/sign-in");
-              },
-            },
-          ]);
-        }}
-      >
-        <Txt variant="muted">Log out</Txt>
-      </Pressable>
+      <View style={styles.headerRight}>
+        <Pressable
+          hitSlop={10}
+          accessibilityLabel={t("home.notifications")}
+          style={styles.bellBtn}
+        >
+          <Icon name="notifications-outline" size={22} color={colors.text} />
+        </Pressable>
+        <Pressable hitSlop={8} onPress={() => router.push("/(app)/profile")}>
+          <Avatar name={account?.alias ?? t("common.you")} size={44} avatar={avatar} />
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -160,6 +158,7 @@ function Header() {
 function SeekerPane() {
   const router = useRouter();
   const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   // When set, the intake sheet is open for this mode.
   const [intakeMode, setIntakeMode] = useState<SessionMode | null>(null);
 
@@ -187,40 +186,10 @@ function SeekerPane() {
           <Button
             label={t("home.browse")}
             variant="ghost"
-            onPress={() => router.push("/(app)/browse")}
+            onPress={() => router.replace("/(app)/browse")}
             style={styles.rowBtn}
           />
         </View>
-      </View>
-
-      <View style={styles.footerLinks}>
-        <Pressable
-          style={styles.navItem}
-          onPress={() => router.push("/(app)/connections")}
-        >
-          <Icon name="people-outline" size={22} color={colors.primary} />
-          <Txt variant="muted" style={styles.navLabel}>
-            {t("home.yourPeople")}
-          </Txt>
-        </Pressable>
-        <Pressable
-          style={styles.navItem}
-          onPress={() => router.push("/(app)/wallet")}
-        >
-          <Icon name="wallet-outline" size={22} color={colors.primary} />
-          <Txt variant="muted" style={styles.navLabel}>
-            {t("home.wallet")}
-          </Txt>
-        </Pressable>
-        <Pressable
-          style={styles.navItem}
-          onPress={() => router.push("/(app)/preferences")}
-        >
-          <Icon name="settings-outline" size={22} color={colors.primary} />
-          <Txt variant="muted" style={styles.navLabel}>
-            {t("home.preferences")}
-          </Txt>
-        </Pressable>
       </View>
 
       {intakeMode && (
@@ -241,6 +210,7 @@ function IntakeSheet({
 }) {
   const router = useRouter();
   const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   const [genderPref, setGenderPref] = useState<GenderPref>("any");
   const [topics, setTopics] = useState<string[]>([]);
   const [note, setNote] = useState("");
@@ -285,12 +255,12 @@ function IntakeSheet({
         }
         if (aiEnabled) {
           appAlert(
-            "No one is free right now",
-            "Would you like to talk to our AI companion in the meantime?",
+            t("match.noneTitle"),
+            t("match.aiOffer"),
             [
-              { text: "Not now", style: "cancel" },
+              { text: t("common.notNow"), style: "cancel" },
               {
-                text: "Talk to AI",
+                text: t("match.talkToAI"),
                 onPress: () => {
                   onClose();
                   router.push("/(app)/ai-session");
@@ -300,14 +270,14 @@ function IntakeSheet({
           );
         } else {
           appAlert(
-            "No one is free right now",
-            "Please try again in a little while.",
+            t("match.noneTitle"),
+            t("match.noneBody"),
           );
         }
       } else {
         appAlert(
-          "Could not start",
-          e instanceof Error ? e.message : "Try again",
+          t("home.couldNotStart"),
+          e instanceof Error ? e.message : t("common.retry"),
         );
       }
     } finally {
@@ -341,7 +311,7 @@ function IntakeSheet({
             {TOPICS.map((topic) => (
               <Chip
                 key={topic}
-                label={topic}
+                label={tTopic(topic)}
                 selected={topics.includes(topic)}
                 onPress={() => toggleTopic(topic)}
               />
@@ -387,6 +357,7 @@ function Chip({
   selected: boolean;
   onPress: () => void;
 }) {
+  const styles = useThemedStyles(makeStyles);
   return (
     <Pressable
       onPress={onPress}
@@ -409,6 +380,8 @@ function ListenerPane() {
 const MAX_VIDEO_BYTES = 10 * 1024 * 1024;
 
 function ListenerSetup() {
+  const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   const refreshAccount = useAuth((s) => s.refreshAccount);
   const [bio, setBio] = useState("");
   const [social, setSocial] = useState("");
@@ -426,8 +399,8 @@ function ListenerSetup() {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) {
         appAlert(
-          "Camera needed",
-          "Allow camera access to record your verification video.",
+          t("listener.cameraNeeded"),
+          t("listener.cameraBody"),
         );
         return;
       }
@@ -446,8 +419,8 @@ function ListenerSetup() {
         info.size > MAX_VIDEO_BYTES
       ) {
         appAlert(
-          "Video too large",
-          "Please record a shorter clip (a few seconds).",
+          t("listener.videoTooLarge"),
+          t("listener.videoTooLargeBody"),
         );
         return;
       }
@@ -459,8 +432,8 @@ function ListenerSetup() {
       });
     } catch (e) {
       appAlert(
-        "Could not record",
-        e instanceof Error ? e.message : "Try again",
+        t("listener.couldNotRecord"),
+        e instanceof Error ? e.message : t("common.retry"),
       );
     }
   };
@@ -468,8 +441,8 @@ function ListenerSetup() {
   const apply = async () => {
     if (social.trim().length < 3 || !video) {
       appAlert(
-        "Almost there",
-        "Add your social profile and record the short verification video.",
+        t("listener.almostThere"),
+        t("listener.almostThereBody"),
       );
       return;
     }
@@ -484,14 +457,14 @@ function ListenerSetup() {
       await refreshAccount();
       if (status !== "verified") {
         appAlert(
-          "Submitted for review",
-          "Thanks! Our team verifies listeners to keep people safe. You'll be able to go online once you're approved.",
+          t("listener.submitted"),
+          t("listener.submittedBody"),
         );
       }
     } catch (e) {
       appAlert(
-        "Could not submit",
-        e instanceof ApiRequestError ? e.message : "Try again",
+        t("listener.couldNotSubmit"),
+        e instanceof ApiRequestError ? e.message : t("common.retry"),
       );
     } finally {
       setBusy(false);
@@ -503,37 +476,35 @@ function ListenerSetup() {
       contentContainerStyle={styles.body}
       showsVerticalScrollIndicator={false}
     >
-      <Txt variant="title">Become a listener</Txt>
+      <Txt variant="title">{t("listener.become")}</Txt>
       <Txt variant="muted" style={styles.lead}>
-        Listeners are verified so the space stays genuine and safe. Add a short
-        bio, your social profile, and a quick selfie video. You stay anonymous
-        to seekers, verification is private.
+        {t("listener.setupLead")}
       </Txt>
       <TextField
-        label="Short bio"
+        label={t("listener.bio")}
         value={bio}
         onChangeText={setBio}
-        placeholder="I'm here to listen, no judgment."
+        placeholder={t("listener.bioPlaceholder")}
         maxLength={160}
       />
       <TextField
-        label="Social profile (Instagram / LinkedIn link or @handle)"
+        label={t("listener.social")}
         value={social}
         onChangeText={setSocial}
-        placeholder="@yourhandle or profile link"
+        placeholder={t("listener.socialPlaceholder")}
         autoCapitalize="none"
       />
       <Button
         label={
           video
-            ? "Video recorded, re-record"
-            : "Record a 5-second verification video"
+            ? t("listener.videoRecorded")
+            : t("listener.recordVideo")
         }
         variant={video ? "ghost" : "secondary"}
         onPress={recordVideo}
       />
       <Button
-        label="Apply to listen"
+        label={t("listener.apply")}
         onPress={apply}
         loading={busy}
         disabled={social.trim().length < 3 || !video}
@@ -545,6 +516,9 @@ function ListenerSetup() {
 
 function ListenerAvailable() {
   const router = useRouter();
+  const { t } = useT();
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const account = useAuth((s) => s.account);
   const [online, setOnline] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -649,14 +623,14 @@ function ListenerAvailable() {
       // Verification gate: show a friendly, status-specific title instead of the
       // generic "Could not update" so a listener awaiting review isn't confused.
       if (e instanceof ApiRequestError && e.code === "verification_pending") {
-        appAlert("Verification under review", e.message);
+        appAlert(t("listener.underReview"), e.message);
       } else if (
         e instanceof ApiRequestError &&
         (e.code === "verification_required" || e.code === "verification_rejected")
       ) {
-        appAlert("Verify to go online", e.message);
+        appAlert(t("listener.verifyToGoOnline"), e.message);
       } else {
-        appAlert("Could not update", e instanceof Error ? e.message : "Try again");
+        appAlert(t("listener.couldNotUpdate"), e instanceof Error ? e.message : t("common.retry"));
       }
     } finally {
       setBusy(false);
@@ -679,11 +653,11 @@ function ListenerAvailable() {
       });
     } catch (e) {
       if (e instanceof ApiRequestError && e.code === "offer_gone") {
-        appAlert("Just missed it", "That request was taken or expired.");
+        appAlert(t("listener.justMissed"), t("listener.justMissedBody"));
       } else {
         appAlert(
-          "Could not accept",
-          e instanceof Error ? e.message : "Try again",
+          t("listener.couldNotAccept"),
+          e instanceof Error ? e.message : t("common.retry"),
         );
       }
     }
@@ -704,16 +678,16 @@ function ListenerAvailable() {
     <>
       <View style={styles.body}>
         <Txt variant="title">
-          {online ? "You are available" : "You are offline"}
+          {online ? t("home.available") : t("home.offline")}
         </Txt>
         <Txt variant="muted" style={styles.lead}>
           {online
-            ? "Stay nearby - we'll send you someone who needs to talk."
-            : "Go online when you have a calm moment to listen."}
+            ? t("listener.availStayNearby")
+            : t("listener.availCalmMoment")}
         </Txt>
 
         <View style={[styles.toggleRow, online && styles.toggleRowOn]}>
-          <Txt variant="body">{online ? "Online" : "Offline"}</Txt>
+          <Txt variant="body">{online ? t("common.online") : t("common.offline")}</Txt>
           <Switch
             testID="online-toggle"
             value={online}
@@ -727,10 +701,10 @@ function ListenerAvailable() {
 
       <View style={styles.footerLinks}>
         <Pressable onPress={() => router.push("/(app)/earnings")}>
-          <Txt variant="muted">Earnings</Txt>
+          <Txt variant="muted">{t("home.earnings")}</Txt>
         </Pressable>
         <Pressable onPress={() => router.push("/(app)/preferences")}>
-          <Txt variant="muted">Preferences</Txt>
+          <Txt variant="muted">{t("home.preferences")}</Txt>
         </Pressable>
       </View>
 
@@ -750,16 +724,21 @@ function OfferCard({
   onAccept: () => void;
   onPass: () => void;
 }) {
+  const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   const topics = offer.topics?.length
     ? offer.topics.join(", ")
-    : "something on their mind";
+    : t("offer.something");
   return (
     <View style={styles.overlay}>
       <View style={styles.sheet}>
-        <Txt variant="heading">Someone would like to talk</Txt>
+        <Txt variant="heading">{t("listener.someoneWantsTalk")}</Txt>
         <Txt variant="muted" style={styles.offerLine}>
-          {offer.seekerAlias} wants a {offer.mode === "call" ? "call" : "chat"}{" "}
-          about {topics}.
+          {t("offer.wants", {
+            name: offer.seekerAlias,
+            mode: offer.mode === "call" ? t("offer.modeCall") : t("offer.modeChat"),
+            topics,
+          })}
         </Txt>
         {!!offer.intent && (
           <View style={styles.offerNote}>
@@ -767,124 +746,124 @@ function OfferCard({
           </View>
         )}
         <View style={styles.sheetActions}>
-          <Button label="Accept" onPress={onAccept} />
-          <Button label="Pass" variant="ghost" onPress={onPass} />
+          <Button label={t("listener.accept")} onPress={onAccept} />
+          <Button label={t("listener.pass")} variant="ghost" onPress={onPass} />
         </View>
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  header: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingVertical: spacing.md,
-  },
-  headerLeft: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  bigTitle: {
-    fontSize: font.display,
-    lineHeight: 42,
-    fontWeight: "800",
-    color: colors.text,
-  },
-  modeSwitch: { paddingBottom: spacing.sm },
-  body: { flex: 1, justifyContent: "center", gap: spacing.md },
-  lead: { lineHeight: 22 },
-  actions: { gap: spacing.md, marginTop: spacing.lg },
-  // Home hero card (matches the redesign frame): cozy illustration on top, the
-  // greeting + primary "Quick chat" CTA inside a white rounded card.
-  heroCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.borderSoft,
-    overflow: "hidden",
-    ...elevation.md,
-  },
-  heroImg: { width: "100%", height: 150, resizeMode: "cover" },
-  heroBody: { padding: spacing.lg, gap: spacing.sm },
-  heroTitle: {
-    fontSize: 24,
-    lineHeight: 30,
-    fontWeight: "800",
-    color: colors.text,
-    fontFamily: "PlusJakartaSans_800ExtraBold",
-  },
-  heroLead: { lineHeight: 21, marginBottom: spacing.xs },
-  actionRow: { flexDirection: "row", gap: spacing.md, marginTop: spacing.md },
-  rowBtn: { flex: 1 },
-  toggleRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    padding: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginTop: spacing.lg,
-  },
-  toggleRowOn: { borderColor: colors.primary },
-  footerLinks: {
-    flexDirection: "row",
-    justifyContent: "space-around",
-    paddingVertical: spacing.md,
-    gap: spacing.sm,
-  },
-  navItem: {
-    flex: 1,
-    alignItems: "center",
-    gap: spacing.xs,
-    paddingVertical: spacing.md,
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.borderSoft,
-  },
-  navLabel: { fontSize: font.small },
-  overlay: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: "rgba(0,0,0,0.6)",
-    justifyContent: "flex-end",
-  },
-  sheet: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
-    maxHeight: "88%",
-    gap: spacing.sm,
-  },
-  sheetContent: { gap: spacing.sm, paddingBottom: spacing.md },
-  sheetSection: { marginTop: spacing.md },
-  sheetActions: { gap: spacing.sm, marginTop: spacing.md },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  chip: {
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.bg,
-  },
-  chipOn: { borderColor: colors.primary, backgroundColor: colors.primaryDark },
-  chipText: { color: colors.textMuted, fontSize: font.body },
-  chipTextOn: { color: colors.text, fontWeight: "700" },
-  offerLine: { lineHeight: 22 },
-  offerNote: {
-    padding: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: colors.bg,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  offerNoteText: { color: colors.text, fontStyle: "italic" },
-});
+const makeStyles = (t: ThemedTokens) =>
+  StyleSheet.create({
+    header: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      paddingVertical: spacing.md,
+    },
+    headerRight: { flexDirection: "row", alignItems: "center", gap: spacing.md },
+    bellBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: radius.pill,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: t.colors.surface,
+      borderWidth: 1,
+      borderColor: t.colors.borderSoft,
+    },
+    bigTitle: {
+      fontSize: font.display,
+      lineHeight: 42,
+      fontWeight: "800",
+      color: t.colors.text,
+    },
+    modeSwitch: { paddingBottom: spacing.sm },
+    body: { flex: 1, justifyContent: "center", gap: spacing.md },
+    lead: { lineHeight: 22 },
+    actions: { gap: spacing.md, marginTop: spacing.lg },
+    // Home hero card (matches the redesign frame): cozy illustration on top, the
+    // greeting + primary "Quick chat" CTA inside a white rounded card.
+    heroCard: {
+      backgroundColor: t.colors.surface,
+      borderRadius: radius.xl,
+      borderWidth: 1,
+      borderColor: t.colors.borderSoft,
+      overflow: "hidden",
+      ...t.elevation.md,
+    },
+    heroImg: { width: "100%", height: 200, resizeMode: "cover" },
+    heroBody: { padding: spacing.lg, gap: spacing.sm },
+    heroTitle: {
+      fontSize: 24,
+      lineHeight: 30,
+      fontWeight: "800",
+      color: t.colors.text,
+      fontFamily: "PlusJakartaSans_800ExtraBold",
+    },
+    heroLead: { lineHeight: 21, marginBottom: spacing.xs },
+    actionRow: { flexDirection: "row", gap: spacing.md, marginTop: spacing.md },
+    rowBtn: { flex: 1 },
+    toggleRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      padding: spacing.md,
+      borderRadius: radius.md,
+      backgroundColor: t.colors.surface,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      marginTop: spacing.lg,
+    },
+    toggleRowOn: { borderColor: t.colors.primary },
+    footerLinks: {
+      flexDirection: "row",
+      justifyContent: "space-around",
+      paddingVertical: spacing.md,
+      gap: spacing.sm,
+    },
+    overlay: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      backgroundColor: "rgba(0,0,0,0.6)",
+      justifyContent: "flex-end",
+    },
+    sheet: {
+      backgroundColor: t.colors.surface,
+      borderTopLeftRadius: radius.lg,
+      borderTopRightRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      padding: spacing.lg,
+      maxHeight: "88%",
+      gap: spacing.sm,
+    },
+    sheetContent: { gap: spacing.sm, paddingBottom: spacing.md },
+    sheetSection: { marginTop: spacing.md },
+    sheetActions: { gap: spacing.sm, marginTop: spacing.md },
+    chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+    chip: {
+      paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.pill,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      backgroundColor: t.colors.bg,
+    },
+    chipOn: { borderColor: t.colors.primary, backgroundColor: t.colors.primaryDark },
+    chipText: { color: t.colors.textMuted, fontSize: font.body },
+    chipTextOn: { color: t.colors.text, fontWeight: "700" },
+    offerLine: { lineHeight: 22 },
+    offerNote: {
+      padding: spacing.md,
+      borderRadius: radius.md,
+      backgroundColor: t.colors.bg,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+    },
+    offerNoteText: { color: t.colors.text, fontStyle: "italic" },
+  });

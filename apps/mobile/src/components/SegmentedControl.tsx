@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { colors, font, radius, spacing } from '@/theme';
+import { font, radius, spacing } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 export interface Segment<T extends string> {
   value: T;
@@ -14,6 +15,7 @@ interface Props<T extends string> {
 
 /** A pill-style two-or-more option switch (e.g. seeker / listener mode). */
 export function SegmentedControl<T extends string>({ segments, value, onChange }: Props<T>) {
+  const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.track}>
       {segments.map((s) => {
@@ -32,23 +34,24 @@ export function SegmentedControl<T extends string>({ segments, value, onChange }
   );
 }
 
-const styles = StyleSheet.create({
-  track: {
-    flexDirection: 'row',
-    backgroundColor: colors.surface,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.xs,
-    gap: spacing.xs,
-  },
-  segment: {
-    flex: 1,
-    paddingVertical: spacing.sm + 2,
-    alignItems: 'center',
-    borderRadius: radius.pill,
-  },
-  segmentSelected: { backgroundColor: colors.primary },
-  label: { color: colors.textMuted, fontSize: font.body, fontWeight: '700' },
-  labelSelected: { color: colors.bg },
-});
+const makeStyles = (t: ThemedTokens) =>
+  StyleSheet.create({
+    track: {
+      flexDirection: 'row',
+      backgroundColor: t.colors.surface,
+      borderRadius: radius.pill,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      padding: spacing.xs,
+      gap: spacing.xs,
+    },
+    segment: {
+      flex: 1,
+      paddingVertical: spacing.sm + 2,
+      alignItems: 'center',
+      borderRadius: radius.pill,
+    },
+    segmentSelected: { backgroundColor: t.colors.primary },
+    label: { color: t.colors.textMuted, fontSize: font.body, fontWeight: '700' },
+    labelSelected: { color: t.colors.bg },
+  });

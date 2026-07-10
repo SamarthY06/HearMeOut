@@ -9,12 +9,15 @@ import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
 import { Txt } from '@/components/Text';
 import { ApiRequestError, api } from '@/lib/api';
-import { genderLabel } from '@/lib/options';
+import { tLanguage, tTopic, tGender, useT } from '@/lib/i18n';
 import type { ListenerCard, SessionMode } from '@/lib/types';
-import { colors, radius, spacing } from '@/theme';
+import { radius, spacing } from '@/theme';
+import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 export default function ListenerProfile() {
   const router = useRouter();
+  const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   const { id } = useLocalSearchParams<{ id: string }>();
   const [listener, setListener] = useState<ListenerCard | null>(null);
   const [loading, setLoading] = useState(true);
@@ -50,9 +53,9 @@ export default function ListenerProfile() {
       });
     } catch (e) {
       if (e instanceof ApiRequestError && e.code === 'no_listeners') {
-        appAlert(`${listener.alias} just got busy`, 'They are talking to someone else right now. Try another listener.');
+        appAlert(t('profile.gotBusy', { name: listener.alias }), t('profile.gotBusyBody'));
       } else {
-        appAlert('Could not connect', e instanceof Error ? e.message : 'Try again');
+        appAlert(t('profile.couldNotConnect'), e instanceof Error ? e.message : t('common.retry'));
       }
     } finally {
       setConnecting(null);
@@ -62,7 +65,7 @@ export default function ListenerProfile() {
   if (loading) {
     return (
       <Screen>
-        <Txt variant="muted">Loading profile...</Txt>
+        <Txt variant="muted">{t('profile.loading')}</Txt>
       </Screen>
     );
   }
@@ -71,10 +74,10 @@ export default function ListenerProfile() {
     return (
       <Screen>
         <View style={styles.header}>
-          <Txt variant="heading">Profile</Txt>
-          <Button label="Back" variant="ghost" onPress={() => router.back()} />
+          <Txt variant="heading">{t('profile.title')}</Txt>
+          <Button label={t('common.back')} variant="ghost" onPress={() => router.back()} />
         </View>
-        <Txt variant="muted">This listener is no longer available.</Txt>
+        <Txt variant="muted">{t('profile.unavailable')}</Txt>
       </Screen>
     );
   }
@@ -82,8 +85,8 @@ export default function ListenerProfile() {
   return (
     <Screen>
       <View style={styles.header}>
-        <Txt variant="heading">Profile</Txt>
-        <Button label="Back" variant="ghost" onPress={() => router.back()} />
+        <Txt variant="heading">{t('profile.title')}</Txt>
+        <Button label={t('common.back')} variant="ghost" onPress={() => router.back()} />
       </View>
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -98,17 +101,17 @@ export default function ListenerProfile() {
             {listener.available ? (
               <View style={styles.availRow}>
                 <View style={styles.dot} />
-                <Txt variant="muted">Active now</Txt>
+                <Txt variant="muted">{t('profile.activeNow')}</Txt>
               </View>
             ) : null}
           </View>
-          <Txt variant="muted">{genderLabel(listener.gender)}</Txt>
+          <Txt variant="muted">{tGender(listener.gender)}</Txt>
         </View>
 
         {listener.about ? (
           <View style={styles.section}>
             <Txt variant="body" style={styles.sectionTitle}>
-              About
+              {t('profile.about')}
             </Txt>
             <Txt variant="muted" style={styles.body}>
               {listener.about}
@@ -119,7 +122,7 @@ export default function ListenerProfile() {
         {listener.bio ? (
           <View style={styles.section}>
             <Txt variant="body" style={styles.sectionTitle}>
-              As a listener
+              {t('profile.asListener')}
             </Txt>
             <Txt variant="muted" style={styles.body}>
               {listener.bio}
@@ -145,13 +148,13 @@ export default function ListenerProfile() {
         {listener.topics.length > 0 ? (
           <View style={styles.section}>
             <Txt variant="body" style={styles.sectionTitle}>
-              Comfortable with
+              {t('profile.comfortableWith')}
             </Txt>
             <View style={styles.pills}>
-              {listener.topics.map((t) => (
-                <View key={t} style={styles.pill}>
+              {listener.topics.map((tp) => (
+                <View key={tp} style={styles.pill}>
                   <Txt variant="muted" style={styles.pillText}>
-                    {t}
+                    {tTopic(tp)}
                   </Txt>
                 </View>
               ))}
@@ -162,18 +165,18 @@ export default function ListenerProfile() {
         {listener.languages.length > 0 ? (
           <View style={styles.section}>
             <Txt variant="body" style={styles.sectionTitle}>
-              Speaks
+              {t('profile.speaks')}
             </Txt>
-            <Txt variant="muted">{listener.languages.join(', ')}</Txt>
+            <Txt variant="muted">{listener.languages.map(tLanguage).join(', ')}</Txt>
           </View>
         ) : null}
 
         <View style={styles.section}>
           <TextField
-            label="What's on your mind? (optional)"
+            label={t('profile.noteLabel')}
             value={intent}
             onChangeText={setIntent}
-            placeholder="A few words help them understand"
+            placeholder={t('profile.notePlaceholder')}
             maxLength={280}
             multiline
           />
@@ -182,13 +185,13 @@ export default function ListenerProfile() {
 
       <View style={styles.footer}>
         <Button
-          label="Hear me, please."
+          label={t('profile.hearMe')}
           onPress={() => connect('chat')}
           loading={connecting === 'chat'}
           style={styles.flex}
         />
         <Button
-          label="Call"
+          label={t('profile.call')}
           variant="secondary"
           onPress={() => connect('call')}
           loading={connecting === 'call'}
@@ -199,7 +202,7 @@ export default function ListenerProfile() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -211,15 +214,15 @@ const styles = StyleSheet.create({
   name: { marginTop: spacing.sm },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap', justifyContent: 'center' },
   availRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  dot: { width: 8, height: 8, borderRadius: radius.pill, backgroundColor: colors.success },
+  dot: { width: 8, height: 8, borderRadius: radius.pill, backgroundColor: t.colors.success },
   section: { gap: spacing.sm },
   sectionTitle: { fontWeight: '700' },
   body: { lineHeight: 22 },
   prompt: {
-    backgroundColor: colors.surface,
+    backgroundColor: t.colors.surface,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: t.colors.border,
     padding: spacing.md,
     gap: 2,
   },
@@ -227,7 +230,7 @@ const styles = StyleSheet.create({
   promptA: { fontWeight: '600' },
   pills: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   pill: {
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: t.colors.surfaceAlt,
     borderRadius: radius.pill,
     paddingHorizontal: spacing.sm,
     paddingVertical: 4,
