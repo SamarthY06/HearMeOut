@@ -18,7 +18,6 @@ func TestHTTP_RealtimeFlow(t *testing.T) {
 	issuer := auth.NewTokenIssuer("test-key")
 	authSvc := auth.NewService(
 		auth.NewRepo(nil), // repo unused by the auth middleware (Parse-only path)
-		auth.NewOTPService(rdb, auth.NewMockSMSSender(nil), ""),
 		issuer, "hmac",
 	)
 	svc := NewService(NewTokenMinter("centsecret"), NewChatStore(rdb), &fakePublisher{}, memberOf(seeker, listener))

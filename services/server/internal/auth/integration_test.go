@@ -67,7 +67,7 @@ func testPool(t *testing.T) *pgxpool.Pool {
 // identity, a phone validator, and a capturing mailer.
 func newService(t *testing.T, id social.Identity) (*Service, *captureMailer) {
 	pool := testPool(t)
-	svc := NewService(NewRepo(pool), nil, NewTokenIssuer("test-key"), "test-hmac")
+	svc := NewService(NewRepo(pool), NewTokenIssuer("test-key"), "test-hmac")
 	svc.SetSocialVerifiers(fakeVerifier{id: id}, nil)
 	svc.SetPhoneValidator(NewPhoneValidator("IN", nil))
 	mailer := &captureMailer{}

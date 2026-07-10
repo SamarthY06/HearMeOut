@@ -15,7 +15,7 @@ func TestHTTP_CallToken(t *testing.T) {
 	sid := uuid.New()
 
 	issuer := auth.NewTokenIssuer("test-key")
-	authSvc := auth.NewService(auth.NewRepo(nil), nil, issuer, "hmac")
+	authSvc := auth.NewService(auth.NewRepo(nil), issuer, "hmac")
 	svc := newSvc(lookupOf(SessionInfo{Seeker: seeker, Listener: listener, Mode: "call", Status: "active"}, nil), &fakePub{})
 	h := NewHandler(svc, authSvc.Middleware())
 	mux := http.NewServeMux()

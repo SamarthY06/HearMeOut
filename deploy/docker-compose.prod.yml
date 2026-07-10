@@ -116,15 +116,6 @@ services:
       # testing). MUST be off for public launch — real listeners need review.
       LISTENER_AUTO_VERIFY: ${LISTENER_AUTO_VERIFY:-false}
 
-      # SMS OTP (MSG91). Empty -> mock sender (dev only; set for real OTPs).
-      SMS_PROVIDER: ${SMS_PROVIDER:-}
-      MSG91_AUTH_KEY: ${MSG91_AUTH_KEY:-}
-      MSG91_TEMPLATE_ID: ${MSG91_TEMPLATE_ID:-}
-      MSG91_SENDER_ID: ${MSG91_SENDER_ID:-}
-      # Demo master OTP: fixed code that logs in any number. Empty = disabled.
-      # REMOVE before public launch (login backdoor by design).
-      MASTER_OTP: ${MASTER_OTP:-}
-
       # Push (FCM). Path to the service-account JSON mounted below.
       PUSH_PROVIDER: ${PUSH_PROVIDER:-}
       FCM_CREDENTIALS_FILE: ${FCM_CREDENTIALS_FILE:-}

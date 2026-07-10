@@ -28,8 +28,7 @@ type EmailService struct {
 	rdb        redis.UniversalClient
 	log        *slog.Logger
 	codes      codeSender
-	autoVerify bool   // dev: accept any code (mirrors the selfie dev-bypass)
-	master     string // demo master code (shared with MASTER_OTP); empty = disabled
+	autoVerify bool // dev: accept any code (mirrors the selfie dev-bypass)
 }
 
 // codeSender delivers the email verification code (mock logs it; prod sends mail).
@@ -41,8 +40,8 @@ const emailCodeTTL = 10 * time.Minute
 
 // NewEmailService wires the email verification service. autoVerify (dev only)
 // accepts any code so local/e2e flows aren't blocked; prod checks the real code.
-func NewEmailService(pool *pgxpool.Pool, rdb redis.UniversalClient, logger *slog.Logger, sender codeSender, autoVerify bool, master string) *EmailService {
-	return &EmailService{pool: pool, rdb: rdb, log: logger, codes: sender, autoVerify: autoVerify, master: master}
+func NewEmailService(pool *pgxpool.Pool, rdb redis.UniversalClient, logger *slog.Logger, sender codeSender, autoVerify bool) *EmailService {
+	return &EmailService{pool: pool, rdb: rdb, log: logger, codes: sender, autoVerify: autoVerify}
 }
 
 func emailCodeKey(accountID uuid.UUID) string { return "email:code:" + accountID.String() }
@@ -74,15 +73,7 @@ func (s *EmailService) Start(ctx context.Context, accountID uuid.UUID, email str
 
 // Confirm checks the code and marks the email verified.
 func (s *EmailService) Confirm(ctx context.Context, accountID uuid.UUID, code string) error {
-	// Demo master code (shared with MASTER_OTP): accept a fixed code so onboarding
-	// completes without a real email provider. The runtime override (admin System
-	// page) wins over the env value. Empty = disabled.
-	master := s.master
-	if v, err := s.rdb.Get(ctx, auth.MasterOTPKey).Result(); err == nil {
-		master = v
-	}
-	masterOK := master != "" && strings.TrimSpace(code) == master
-	if !s.autoVerify && !masterOK {
+	if !s.autoVerify {
 		want, err := s.rdb.Get(ctx, emailCodeKey(accountID)).Result()
 		if err != nil || want == "" {
 			return errCodeExpired

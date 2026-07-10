@@ -78,17 +78,8 @@ func main() {
 	defer rdb.Close()
 
 	// --- modules ---
-	var smsSender auth.SMSSender = auth.NewMockSMSSender(logger)
-	if cfg.SMSProvider == "msg91" && cfg.MSG91AuthKey != "" {
-		smsSender = auth.NewMSG91Sender(cfg.MSG91AuthKey, cfg.MSG91TemplateID, cfg.MSG91SenderID)
-		logger.Info("sms provider", "provider", "msg91")
-	}
-	if cfg.MasterOTP != "" {
-		logger.Warn("MASTER OTP ENABLED - a fixed code logs in ANY number; remove MASTER_OTP before public launch")
-	}
 	authSvc := auth.NewService(
 		auth.NewRepo(pool.Pool),
-		auth.NewOTPService(rdb.Client, smsSender, cfg.MasterOTP),
 		auth.NewTokenIssuer(cfg.JWTSigningKey),
 		cfg.PhoneHMACSecret,
 	)
@@ -156,7 +147,7 @@ func main() {
 	}
 	verificationHandler := verification.NewHandler(verificationRepo, verificationStore, authMW, cfg.Env != "prod" || cfg.ListenerAutoVerify)
 
-	emailSvc := verification.NewEmailService(pool.Pool, rdb.Client, logger, verification.MockEmailSender{Log: logger}, cfg.Env != "prod", cfg.MasterOTP)
+	emailSvc := verification.NewEmailService(pool.Pool, rdb.Client, logger, verification.MockEmailSender{Log: logger}, cfg.Env != "prod")
 	emailHandler := verification.NewEmailHandler(emailSvc, authMW)
 	emailGate := verification.RequireEmail(emailSvc)
 
@@ -382,8 +373,6 @@ func main() {
 		StartedAt:    startedAt,
 		Version:      cfg.Env,
 		Env:          cfg.Env,
-		MasterOTPEnv: cfg.MasterOTP,
-		SMSProvider:  cfg.SMSProvider,
 		AIEnabled:    cfg.AIEnabled,
 		PaymentsMode: paymentsMode,
 		Rdb:          rdb.Client,

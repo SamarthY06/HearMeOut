@@ -16,9 +16,6 @@ func TestLoad_DevDefaults(t *testing.T) {
 	if c.HTTPAddr != ":8080" {
 		t.Errorf("HTTPAddr default = %q, want :8080", c.HTTPAddr)
 	}
-	if c.SMSProvider != "mock" {
-		t.Errorf("SMSProvider default = %q, want mock", c.SMSProvider)
-	}
 	if c.IsProd() {
 		t.Errorf("IsProd() = true, want false for dev")
 	}

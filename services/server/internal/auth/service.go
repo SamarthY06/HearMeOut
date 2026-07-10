@@ -29,7 +29,6 @@ type LoginSeeder interface {
 // Service is the auth application service.
 type Service struct {
 	repo       *Repo
-	otp        *OTPService
 	issuer     *TokenIssuer
 	hmacSecret string
 	seeder     LoginSeeder
@@ -41,8 +40,8 @@ type Service struct {
 }
 
 // NewService wires the auth service.
-func NewService(repo *Repo, otp *OTPService, issuer *TokenIssuer, hmacSecret string) *Service {
-	return &Service{repo: repo, otp: otp, issuer: issuer, hmacSecret: hmacSecret}
+func NewService(repo *Repo, issuer *TokenIssuer, hmacSecret string) *Service {
+	return &Service{repo: repo, issuer: issuer, hmacSecret: hmacSecret}
 }
 
 // SetLoginSeeder attaches an optional login seeder (wired after the wallet repo

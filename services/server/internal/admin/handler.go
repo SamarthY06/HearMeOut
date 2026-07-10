@@ -42,7 +42,6 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/admin/login", h.secure(http.HandlerFunc(h.login)))
 	mux.Handle("GET /v1/admin/stats", h.mw(h.stats))
 	mux.Handle("GET /v1/admin/system", h.mw(h.system))
-	mux.Handle("POST /v1/admin/system/master-otp", h.mw(h.toggleMasterOTP))
 	mux.Handle("GET /v1/admin/online", h.mw(h.online))
 	mux.Handle("GET /v1/admin/sessions", h.mw(h.sessions))
 	mux.Handle("GET /v1/admin/sessions/{id}", h.mw(h.sessionDetail))

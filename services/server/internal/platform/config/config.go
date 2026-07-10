@@ -65,14 +65,6 @@ type Config struct {
 	RazorpayWebhookSec  string
 	RazorpayBaseURL     string
 
-	SMSProvider     string // mock | msg91
-	MSG91AuthKey    string
-	MSG91TemplateID string
-	MSG91SenderID   string
-	// MasterOTP, if set, is accepted as a valid OTP for ANY phone number. Demo
-	// only, so the app can be shown without live SMS. MUST be empty in a real
-	// public launch — it is a login backdoor by design.
-	MasterOTP string
 
 	// Push (FCM). Provider mock until credentials are supplied.
 	PushProvider       string // mock | fcm
@@ -156,11 +148,6 @@ func Load() (*Config, error) {
 		RazorpayKeySecret:   getEnv("RAZORPAY_KEY_SECRET", ""),
 		RazorpayWebhookSec:  getEnv("RAZORPAY_WEBHOOK_SECRET", ""),
 		RazorpayBaseURL:     getEnv("RAZORPAY_BASE_URL", ""),
-		SMSProvider:         getEnv("SMS_PROVIDER", "mock"),
-		MSG91AuthKey:        getEnv("MSG91_AUTH_KEY", ""),
-		MSG91TemplateID:     getEnv("MSG91_TEMPLATE_ID", ""),
-		MSG91SenderID:       getEnv("MSG91_SENDER_ID", ""),
-		MasterOTP:           getEnv("MASTER_OTP", ""),
 		PushProvider:        getEnv("PUSH_PROVIDER", "mock"),
 		FCMProjectID:        getEnv("FCM_PROJECT_ID", ""),
 		FCMCredentialsJSON:  getEnv("FCM_CREDENTIALS_JSON", ""),

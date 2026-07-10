@@ -20,7 +20,6 @@ func httpFixture(t *testing.T) (*httptest.Server, *pgxpool.Pool, func(id uuid.UU
 	issuer := auth.NewTokenIssuer("test-key")
 	authSvc := auth.NewService(
 		auth.NewRepo(pool),
-		auth.NewOTPService(rdb, auth.NewMockSMSSender(nil), ""),
 		issuer, "test-hmac",
 	)
 	svc := NewService(NewRepo(pool), NewMatcher(rdb), profile.NewRepo(pool), nil)

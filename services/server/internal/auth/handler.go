@@ -211,16 +211,6 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusBadRequest, errorBody("invalid_phone", "enter a valid phone number"))
 	case errors.Is(err, ErrPhoneNotLive):
 		writeJSON(w, http.StatusBadRequest, errorBody("phone_unreachable", "this number could not be verified"))
-	case errors.Is(err, ErrOTPTooSoon):
-		writeJSON(w, http.StatusTooManyRequests, errorBody("otp_too_soon", "please wait before requesting another code"))
-	case errors.Is(err, ErrOTPRateLimited):
-		writeJSON(w, http.StatusTooManyRequests, errorBody("otp_rate_limited", "too many requests, try later"))
-	case errors.Is(err, ErrOTPTooManyAttempt):
-		writeJSON(w, http.StatusTooManyRequests, errorBody("otp_too_many_attempts", "too many attempts, request a new code"))
-	case errors.Is(err, ErrOTPExpired):
-		writeJSON(w, http.StatusBadRequest, errorBody("otp_expired", "code expired or not requested"))
-	case errors.Is(err, ErrOTPInvalid):
-		writeJSON(w, http.StatusUnauthorized, errorBody("otp_invalid", "incorrect code"))
 	case errors.Is(err, ErrInvalidToken):
 		writeJSON(w, http.StatusUnauthorized, errorBody("invalid_token", "invalid or expired token"))
 	case errors.Is(err, ErrAccountNotFound):

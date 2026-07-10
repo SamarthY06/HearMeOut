@@ -85,7 +85,7 @@ func TestVerification_RequireVerifiedGate(t *testing.T) {
 	}
 
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	mw := auth.NewService(auth.NewRepo(pool), nil, issuer, "test-hmac").Middleware()
+	mw := auth.NewService(auth.NewRepo(pool), issuer, "test-hmac").Middleware()
 	handler := mw(RequireVerified(repo)(ok))
 
 	req := func() *http.Request {

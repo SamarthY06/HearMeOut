@@ -76,7 +76,7 @@ func TestHTTP_RegisterDevice(t *testing.T) {
 	pool := testPool(t)
 	acc := seedAccount(t, pool)
 	issuer := auth.NewTokenIssuer("k")
-	authSvc := auth.NewService(auth.NewRepo(nil), nil, issuer, "hmac")
+	authSvc := auth.NewService(auth.NewRepo(nil), issuer, "hmac")
 	h := NewHandler(NewRepo(pool), authSvc.Middleware())
 	mux := http.NewServeMux()
 	h.RegisterRoutes(mux)

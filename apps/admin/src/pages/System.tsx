@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { api, ApiError } from '../api';
+import { api } from '../api';
 import { useAsync } from '../lib/hooks';
 import { Empty, ErrorBox, Spinner } from '../components/ui';
 
@@ -14,22 +13,7 @@ function fmtUptime(sec: number): string {
 
 export function System() {
   const sys = useAsync(() => api.system(), []);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState('');
   const d = sys.data;
-
-  const toggleMaster = async (enable: boolean) => {
-    setBusy(true);
-    setMsg('');
-    try {
-      await api.setMasterOtp(enable);
-      sys.reload();
-    } catch (e) {
-      setMsg(e instanceof ApiError ? e.message : 'Could not update master OTP');
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const healthy = d ? d.health.database === 'ok' && d.health.redis === 'ok' : false;
 
@@ -47,13 +31,6 @@ export function System() {
 
       {d ? (
         <>
-          {d.flags.master_otp_enabled ? (
-            <div className="error">
-              Master OTP is ENABLED ({d.flags.master_otp_source}). A fixed code logs in any phone number,
-              so disable it before public launch.
-            </div>
-          ) : null}
-
           <div className="stat-grid">
             <div className={healthy ? 'stat' : 'stat warn'}>
               <div className="stat-value">{healthy ? 'Healthy' : 'Degraded'}</div>
@@ -108,37 +85,11 @@ export function System() {
                   </td>
                 </tr>
                 <tr>
-                  <td>SMS provider</td>
-                  <td>
-                    <span className={d.flags.sms_provider === 'mock' ? 'status pending' : 'status verified'}>
-                      {d.flags.sms_provider}
-                    </span>
-                  </td>
-                </tr>
-                <tr>
                   <td>AI companion</td>
                   <td>{d.flags.ai_enabled ? 'enabled' : 'disabled'}</td>
                 </tr>
-                <tr>
-                  <td>Master OTP (demo backdoor)</td>
-                  <td>
-                    <span className={d.flags.master_otp_enabled ? 'status pending' : 'status verified'}>
-                      {d.flags.master_otp_enabled ? `on (${d.flags.master_otp_source})` : 'off'}
-                    </span>{' '}
-                    {d.flags.master_otp_enabled ? (
-                      <button className="ghost" disabled={busy} onClick={() => toggleMaster(false)}>
-                        Disable
-                      </button>
-                    ) : (
-                      <button className="ghost" disabled={busy} onClick={() => toggleMaster(true)}>
-                        Enable
-                      </button>
-                    )}
-                  </td>
-                </tr>
               </tbody>
             </table>
-            {msg ? <p className="muted small">{msg}</p> : null}
           </section>
 
           <section className="card">
