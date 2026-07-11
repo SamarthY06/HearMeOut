@@ -24,8 +24,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   android: {
     package: 'com.hearmeout.app',
     // versionCode is managed locally (eas.json appVersionSource=local). Bump on
-    // every Play upload; 10 was the dev-login-removed AAB, 11 adds the back-button fix.
-    versionCode: 11,
+    // every Play upload; 11 was the back-button fix, 12 adds the redesign batch
+    // (expo-camera liveness, notifications handler, listener states, free chat,
+    // payment verify, AI resume). versionName stays 1.0.0 (what users see).
+    versionCode: 12,
     // On EAS builds this resolves to the GOOGLE_SERVICES_JSON file secret (kept out
     // of git); locally it falls back to the on-disk file for dev.
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
