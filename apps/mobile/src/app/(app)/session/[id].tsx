@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  BackHandler,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -20,7 +21,7 @@ import { Stars } from "@/components/Stars";
 import { QuickExit } from "@/components/QuickExit";
 import { ReportSheet } from "@/components/ReportSheet";
 import { AudioWaveform } from "@/components/AudioWaveform";
-import { api } from "@/lib/api";
+import { api, ApiRequestError } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { callManager } from "@/lib/call";
 import { realtime } from "@/lib/realtime";
@@ -141,13 +142,15 @@ export default function SessionScreen() {
     const sessionChannel = `session:${sessionId}`;
     const userChannel = myId ? `user:${myId}` : null;
     let cancelled = false;
+    let disposeSession: (() => void) | null = null;
+    let disposeUser: (() => void) | null = null;
     (async () => {
       try {
         const hist = await api.history(sessionId);
         if (!cancelled) hist.messages.forEach(addMessage);
         await realtime.connect();
         if (cancelled) return;
-        realtime.subscribe(sessionChannel, (data) => {
+        disposeSession = realtime.subscribe(sessionChannel, (data) => {
           if (isSessionTerminated(data)) {
             onTerminated(data.reportedId === myId);
             return;
@@ -166,7 +169,7 @@ export default function SessionScreen() {
           addMessage(data as ChatMessage);
         });
         if (userChannel) {
-          realtime.subscribe(userChannel, (data) => {
+          disposeUser = realtime.subscribe(userChannel, (data) => {
             if (isSessionGhosted(data)) {
               if (data.sessionId === sessionId) {
                 appAlert(
@@ -196,8 +199,8 @@ export default function SessionScreen() {
     })();
     return () => {
       cancelled = true;
-      realtime.unsubscribe(sessionChannel);
-      if (userChannel) realtime.unsubscribe(userChannel);
+      disposeSession?.();
+      disposeUser?.();
     };
   }, [sessionId, myId, addMessage, onTerminated, router]);
 
@@ -217,17 +220,36 @@ export default function SessionScreen() {
           onRemoteJoined: () => setPeerOnCall(true),
           onRemoteLeft: () => setPeerOnCall(false),
           // Mic couldn't start (denied / no hardware): stay on the call so the
-          // user can still hear the other person; just flag mute.
-          onMicFailed: () => setMuted(true),
+          // user can still hear the other person; flag mute and say why.
+          onMicFailed: () => {
+            setMuted(true);
+            appAlert(t("session.micOffTitle"), t("session.micOffBody"));
+          },
         });
       } catch (e) {
-        if (active) {
-          setCallState("ended");
-          appAlert(
-            t("session.callFailed"),
-            e instanceof Error ? e.message : t("common.retry"),
-          );
+        if (!active) return;
+        // No balance for the listener-escalated call: send the seeker to the
+        // top-up screen (same as the initial call request) instead of dumping
+        // them on a dead "call ended" surface with no way to pay.
+        if (e instanceof ApiRequestError && e.code === "insufficient_balance") {
+          setMode("chat");
+          setCallState("idle");
+          router.push({
+            pathname: "/(app)/insufficient-balance",
+            params: {
+              context: "call",
+              required_paise: String(e.requiredPaise ?? ""),
+              balance_paise: String(e.balancePaise ?? 0),
+              return_to: "home",
+            },
+          });
+          return;
         }
+        setCallState("ended");
+        appAlert(
+          t("session.callFailed"),
+          e instanceof Error ? e.message : t("common.retry"),
+        );
       }
     })();
     return () => {
@@ -289,7 +311,14 @@ export default function SessionScreen() {
     Haptics.selectionAsync().catch(() => {});
     const next = !muted;
     setMuted(next);
-    await callManager.setMuted(next);
+    try {
+      await callManager.setMuted(next);
+    } catch {
+      // Enabling the mic failed (permission denied): keep the UI muted and tell
+      // the user why, rather than showing "unmuted" over a dead mic.
+      setMuted(true);
+      if (!next) appAlert(t("session.micOffTitle"), t("session.micOffBody"));
+    }
   };
 
   // End the voice call: drop the room + close the session, then surface the calm
@@ -304,7 +333,7 @@ export default function SessionScreen() {
     setCallState("ended");
   };
 
-  const leave = async () => {
+  const leave = useCallback(async () => {
     try {
       await callManager.stop();
       await api.endSession(sessionId);
@@ -313,7 +342,23 @@ export default function SessionScreen() {
     }
     // Ask for a quick rating before returning home (feeds the matcher).
     setFeedbackOpen(true);
-  };
+  }, [sessionId]);
+
+  // Android hardware back must run the same graceful teardown as the on-screen
+  // back/End controls: stop the call (kills the mic) and end the session so the
+  // other person is not stranded in a "peer left" state, then prompt for
+  // feedback. If an end/feedback overlay is already showing, back returns home.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (ended || feedbackOpen) {
+        router.replace("/(app)/home");
+        return true;
+      }
+      void leave();
+      return true;
+    });
+    return () => sub.remove();
+  }, [ended, feedbackOpen, leave, router]);
 
   const submitFeedback = async (
     sentiment: "up" | "down",

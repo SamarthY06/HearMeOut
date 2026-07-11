@@ -92,10 +92,11 @@ function useScheduleConnect() {
     if (!account?.id) return;
     const channel = `user:${account.id}`;
     let active = true;
+    let dispose: (() => void) | null = null;
     (async () => {
       await realtime.connect();
       if (!active) return;
-      realtime.subscribe(channel, (data) => {
+      dispose = realtime.subscribe(channel, (data) => {
         if (!isScheduleConnect(data)) return;
         const iAmSeeker = data.seekerId === account.id;
         if (iAmSeeker) {
@@ -128,7 +129,7 @@ function useScheduleConnect() {
     })();
     return () => {
       active = false;
-      realtime.unsubscribe(channel);
+      dispose?.();
     };
   }, [account?.id, router]);
 }
@@ -569,18 +570,19 @@ function ListenerAvailable() {
   useEffect(() => {
     if (!online || !account) return;
     let cancelled = false;
+    let dispose: (() => void) | null = null;
     const channel = `user:${account.id}`;
     (async () => {
       try {
         await realtime.connect();
-        if (!cancelled) realtime.subscribe(channel, handleEvent);
+        if (!cancelled) dispose = realtime.subscribe(channel, handleEvent);
       } catch {
         /* connection retried by centrifuge */
       }
     })();
     return () => {
       cancelled = true;
-      realtime.unsubscribe(channel);
+      dispose?.();
     };
   }, [online, account, handleEvent]);
 

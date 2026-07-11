@@ -225,6 +225,8 @@ const en: Dict = {
   "session.noResponse": "Listener didn't respond",
   "session.noResponseBody": "You haven't been charged, let's find someone else.",
   "session.callFailed": "Call could not connect",
+  "session.micOffTitle": "Microphone is off",
+  "session.micOffBody": "We could not access your mic, so you are muted. You can still hear the other person. To talk, allow microphone access in Settings.",
   "session.msgNotSent": "Message not sent",
   "session.callStartFail": "Could not start the call",
   "session.endedFlaggedBody":
@@ -338,6 +340,13 @@ const en: Dict = {
   "conn.talkLater": "Talk later",
   "conn.unavailable": "{name} isn't available",
   "conn.unavailableBody": "They may be offline right now.",
+  "conn.companions": "Your companions",
+
+  // ---- exit (Android back-to-exit confirmation) ----
+  "exit.title": "Leave HearMeOut?",
+  "exit.body": "Do you want to exit the app?",
+  "exit.stay": "Stay",
+  "exit.confirm": "Exit",
 
   // ---- crisis ----
   "crisis.title": "You're not alone",
@@ -888,6 +897,8 @@ const hi: Dict = {
   "session.noResponse": "श्रोता ने जवाब नहीं दिया",
   "session.noResponseBody": "आपसे शुल्क नहीं लिया गया, चलिए किसी और को ढूँढते हैं।",
   "session.callFailed": "कॉल नहीं जुड़ सका",
+  "session.micOffTitle": "माइक्रोफ़ोन बंद है",
+  "session.micOffBody": "हम आपके माइक तक नहीं पहुँच सके, इसलिए आप म्यूट हैं। आप अब भी दूसरे व्यक्ति को सुन सकते हैं। बात करने के लिए, सेटिंग्स में माइक्रोफ़ोन की अनुमति दें।",
   "session.msgNotSent": "संदेश नहीं भेजा गया",
   "session.callStartFail": "कॉल शुरू नहीं हो सका",
   "session.endedFlaggedBody":
@@ -1000,6 +1011,13 @@ const hi: Dict = {
   "conn.talkLater": "बाद में बात करें",
   "conn.unavailable": "{name} उपलब्ध नहीं हैं",
   "conn.unavailableBody": "वे अभी ऑफ़लाइन हो सकते हैं।",
+  "conn.companions": "आपके साथी",
+
+  // ---- exit (Android back-to-exit confirmation) ----
+  "exit.title": "HearMeOut छोड़ें?",
+  "exit.body": "क्या आप ऐप से बाहर निकलना चाहते हैं?",
+  "exit.stay": "रुकें",
+  "exit.confirm": "बाहर निकलें",
 
   // ---- crisis ----
   "crisis.title": "आप अकेले नहीं हैं",

@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { BackHandler, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -64,18 +64,19 @@ export default function SearchingScreen() {
   useEffect(() => {
     if (!myId) return;
     let cancelled = false;
+    let dispose: (() => void) | null = null;
     const channel = `user:${myId}`;
     (async () => {
       try {
         await realtime.connect();
-        if (!cancelled) realtime.subscribe(channel, onEvent);
+        if (!cancelled) dispose = realtime.subscribe(channel, onEvent);
       } catch {
         /* centrifuge retries; polling covers us */
       }
     })();
     return () => {
       cancelled = true;
-      realtime.unsubscribe(channel);
+      dispose?.();
     };
   }, [myId, onEvent]);
 
@@ -106,7 +107,7 @@ export default function SearchingScreen() {
     };
   }, [requestId, goToSession]);
 
-  const cancel = async () => {
+  const cancel = useCallback(async () => {
     done.current = true;
     try {
       if (requestId) await api.cancelRequest(requestId);
@@ -114,7 +115,18 @@ export default function SearchingScreen() {
       /* best-effort */
     }
     router.replace('/(app)/home');
-  };
+  }, [requestId, router]);
+
+  // Android hardware back must cancel the pending request (same as the Cancel
+  // button), otherwise the request stays live server-side and a listener can
+  // accept it into a session the seeker has already walked away from.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      void cancel();
+      return true;
+    });
+    return () => sub.remove();
+  }, [cancel]);
 
   if (failed) {
     return (

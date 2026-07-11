@@ -7,9 +7,11 @@ export default function OnboardLayout() {
   const { colors } = useTheme();
 
   if (hydrated && !tokens) return <Redirect href="/(auth)/sign-in" />;
-  // Only leave onboarding once the profile is complete AND identity verified;
-  // an onboarded-but-unverified account stays here on the pending screen.
-  if (hydrated && account?.onboarded && account.verification_status === 'verified') {
+  // Leave onboarding once the profile is complete AND the seeker agreement is
+  // accepted, mirroring the (app)/_layout gate. Keying off verification_status
+  // was dead for seekers (never 'verified') and could form an infinite redirect
+  // loop with the app layout's agreement gate.
+  if (hydrated && account?.onboarded && account.seeker_agreement_accepted) {
     return <Redirect href="/(app)/home" />;
   }
   return (

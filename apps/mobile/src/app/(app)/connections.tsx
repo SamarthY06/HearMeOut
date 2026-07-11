@@ -124,7 +124,7 @@ export default function ConnectionsScreen() {
         )}
 
         {/* AI companions: always available, remember past talks, resume anytime. */}
-        <Txt style={styles.sectionLabel}>Your companions</Txt>
+        <Txt style={styles.sectionLabel}>{t("conn.companions")}</Txt>
         <View style={styles.rows}>
           {PERSONAS.map((p) => (
             <Pressable

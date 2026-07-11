@@ -22,6 +22,8 @@ export default function SeekerAgreement() {
   const { colors } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
+  const account = useAuth((s) => s.account);
+  const setAccount = useAuth((s) => s.setAccount);
   const refreshAccount = useAuth((s) => s.refreshAccount);
   const [checked, setChecked] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -29,7 +31,18 @@ export default function SeekerAgreement() {
   const onAgree = async () => {
     setSaving(true);
     try {
-      await api.acceptAgreement('seeker');
+      // The accept response carries the authoritative flags. Apply them to the
+      // cached account immediately so seeker_agreement_accepted is set even if
+      // the /me refresh below momentarily fails (otherwise (app)/_layout would
+      // bounce the user straight back to this screen).
+      const flags = await api.acceptAgreement('seeker');
+      if (account) {
+        setAccount({
+          ...account,
+          seeker_agreement_accepted: flags.seeker_agreement_accepted,
+          listener_agreement_accepted: flags.listener_agreement_accepted,
+        });
+      }
       await refreshAccount();
       router.replace('/(app)/home');
     } catch (e) {

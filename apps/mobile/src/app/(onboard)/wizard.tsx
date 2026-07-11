@@ -1,6 +1,6 @@
-import { useRouter } from 'expo-router';
-import { useState } from 'react';
-import { Image, Pressable, StyleSheet, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { BackHandler, Image, Platform, Pressable, StyleSheet, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { appAlert } from '@/components/AppAlert';
 import { Avatar } from '@/components/Avatar';
@@ -48,13 +48,17 @@ export default function OnboardWizard() {
       appAlert(t('ob.photosNeeded'), t('ob.photosNeededBody'));
       return;
     }
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.7,
-    });
-    if (!res.canceled && res.assets[0]) setAvatar(res.assets[0].uri);
+    try {
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.7,
+      });
+      if (!res.canceled && res.assets[0]) setAvatar(res.assets[0].uri);
+    } catch {
+      /* picker failed to open: keep the wizard stable, user can retry */
+    }
   };
 
   const [step, setStep] = useState(0);
@@ -68,6 +72,26 @@ export default function OnboardWizard() {
   // collects a phone number as a contact detail (validated server-side, no OTP).
   const [phone, setPhone] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Android hardware back should step back through the wizard, not pop the whole
+  // route (which would discard name/gender/languages/about/phone/theme). While
+  // step > 0 we consume the event and go back one step; at step 0 we let the
+  // default pop happen. Leak-free via useFocusEffect (mirrors useExitConfirm);
+  // re-registered per step so the handler always sees the current step.
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== 'android') return;
+      const onBack = () => {
+        if (step > 0) {
+          setStep((s) => s - 1);
+          return true; // handled; stay in the wizard
+        }
+        return false; // allow the default back (pop the route)
+      };
+      const sub = BackHandler.addEventListener('hardwareBackPress', onBack);
+      return () => sub.remove();
+    }, [step]),
+  );
 
   const canNext =
     (step === 0 && name.trim().length >= 2) ||

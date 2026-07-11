@@ -6,6 +6,9 @@ import type { Account, Tokens } from '@/lib/types';
 const TOKENS_KEY = 'hmo.tokens';
 const ACCOUNT_KEY = 'hmo.account';
 const AVATAR_KEY = 'hmo.avatar';
+// Per-user onboarding choice persisted by (onboard)/path.tsx (START_SIDE_KEY
+// there). Cleared on logout so it cannot bleed into the next account.
+const START_SIDE_KEY = 'hmo.startSide';
 
 interface AuthState {
   hydrated: boolean;
@@ -40,41 +43,78 @@ export const useAuth = create<AuthState>((set, get) => ({
   },
 
   hydrate: async () => {
+    let tRaw: string | null = null;
+    let aRaw: string | null = null;
+    let av: string | null = null;
     try {
-      const [tRaw, aRaw, av] = await Promise.all([
+      [tRaw, aRaw, av] = await Promise.all([
         storage.getItem(TOKENS_KEY),
         storage.getItem(ACCOUNT_KEY),
         storage.getItem(AVATAR_KEY),
       ]);
-      set({
-        tokens: tRaw ? (JSON.parse(tRaw) as Tokens) : null,
-        account: aRaw ? (JSON.parse(aRaw) as Account) : null,
-        avatar: av ?? null,
-        hydrated: true,
-      });
     } catch {
-      set({ hydrated: true });
+      // Storage unavailable; fall through and start from a clean session.
     }
+
+    // Parse tokens and account independently: a corrupt account cache must not
+    // discard otherwise-valid tokens (which would log the user out).
+    let tokens: Tokens | null = null;
+    try {
+      tokens = tRaw ? (JSON.parse(tRaw) as Tokens) : null;
+    } catch {
+      tokens = null;
+    }
+
+    let account: Account | null = null;
+    try {
+      account = aRaw ? (JSON.parse(aRaw) as Account) : null;
+    } catch {
+      // Keep the valid tokens; leave account null so the app re-fetches /me.
+      account = null;
+    }
+
+    set({ tokens, account, avatar: av ?? null, hydrated: true });
+
+    // Non-blocking cold-start reconcile: render from cache immediately (above),
+    // then refresh the account from /me in the background. refreshAccount only
+    // set()s on success and preserves the cached account on failure, so this
+    // updates the reactive route guards without a redirect flash.
+    if (tokens) void get().refreshAccount();
   },
 
   loginWithGoogle: async (idToken) => {
     const { account, tokens } = await api.googleSignIn(idToken);
-    await Promise.all([persist(TOKENS_KEY, tokens), persist(ACCOUNT_KEY, account)]);
-    set({ account, tokens });
+    // Clear any previous user's avatar so it cannot carry into this session.
+    await Promise.all([
+      persist(TOKENS_KEY, tokens),
+      persist(ACCOUNT_KEY, account),
+      storage.deleteItem(AVATAR_KEY),
+    ]);
+    set({ account, tokens, avatar: null });
     return account;
   },
 
   loginWithApple: async (identityToken) => {
     const { account, tokens } = await api.appleSignIn(identityToken);
-    await Promise.all([persist(TOKENS_KEY, tokens), persist(ACCOUNT_KEY, account)]);
-    set({ account, tokens });
+    // Clear any previous user's avatar so it cannot carry into this session.
+    await Promise.all([
+      persist(TOKENS_KEY, tokens),
+      persist(ACCOUNT_KEY, account),
+      storage.deleteItem(AVATAR_KEY),
+    ]);
+    set({ account, tokens, avatar: null });
     return account;
   },
 
   loginDev: async (email) => {
     const { account, tokens } = await api.devLogin(email);
-    await Promise.all([persist(TOKENS_KEY, tokens), persist(ACCOUNT_KEY, account)]);
-    set({ account, tokens });
+    // Clear any previous user's avatar so it cannot carry into this session.
+    await Promise.all([
+      persist(TOKENS_KEY, tokens),
+      persist(ACCOUNT_KEY, account),
+      storage.deleteItem(AVATAR_KEY),
+    ]);
+    set({ account, tokens, avatar: null });
     return account;
   },
 
@@ -101,11 +141,15 @@ export const useAuth = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
+    // Clear every per-user persisted key so the next account on this device
+    // starts clean (avatar/mascot + onboarding start-side, not just tokens).
     await Promise.all([
       storage.deleteItem(TOKENS_KEY),
       storage.deleteItem(ACCOUNT_KEY),
+      storage.deleteItem(AVATAR_KEY),
+      storage.deleteItem(START_SIDE_KEY),
     ]);
-    set({ account: null, tokens: null });
+    set({ account: null, tokens: null, avatar: null });
   },
 }));
 

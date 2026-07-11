@@ -53,6 +53,11 @@ export default function AISessionScreen() {
   // The companion whose live session is starting/running. Null = pre-call.
   const [active, setActive] = useState<PersonaId | null>(null);
   const minuteRef = useRef(0);
+  // Latest session id, readable from the empty-dep unmount cleanup (which can't
+  // see the newest sessionId state). Guards a single teardown so hardware back
+  // (unmount) and the on-screen X can't double-stop / double-charge.
+  const sessionIdRef = useRef<string | null>(null);
+  const endedRef = useRef(false);
 
   // Know up front whether the companion is available so we can show a calm
   // "not available" state instead of letting a tap fail. Best-effort: if the
@@ -100,6 +105,7 @@ export default function AISessionScreen() {
       try {
         const s = await api.aiStart(active, lang);
         if (!alive) return;
+        sessionIdRef.current = s.session_id;
         setSessionId(s.session_id);
         setRatePerMin(s.rate_paise_per_min);
         const token = await api.callToken(s.session_id);
@@ -164,14 +170,31 @@ export default function AISessionScreen() {
   }, [status, sessionId, ratePerMin]);
 
   const stopCall = async () => {
+    if (endedRef.current) return; // already torn down (e.g. by unmount cleanup)
+    endedRef.current = true;
     setStatus('ended');
     try {
       await callManager.stop();
-      if (sessionId) await api.aiStop(sessionId);
+      if (sessionIdRef.current) await api.aiStop(sessionIdRef.current);
     } catch {
       /* best-effort */
     }
   };
+
+  // Guaranteed teardown when the screen unmounts for ANY reason, including the
+  // Android hardware back button (which never runs end()/stopCall). Without
+  // this, the LiveKit room stays connected (mic hot in the background) and
+  // aiStop is never sent (server session + billing stay open). Mirrors the call
+  // effect in session/[id].tsx. endedRef guards against double-stop/charge if
+  // the on-screen X already tore down.
+  useEffect(() => {
+    return () => {
+      if (endedRef.current) return;
+      endedRef.current = true;
+      void callManager.stop();
+      if (sessionIdRef.current) void api.aiStop(sessionIdRef.current);
+    };
+  }, []);
 
   const end = async () => {
     await stopCall();
@@ -349,7 +372,7 @@ export default function AISessionScreen() {
             style={[styles.ctrl, muted && styles.ctrlOn]}
             hitSlop={8}
           >
-            <Text style={styles.ctrlGlyph}>{muted ? '🔈' : '🔇'}</Text>
+            <Text style={styles.ctrlGlyph}>{muted ? '🔇' : '🔈'}</Text>
           </Pressable>
           <Pressable onPress={() => void end()} style={[styles.ctrl, styles.ctrlEnd]} hitSlop={8}>
             <Text style={styles.ctrlEndGlyph}>✕</Text>
