@@ -51,9 +51,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   ios: {
     bundleIdentifier: 'me.hearmeout.app',
-    // Increment on each iOS upload (TestFlight rejects duplicates). Build 3 was
-    // the social-auth upload; this redesign build is 4.
-    buildNumber: '5',
+    // Increment on each iOS upload (TestFlight rejects duplicates). Build 5 was
+    // the pre-redesign upload; 6 is the full redesign batch (matches Android v12).
+    // CFBundleShortVersionString (version '1.0.0') is what users see; buildNumber
+    // is the internal, invisible counter.
+    buildNumber: '6',
     supportsTablet: false,
     infoPlist: {
       // Uses only standard/exempt encryption (HTTPS); auto-answers App Store
