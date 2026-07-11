@@ -1,3 +1,0 @@
-# Optional: real speech-to-text via faster-whisper (CTranslate2). Heavy; pulls a
-# model at first run. Install on top of requirements.txt and set STT_ENGINE=whisper.
-faster-whisper>=1.0

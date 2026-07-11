@@ -76,6 +76,14 @@ type Publisher interface {
 	Publish(ctx context.Context, channel string, data json.RawMessage) error
 }
 
+// CallEventEmitter posts a WhatsApp-style system call-event chip into a
+// session's chat thread (durable + live). Implemented by realtime.Service.
+// Optional; nil disables call-event chips. event is "call_started" or
+// "call_ended"; durationSec is the call length in seconds (0 = unknown).
+type CallEventEmitter interface {
+	EmitCallEvent(ctx context.Context, sessionID uuid.UUID, event string, durationSec int) error
+}
+
 // Service coordinates matching, the offer/accept dispatch loop, and session
 // persistence.
 type Service struct {
@@ -89,6 +97,7 @@ type Service struct {
 	admission   Admission
 	blocks      BlockLookup
 	ghostWindow time.Duration
+	callEvents  CallEventEmitter
 	now         func() time.Time
 }
 
@@ -114,6 +123,10 @@ func (s *Service) SetEscrow(e Escrow, feePaise int64) {
 
 // SetAdmission attaches waitlist gating for the seek action. nil = no gating.
 func (s *Service) SetAdmission(a Admission) { s.admission = a }
+
+// SetCallEvents attaches the emitter that posts call-start/end chips into the
+// chat thread. nil = no chips.
+func (s *Service) SetCallEvents(e CallEventEmitter) { s.callEvents = e }
 
 // BlockLookup returns the set of accounts hidden from a user (blocks). Optional.
 type BlockLookup interface {
@@ -671,6 +684,9 @@ func (s *Service) End(ctx context.Context, accountID, sessionID uuid.UUID) (Sess
 	if accountID != sess.SeekerID && accountID != sess.ListenerID {
 		return Session{}, ErrForbidden
 	}
+	// Whether this call is the one that transitions the session to ended (guards
+	// the call-event chip so a double end / already-ended read never re-posts it).
+	wasActive := sess.Status == "active"
 	ended, err := s.repo.End(ctx, sessionID)
 	if err != nil {
 		return Session{}, err
@@ -693,7 +709,20 @@ func (s *Service) End(ctx context.Context, accountID, sessionID uuid.UUID) (Sess
 		}
 	}
 	_ = s.SetAvailability(ctx, sess.ListenerID, true)
+	// Drop a "Call ended" chip into the thread when a voice call closes (WhatsApp
+	// style). Best-effort + idempotent, so it never blocks or double-posts.
+	if wasActive && ended.Status == "ended" && ended.Mode == "call" && s.callEvents != nil {
+		_ = s.callEvents.EmitCallEvent(ctx, sessionID, "call_ended", durationOrZero(ended.DurationSec))
+	}
 	return ended, nil
+}
+
+// durationOrZero unwraps a nullable duration to 0 (unknown) for a call-event chip.
+func durationOrZero(d *int) int {
+	if d == nil {
+		return 0
+	}
+	return *d
 }
 
 // MarkEngaged records that a participant acted in a session. Only the listener's
@@ -711,7 +740,9 @@ func (s *Service) TerminateForSafety(ctx context.Context, sessionID, offender uu
 	if err != nil {
 		return err
 	}
-	if _, err := s.repo.End(ctx, sessionID); err != nil {
+	wasActive := sess.Status == "active"
+	ended, err := s.repo.End(ctx, sessionID)
+	if err != nil {
 		return err
 	}
 	_ = s.SetAvailability(ctx, sess.ListenerID, true)
@@ -724,6 +755,11 @@ func (s *Service) TerminateForSafety(ctx context.Context, sessionID, offender uu
 			"categories": categories,
 		})
 		_ = s.notifier.Publish(ctx, "session:"+sessionID.String(), payload)
+	}
+	// If safety terminated a live voice call, record the call end in the thread
+	// too (audit + peer history). Best-effort + idempotent.
+	if wasActive && ended.Mode == "call" && s.callEvents != nil {
+		_ = s.callEvents.EmitCallEvent(ctx, sessionID, "call_ended", durationOrZero(ended.DurationSec))
 	}
 	return nil
 }
@@ -770,6 +806,11 @@ func (s *Service) StartCall(ctx context.Context, accountID, sessionID uuid.UUID)
 				_ = s.escrow.Release(ctx, "session", sessionID.String())
 			}
 			return err
+		}
+		// A chat just escalated to a voice call: post a "Call started" chip into
+		// the thread. Best-effort + idempotent (once per session escalation).
+		if s.callEvents != nil {
+			_ = s.callEvents.EmitCallEvent(ctx, sessionID, "call_started", 0)
 		}
 	}
 	if s.notifier != nil {

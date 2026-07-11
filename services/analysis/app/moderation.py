@@ -1,12 +1,14 @@
-"""Self-hosted text moderation for the analysis plane — ONE LLM, no third-party
-API, no keyword lists.
+"""Cloud text moderation for the analysis plane, no keyword lists.
 
-A single multilingual instruct model (Qwen2.5 via any OpenAI-compatible endpoint:
-Ollama in dev, vLLM/llama.cpp on the prod VM) classifies each message AND detects
-PII spans. The model does the *judgement* (categories + which substrings are
-personal info, in English or romanized Hindi); the code does the *mechanical*
-masking of those spans — reliable redaction without asking a small model to
-regenerate text.
+A single multilingual instruct model (OpenAI, e.g. gpt-5.4-nano) classifies each
+message AND detects PII spans. The model does the judgement (categories + which
+substrings are personal info, in English or romanized Hindi); the code does the
+mechanical masking of those spans, reliable redaction without asking a small
+model to regenerate text.
+
+The primary engine is the OpenAI cloud model (MODERATION_ENGINE=openai, the prod
+default). MockModerator (MODERATION_ENGINE=mock) is a deterministic stub for
+local dev / CI only. The self-hosted Qwen/Ollama path has been removed.
 
 The verdict contract matches the Go server's safety.Verdict so internal/safety/
 LocalScanner consumes it directly.
@@ -18,7 +20,6 @@ import json
 import logging
 import os
 import re
-import threading
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -140,8 +141,8 @@ CONTEXT_WINDOW = 10
 
 class MockModerator:
     """Deterministic stub for dev/CI/wiring tests ONLY (not production policy).
-    The real engine is the LLM; this gives stable, contract-shaped verdicts for a
-    few obvious cues so the pipeline is testable without a model."""
+    The real engine is the cloud model; this gives stable, contract-shaped
+    verdicts for a few obvious cues so the pipeline is testable without a model."""
 
     _SELF_HARM = re.compile(r"\b(kill myself|end it all|don'?t want to (live|be here)|suicid|marna chahta|jeena nahi)", re.I)
     _ABUSE = re.compile(r"\b(worthless|stupid idiot|shut up|hate you|bekaar hai)\b", re.I)
@@ -161,10 +162,11 @@ class MockModerator:
         return Verdict(model="mock")
 
 
-class LLMModerator:
-    """The production engine: one multilingual instruct model over an
-    OpenAI-compatible endpoint. Classifies categories+severity AND returns the
-    PII substrings to hide. Lazy httpx import (httpx is a base dep)."""
+class CloudModerator:
+    """The production engine: one multilingual instruct model over the OpenAI
+    (or any OpenAI-compatible) chat-completions endpoint. Classifies
+    categories+severity AND returns the PII substrings to hide. Lazy httpx import
+    (httpx is a base dep)."""
 
     _PROMPT = (
         "You are a safety classifier and PII detector for an anonymous "
@@ -310,51 +312,6 @@ class LLMModerator:
         )
 
 
-class FallbackModerator:
-    """Resilience under load via a BULKHEAD + fallback.
-
-    The self-hosted primary has limited capacity (its real parallelism). We cap
-    in-flight primary calls at that number; any OVERFLOW skips the primary's
-    queue entirely and goes straight to a small cloud model (gpt-5.4-nano). This
-    is what actually keeps latency bounded under a burst — a timeout-only
-    fallback doesn't help because requests pile up in the queue *before* the
-    timed call even starts. The primary also falls back on any error/timeout.
-
-    The fallback is the overflow tail only; the common case stays self-hosted."""
-
-    def __init__(self, primary: ModerationEngine, fallback: ModerationEngine, max_primary: int = 0) -> None:
-        self._primary = primary
-        self._fallback = fallback
-        # Optional bulkhead. max_primary <= 0 => DISABLED: the primary handles ALL
-        # load (the Go queue + bounded workers already bound concurrency), and the
-        # fallback fires ONLY on a real primary failure/timeout — the intended
-        # 1-2% safety net, NOT load-shedding to the cloud. Set max_primary > 0 only
-        # to also shed extreme overflow off the primary's queue.
-        self._slots = threading.Semaphore(max_primary) if max_primary > 0 else None
-
-    def _fallback_scan(self, text, context, lang) -> Verdict:
-        try:
-            return self._fallback.scan(text, context, lang)
-        except Exception as e:  # noqa: BLE001
-            # Both unavailable: fail safe (allow). Go keeps a rule fallback as the
-            # last line, and chat is never blocked on a moderation outage.
-            log.error("fallback moderation failed: %s", e)
-            return Verdict(model="unavailable")
-
-    def scan(self, text: str, context: list[str] | None = None, lang: str | None = None) -> Verdict:
-        # Optional overflow shedding (off by default).
-        if self._slots is not None and not self._slots.acquire(blocking=False):
-            return self._fallback_scan(text, context, lang)
-        try:
-            return self._primary.scan(text, context, lang)
-        except Exception as e:  # noqa: BLE001 - real failure/timeout -> fallback
-            log.warning("primary moderation failed (%s); using fallback", e)
-            return self._fallback_scan(text, context, lang)
-        finally:
-            if self._slots is not None:
-                self._slots.release()
-
-
 class CachedModerator:
     """Wraps an engine with a Redis verdict cache keyed by sha256(text). Cuts
     repeated inference on identical / burst messages (efficiency under load).
@@ -400,37 +357,39 @@ class CachedModerator:
 
 
 def build(engine: str | None = None) -> ModerationEngine:
-    """Factory selected by MODERATION_ENGINE (mock | llm). The LLM engine is
-    wrapped in a Redis verdict cache when REDIS_URL is set."""
-    engine = (engine or os.getenv("MODERATION_ENGINE", "mock")).lower()
+    """Factory selected by MODERATION_ENGINE:
+
+      openai | cloud  -> CloudModerator (the real, primary engine; prod default)
+      mock            -> MockModerator  (deterministic dev/CI stub)
+
+    The cloud engine reads the OpenAI API key from OPENAI_API_KEY. If that key is
+    missing we log an error and fall back to MockModerator rather than crashing,
+    so the service always starts (and the Go LocalScanner keeps its own rule
+    fallback as the last line of defence). The cloud engine is wrapped in a Redis
+    verdict cache when REDIS_URL is set."""
+    engine = (engine or os.getenv("MODERATION_ENGINE", "openai")).lower()
     if engine == "mock":
         return MockModerator()
+    if engine not in ("openai", "cloud"):
+        log.warning("unknown MODERATION_ENGINE=%r; using mock", engine)
+        return MockModerator()
 
-    # Primary: self-hosted LLM. Short timeout so overload fails over fast.
-    primary: ModerationEngine = LLMModerator(
-        base_url=os.getenv("LLM_BASE_URL", "http://localhost:11434"),
-        # 3B verified as the floor for accurate combined classification+PII (the
-        # 1.5B was inadequate); the prod VM can run 7B for higher self-harm recall.
-        model=os.getenv("LLM_MODEL", "qwen2.5:3b-instruct"),
-        timeout=float(os.getenv("LLM_TIMEOUT_SEC", "12")),
-    )
-
-    # Fallback: small cloud model (OpenAI gpt-5.4-nano) — used only when the
-    # primary fails/times out under load. Enabled when OPENAI_API_KEY is set.
-    inner: ModerationEngine = primary
-    openai_key = os.getenv("OPENAI_API_KEY", "")
-    if openai_key:
-        fallback = LLMModerator(
-            base_url=os.getenv("FALLBACK_LLM_BASE_URL", "https://api.openai.com"),
-            model=os.getenv("FALLBACK_LLM_MODEL", "gpt-5.4-nano"),
-            api_key=openai_key,
-            timeout=float(os.getenv("FALLBACK_LLM_TIMEOUT_SEC", "15")),
+    api_key = os.getenv("OPENAI_API_KEY", "")
+    if not api_key:
+        log.error(
+            "MODERATION_ENGINE=%s but OPENAI_API_KEY is not set; degrading to "
+            "MockModerator (NOT production-safe). Set OPENAI_API_KEY to enable "
+            "real cloud moderation.",
+            engine,
         )
-        # Overflow shedding OFF by default (0): the primary handles all load, the
-        # fallback is failure-only. Set LLM_MAX_CONCURRENCY > 0 only to also shed
-        # extreme overflow off the primary's queue.
-        max_primary = int(os.getenv("LLM_MAX_CONCURRENCY", "0"))
-        inner = FallbackModerator(primary, fallback, max_primary=max_primary)
+        return MockModerator()
+
+    inner: ModerationEngine = CloudModerator(
+        base_url=os.getenv("OPENAI_BASE_URL", "https://api.openai.com"),
+        model=os.getenv("MODERATION_MODEL", "gpt-5.4-nano"),
+        api_key=api_key,
+        timeout=float(os.getenv("MODERATION_TIMEOUT_SEC", "15")),
+    )
 
     redis_url = os.getenv("REDIS_URL", "")
     return CachedModerator(inner, redis_url) if redis_url else inner

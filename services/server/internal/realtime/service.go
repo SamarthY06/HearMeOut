@@ -44,9 +44,17 @@ type Publisher interface {
 
 // Persister durably stores a message (encrypted) plus its safety verdict for
 // auditing (implemented by chatlog.Sink). Optional; nil disables persistence.
+// PersistCallEvent stores a system call-event row and reports whether it was
+// newly written (false = already recorded; idempotent).
 type Persister interface {
 	Persist(ctx context.Context, sessionID, senderID uuid.UUID, senderAlias, body, clientMsgID string, ts time.Time, v safety.Verdict) error
+	PersistCallEvent(ctx context.Context, sessionID uuid.UUID, event string, durationSec int, ts time.Time) (bool, error)
 }
+
+// systemSenderID stands in as the sender for system messages (call events); it
+// is the seeded AI/system account (migration 0018) so the stored sender_id FK
+// holds. The client lays call-event chips out sender-agnostically.
+var systemSenderID = uuid.MustParse("00000000-0000-0000-0000-0000000a1c0a")
 
 // Scanner classifies a message for safety risks (implemented by safety.Scanner).
 // history is the recent conversation window (oldest first; may be nil).
@@ -80,6 +88,12 @@ type Message struct {
 	TS          int64  `json:"ts"`
 	SentAt      string `json:"sent_at"`
 	ClientMsgID string `json:"client_msg_id,omitempty"`
+	// Kind distinguishes a normal chat message (omitted / "text") from a system
+	// call-event chip ("call_event"). A call event carries Event
+	// ("call_started"/"call_ended") and, for an ended call, DurationSec.
+	Kind        string `json:"kind,omitempty"`
+	Event       string `json:"event,omitempty"`
+	DurationSec int    `json:"duration_sec,omitempty"`
 }
 
 // Service coordinates token minting, membership checks, safety, storage and
@@ -338,6 +352,47 @@ func (s *Service) History(ctx context.Context, sessionID, userID uuid.UUID, limi
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// EmitCallEvent posts a system call-event message (kind="call_event") into a
+// session's thread: it durably persists the event, appends it to the live
+// history (so a reload shows it), and publishes it on the session channel (so
+// both participants see the chip immediately). event is "call_started" or
+// "call_ended"; durationSec is the call length (0 = unknown, omitted from the
+// chip). It is idempotent: the durable insert is the source of truth, so a
+// duplicate event (retry / double-end) is persisted once and never re-broadcast.
+func (s *Service) EmitCallEvent(ctx context.Context, sessionID uuid.UUID, event string, durationSec int) error {
+	now := s.now()
+	// Persist first: the durable row dedupes on (session_id, event). If it was
+	// already recorded, skip the live fan-out so the peer never sees a dup chip.
+	if s.persist != nil {
+		inserted, err := s.persist.PersistCallEvent(ctx, sessionID, event, durationSec, now)
+		if err != nil {
+			return err
+		}
+		if !inserted {
+			return nil
+		}
+	}
+	msg := Message{
+		Type:        "message",
+		ID:          uuid.NewString(),
+		SessionID:   sessionID.String(),
+		SenderID:    systemSenderID.String(),
+		Kind:        "call_event",
+		Event:       event,
+		DurationSec: durationSec,
+		TS:          now.UnixMilli(),
+		SentAt:      now.UTC().Format(time.RFC3339Nano),
+	}
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		return fmt.Errorf("realtime: marshal call event: %w", err)
+	}
+	if err := s.store.Append(ctx, sessionID, raw); err != nil {
+		return err
+	}
+	return s.pub.Publish(ctx, "session:"+sessionID.String(), raw)
 }
 
 // EndSession clears a session's ephemeral chat (called when a session ends).

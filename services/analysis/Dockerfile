@@ -1,5 +1,5 @@
-# Analysis-plane worker: LiveKit STT agent + ingest client + self-hosted LLM
-# moderation (one model, served in a separate container). Build context:
+# Analysis-plane worker: LiveKit STT agent (mock STT) + ingest client + cloud
+# (OpenAI) moderation over an OpenAI-compatible endpoint. Build context:
 # services/analysis
 FROM python:3.12-slim
 
@@ -8,15 +8,6 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-
-# Optional real speech-to-text (faster-whisper / CTranslate2). Enable with
-#   docker build --build-arg WITH_WHISPER=true
-# Off by default so the base image stays light (mock STT path).
-ARG WITH_WHISPER=false
-COPY requirements-whisper.txt .
-RUN if [ "$WITH_WHISPER" = "true" ]; then \
-        pip install --no-cache-dir -r requirements-whisper.txt; \
-    fi
 
 COPY . .
 

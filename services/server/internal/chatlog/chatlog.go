@@ -8,22 +8,36 @@ package chatlog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/hearmeout/hearmeout/services/server/internal/crypto"
 	"github.com/hearmeout/hearmeout/services/server/internal/safety"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// systemSenderID stands in as the sender for system messages (call events). It
+// is the seeded AI/system account (migration 0018), so the NOT NULL sender_id
+// FK is satisfied without a real participant. The client lays call-event chips
+// out sender-agnostically, so this id is never surfaced.
+var systemSenderID = uuid.MustParse("00000000-0000-0000-0000-0000000a1c0a")
+
 // Message is a stored chat message (pseudonymous: alias + account UUID only).
+// Kind is 'text' for normal chat and 'call_event' for a system call chip; a
+// call-event row carries Event ('call_started'/'call_ended') and, when known,
+// DurationSec.
 type Message struct {
 	ID          uuid.UUID `json:"id"`
 	SessionID   uuid.UUID `json:"session_id"`
 	SenderID    uuid.UUID `json:"sender_id"`
 	SenderAlias string    `json:"sender_alias"`
 	Body        string    `json:"body"`
+	Kind        string    `json:"kind"`
+	Event       string    `json:"event,omitempty"`
+	DurationSec *int      `json:"duration_sec,omitempty"`
 	SentAt      time.Time `json:"sent_at"`
 }
 
@@ -78,7 +92,7 @@ func (r *Repo) List(ctx context.Context, sessionID uuid.UUID, limit int) ([]Mess
 		limit = 500
 	}
 	rows, err := r.pool.Query(ctx,
-		`SELECT id, session_id, sender_id, sender_alias, body, body_cipher, body_nonce, sent_at
+		`SELECT id, session_id, sender_id, sender_alias, body, body_cipher, body_nonce, kind, event, duration_sec, sent_at
 		   FROM messages WHERE session_id=$1 ORDER BY sent_at ASC LIMIT $2`, sessionID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("chatlog: list: %w", err)
@@ -89,13 +103,44 @@ func (r *Repo) List(ctx context.Context, sessionID uuid.UUID, limit int) ([]Mess
 		var m Message
 		var plain *string
 		var cipher, nonce []byte
-		if err := rows.Scan(&m.ID, &m.SessionID, &m.SenderID, &m.SenderAlias, &plain, &cipher, &nonce, &m.SentAt); err != nil {
+		var event *string
+		if err := rows.Scan(&m.ID, &m.SessionID, &m.SenderID, &m.SenderAlias, &plain, &cipher, &nonce, &m.Kind, &event, &m.DurationSec, &m.SentAt); err != nil {
 			return nil, fmt.Errorf("chatlog: scan: %w", err)
+		}
+		if event != nil {
+			m.Event = *event
 		}
 		m.Body = r.decrypt(sessionID, plain, cipher, nonce)
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// SaveCallEvent inserts a system call-event message (kind='call_event') for a
+// session. The sender is the seeded system account so the NOT NULL sender_id FK
+// holds. durationSec is stored only when > 0 (an unknown/zero duration is left
+// NULL so the chip renders without one). It is idempotent: the partial unique
+// index on (session_id, event) makes a retry / double-end a no-op, and
+// `inserted` reports whether a new row was actually written so the caller only
+// fans the chip out once.
+func (r *Repo) SaveCallEvent(ctx context.Context, sessionID uuid.UUID, event string, durationSec int, ts time.Time) (id uuid.UUID, inserted bool, err error) {
+	var dur *int
+	if durationSec > 0 {
+		dur = &durationSec
+	}
+	err = r.pool.QueryRow(ctx,
+		`INSERT INTO messages (session_id, sender_id, sender_alias, kind, event, duration_sec, sent_at)
+		 VALUES ($1,$2,'','call_event',$3,$4,$5)
+		 ON CONFLICT (session_id, event) WHERE kind = 'call_event' DO NOTHING
+		 RETURNING id`,
+		sessionID, systemSenderID, event, dur, ts).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, false, nil // already recorded (idempotent)
+	}
+	if err != nil {
+		return uuid.Nil, false, fmt.Errorf("chatlog: save call event: %w", err)
+	}
+	return id, true, nil
 }
 
 // decrypt resolves a row's body from either the ciphertext or legacy plaintext.
@@ -159,4 +204,12 @@ func (s *Sink) Persist(ctx context.Context, sessionID, senderID uuid.UUID, sende
 		}
 	}
 	return nil
+}
+
+// PersistCallEvent durably records a system call-event message and reports
+// whether a new row was written (false = the event was already recorded, so the
+// live fan-out should be skipped for idempotency).
+func (s *Sink) PersistCallEvent(ctx context.Context, sessionID uuid.UUID, event string, durationSec int, ts time.Time) (bool, error) {
+	_, inserted, err := s.repo.SaveCallEvent(ctx, sessionID, event, durationSec, ts)
+	return inserted, err
 }

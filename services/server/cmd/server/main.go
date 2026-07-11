@@ -263,6 +263,9 @@ func main() {
 	// the safety pipeline.
 	chatRepo := chatlog.NewRepo(pool.Pool, sealer)
 	realtimeSvc.SetPersister(chatlog.NewSink(chatRepo, safetyRepo))
+	// Let the session service post WhatsApp-style call-start/end chips into the
+	// chat thread (durable + live) via the realtime service.
+	sessionSvc.SetCallEvents(realtimeSvc)
 	realtimeSvc.SetSafety(safetyScanner, sessionSvc, logger)
 	realtimeSvc.SetEngagement(sessionSvc)
 	// Two-tier moderation: Tier-1 PII redaction stays synchronous on the chat hot

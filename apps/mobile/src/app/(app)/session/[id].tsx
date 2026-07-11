@@ -520,6 +520,25 @@ export default function SessionScreen() {
           keyExtractor={(m) => m.id}
           contentContainerStyle={styles.messages}
           renderItem={({ item }) => {
+            // System call event: a centered chip (e.g. "Call ended · 3:24")
+            // instead of a left/right bubble.
+            if (item.kind === "call_event") {
+              const ended = item.event === "call_ended";
+              const label = ended
+                ? t("session.callChipEnded")
+                : t("session.callChipStarted");
+              const dur = item.duration_sec ?? 0;
+              return (
+                <View style={styles.callChipRow}>
+                  <View style={styles.callChip}>
+                    <Icon name="call" size={13} color={colors.textMuted} />
+                    <Txt style={styles.callChipText}>
+                      {ended && dur > 0 ? `${label} · ${fmtClock(dur)}` : label}
+                    </Txt>
+                  </View>
+                </View>
+              );
+            }
             const mine = item.sender_id === myId;
             return (
               <View style={[styles.bubble, mine ? styles.mine : styles.theirs]}>
@@ -864,6 +883,24 @@ const makeStyles = (t: ThemedTokens) =>
       borderBottomLeftRadius: radius.sm,
     },
     bubbleText: { color: t.colors.text, fontSize: font.body },
+    // --- system call-event chip (WhatsApp-style, centered) ---
+    callChipRow: { alignItems: "center", paddingVertical: spacing.xs },
+    callChip: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: spacing.xs,
+      paddingVertical: spacing.xs,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.pill,
+      backgroundColor: t.colors.surfaceRaised,
+      borderWidth: 1,
+      borderColor: t.colors.borderSoft,
+    },
+    callChipText: {
+      color: t.colors.textMuted,
+      fontSize: font.small,
+      fontFamily: fonts.bodySemi,
+    },
     seekerNote: {
       textAlign: "center",
       fontSize: font.small,

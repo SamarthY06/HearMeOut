@@ -1,7 +1,7 @@
 """Engine-level moderation tests (pure Python; no web/model deps).
 
-The real LLM classification + the /moderate endpoint + Go integration are proven
-separately against the live model (see the real-model + on-device tests).
+The real cloud classification + the /moderate endpoint + Go integration are
+proven separately against the live model.
 """
 from app.moderation import (
     ACTION_ALLOW,
@@ -14,7 +14,7 @@ from app.moderation import (
     CAT_SCAM,
     CAT_SELF_HARM,
     CAT_THREAT,
-    LLMModerator,
+    CloudModerator,
     MockModerator,
     Verdict,
     build,
@@ -48,7 +48,7 @@ def test_mask_spans_exact_and_merged():
 
 
 def test_verdict_from_adds_pii_and_masks():
-    m = LLMModerator("http://x", "test")
+    m = CloudModerator("http://x", "test")
     # LLM returned PII spans but no explicit category -> pii_leak added, redact.
     v = m._verdict_from(
         "my name is Rahul call 9876543210",
@@ -72,7 +72,7 @@ def test_verdict_from_adds_pii_and_masks():
 
 
 def test_content_includes_context_window():
-    m = LLMModerator("http://x", "test")
+    m = CloudModerator("http://x", "test")
     content = m._content("543210", ["my number is", "9876"])
     assert "CONVERSATION SO FAR" in content
     assert "my number is" in content and "9876" in content
@@ -97,47 +97,25 @@ def test_verdict_roundtrip():
     assert Verdict.from_dict(v.to_dict()).to_dict() == v.to_dict()
 
 
-def test_build_defaults_to_mock():
+def test_build_mock_and_missing_key_degrades_to_mock(monkeypatch):
+    # Explicit mock engine.
     assert isinstance(build("mock"), MockModerator)
+    # openai/cloud with no OPENAI_API_KEY -> degrade to mock (never crash).
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert isinstance(build("openai"), MockModerator)
+    assert isinstance(build("cloud"), MockModerator)
+    # Unknown engine -> mock.
+    assert isinstance(build("nonsense"), MockModerator)
 
 
-def test_fallback_used_when_primary_fails():
-    from app.moderation import FallbackModerator
+def test_build_cloud_with_key(monkeypatch):
+    from app.moderation import CachedModerator
 
-    class _Boom:
-        def scan(self, text, context=None, lang=None):
-            raise RuntimeError("primary overloaded")
-
-    class _OK:
-        def scan(self, text, context=None, lang=None):
-            return Verdict(True, [CAT_ABUSE], 3, ACTION_TERMINATE, model="fallback")
-
-    fm = FallbackModerator(_Boom(), _OK())
-    v = fm.scan("you are worthless")
-    assert v.model == "fallback" and v.action == ACTION_TERMINATE
-
-    # Primary OK -> fallback never called.
-    class _Spy:
-        called = False
-        def scan(self, text, context=None, lang=None):
-            _Spy.called = True
-            return Verdict(model="fb")
-    fm2 = FallbackModerator(_OK(), _Spy())
-    fm2.scan("hi")
-    assert _Spy.called is False
-
-    # Both fail -> fail-safe allow (chat never blocked).
-    fm3 = FallbackModerator(_Boom(), _Boom())
-    assert fm3.scan("x").action == ACTION_ALLOW
-
-    # Bulkhead: when the primary's slots are saturated, overflow goes straight to
-    # the fallback (skips the primary queue) — without ever calling the primary.
-    class _PrimSpy:
-        called = False
-        def scan(self, text, context=None, lang=None):
-            _PrimSpy.called = True
-            return Verdict(model="primary")
-    fm4 = FallbackModerator(_PrimSpy(), _OK(), max_primary=1)
-    fm4._slots.acquire()  # occupy the only slot
-    v = fm4.scan("overflow")
-    assert v.model == "fallback" and _PrimSpy.called is False  # primary skipped
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    assert isinstance(build("openai"), CloudModerator)
+    # With REDIS_URL set the cloud engine is wrapped in the verdict cache. Redis is
+    # unreachable in CI, so CachedModerator degrades to pass-through, but the type
+    # confirms the wrap.
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:6390")
+    assert isinstance(build("openai"), CachedModerator)

@@ -44,11 +44,10 @@ docker compose --env-file .env.production -f docker-compose.prod.yml up -d --bui
 # Run DB migrations (one-shot)
 docker compose --env-file .env.production -f docker-compose.prod.yml run --rm migrate
 
-# Pull the moderation model into Ollama (once)
-docker compose --env-file .env.production -f docker-compose.prod.yml exec ollama \
-  ollama pull qwen2.5:3b-instruct
+# Moderation is cloud (OpenAI): no model to pull. Just set OPENAI_API_KEY in
+# .env.production (used by both the server scanner and the analysis /moderate).
 
-# (optional) AI companion agent — needs AI_ENABLED=true + OpenAI Realtime
+# (optional) AI companion agent, needs AI_ENABLED=true + OpenAI Realtime
 docker compose --env-file .env.production -f docker-compose.prod.yml --profile ai up -d agent
 ```
 Verify: `curl https://api.<domain>/healthz` → `200`.

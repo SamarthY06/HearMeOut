@@ -229,6 +229,8 @@ const en: Dict = {
   "session.connected": "Connected",
   "session.reconnecting": "Reconnecting…",
   "session.callEnded": "Call ended",
+  "session.callChipStarted": "Call started",
+  "session.callChipEnded": "Call ended",
   "session.connecting": "Connecting…",
   "session.mute": "Mute",
   "session.unmute": "Unmute",
@@ -642,6 +644,10 @@ const en: Dict = {
     "You need at least 50 rupees in your wallet to reach someone. Chatting is free, a voice call is 50 rupees, and {name} is 10 rupees a minute. Your balance is {balance}.",
   "topup.add": "+{amount}",
   "topup.waitHuman": "Maybe later",
+  "topup.added": "Money added to your wallet",
+  "topup.notCompletedTitle": "Payment not completed",
+  "topup.notCompletedBody":
+    "We could not confirm your payment yet. If you cancelled, no money was taken. Please try again.",
 
   // ---- AI companion (redesign) ----
   "ai.noneFree": "No one is free right now",
@@ -925,6 +931,8 @@ const hi: Dict = {
   "session.connected": "जुड़ा हुआ",
   "session.reconnecting": "फिर से जुड़ रहे हैं…",
   "session.callEnded": "कॉल समाप्त",
+  "session.callChipStarted": "कॉल शुरू हुई",
+  "session.callChipEnded": "कॉल समाप्त",
   "session.connecting": "जुड़ रहे हैं…",
   "session.mute": "म्यूट करें",
   "session.unmute": "अनम्यूट करें",
@@ -1337,6 +1345,10 @@ const hi: Dict = {
     "किसी तक पहुँचने के लिए आपके वॉलेट में कम से कम 50 रुपये होने चाहिए। चैट मुफ़्त है, वॉइस कॉल 50 रुपये है, और {name} 10 रुपये प्रति मिनट है। आपका बैलेंस {balance} है।",
   "topup.add": "+{amount}",
   "topup.waitHuman": "शायद बाद में",
+  "topup.added": "आपके वॉलेट में पैसे जोड़ दिए गए",
+  "topup.notCompletedTitle": "भुगतान पूरा नहीं हुआ",
+  "topup.notCompletedBody":
+    "हम अभी आपके भुगतान की पुष्टि नहीं कर सके। अगर आपने रद्द किया, तो कोई पैसा नहीं लिया गया। कृपया फिर से कोशिश करें।",
 
   // ---- AI companion (redesign) ----
   "ai.noneFree": "अभी कोई उपलब्ध नहीं है",

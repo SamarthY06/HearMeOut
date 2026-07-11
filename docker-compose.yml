@@ -141,18 +141,17 @@ services:
       LIVEKIT_URL: ws://livekit:7880
       LIVEKIT_API_KEY: devkey
       LIVEKIT_API_SECRET: devsecret0000000000000000000000000000
-      STT_ENGINE: mock # set to 'whisper' (and install requirements-whisper.txt) for real audio
-      # Self-hosted moderation: mock | llm. The real engines
-      # use a Redis verdict cache + an OpenAI-compatible LLM endpoint (swap Ollama
-      # for vLLM/llama.cpp in prod).
+      STT_ENGINE: mock # only engine; no real STT is wired
+      # Moderation: openai | cloud (real, OpenAI over an OpenAI-compatible
+      # endpoint, wrapped in a Redis verdict cache) | mock (dev/CI stub). Defaults
+      # to mock here so `docker compose up` works without an OpenAI key; set
+      # MODERATION_ENGINE=openai (+ OPENAI_API_KEY) for real moderation.
       MODERATION_ENGINE: ${MODERATION_ENGINE:-mock}
       REDIS_URL: redis://redis:6379
-      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434}
-      LLM_MODEL: ${LLM_MODEL:-qwen2.5:3b-instruct}
-      # Fallback to a small cloud model (gpt-5.4-nano) when the self-hosted
-      # primary fails/times out under load. Key from root .env (gitignored).
+      # OpenAI key (from root .env, gitignored). Required when MODERATION_ENGINE
+      # is openai/cloud; build() degrades to mock with a clear error if unset.
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      FALLBACK_LLM_MODEL: ${FALLBACK_LLM_MODEL:-gpt-5.4-nano}
+      MODERATION_MODEL: ${MODERATION_MODEL:-gpt-5.4-nano}
     ports: ["8090:8090"]
     depends_on:
       server:
@@ -161,17 +160,6 @@ services:
         condition: service_started
       redis:
         condition: service_healthy
-
-  # Local LLM serving (OpenAI-compatible) for semantic moderation + AI companion.
-  # Pull the model once: docker exec hearmeout-ollama-1 ollama pull qwen2.5:3b-instruct
-  # Swap for vLLM (continuous batching) on the prod VM for higher throughput.
-  ollama:
-    image: ollama/ollama:latest
-    environment:
-      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-1}  # dev/laptop=1; raise on the prod VM
-      OLLAMA_KEEP_ALIVE: 30m
-    ports: ["11434:11434"]
-    volumes: ["ollama:/root/.ollama"]
 
   prometheus:
     image: prom/prometheus
@@ -188,4 +176,3 @@ services:
 volumes:
   pgdata:
   miniodata:
-  ollama:

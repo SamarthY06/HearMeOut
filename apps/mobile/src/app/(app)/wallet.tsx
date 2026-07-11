@@ -56,25 +56,48 @@ export default function WalletScreen() {
   const topup = async (amount: number) => {
     setPending(amount);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    // The webhook credits the wallet asynchronously, so the balance rising above
+    // where it started is the only honest proof the payment actually went through.
+    const before = (await load()) ?? 0;
     try {
       const order = await api.createOrder(amount);
       const url = order.checkout_url.startsWith('http')
         ? order.checkout_url
         : `${config.apiBaseUrl}${order.checkout_url}`;
-      await WebBrowser.openAuthSessionAsync(url, 'hearmeout://wallet');
-      // Webhook credits asynchronously, poll the balance a few times.
-      let bal: number | null = null;
-      for (let i = 0; i < 5; i++) {
+      const result = await WebBrowser.openAuthSessionAsync(url, 'hearmeout://wallet');
+      // A 'success' redirect means Razorpay bounced back to us, so the webhook is
+      // likely on its way: poll the full ~7.5s window (5 x 1.5s) so a slightly slow
+      // credit is not falsely reported as a failure. If the user cancelled or
+      // dismissed the browser, re-check once in case an edge path credited.
+      const attempts = result.type === 'success' ? 5 : 1;
+      let bal: number | null = before;
+      let credited = false;
+      for (let i = 0; i < attempts; i++) {
         await new Promise((r) => setTimeout(r, 1500));
         bal = await load();
+        if (bal != null && bal > before) {
+          credited = true;
+          break;
+        }
       }
-      maybeReturn(bal);
+      if (credited) {
+        maybeReturn(bal);
+      } else {
+        // Either they backed out, or the credit is still unconfirmed. Do not claim
+        // success; let them retry from here.
+        appAlert(t('topup.notCompletedTitle'), t('topup.notCompletedBody'));
+      }
     } catch (e) {
-      // No Razorpay configured (dev) -> fall back to the instant dev top-up.
+      // No Razorpay configured (dev) -> fall back to the instant dev top-up, but
+      // still confirm it actually credited before proceeding.
       try {
         const w = await api.devTopup(amount);
         setBalance(w.balance_paise);
-        maybeReturn(w.balance_paise);
+        if (w.balance_paise > before) {
+          maybeReturn(w.balance_paise);
+        } else {
+          appAlert(t('topup.notCompletedTitle'), t('topup.notCompletedBody'));
+        }
       } catch {
         appAlert(t('wallet.couldNotAdd'), e instanceof Error ? e.message : t('common.retry'));
       }

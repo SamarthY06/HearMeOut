@@ -43,23 +43,59 @@ export default function InsufficientBalance() {
     else router.back();
   };
 
+  // Read the current wallet balance, tolerating a transient network error.
+  const readBalance = async (): Promise<number | null> => {
+    try {
+      return (await api.wallet()).balance_paise;
+    } catch {
+      return null;
+    }
+  };
+
   const topup = async (amount: number) => {
     setPending(amount);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    // The webhook credits the wallet asynchronously, so the balance rising above
+    // where it started is the only honest proof the payment actually went through.
+    const before = (await readBalance()) ?? 0;
     try {
       const order = await api.createOrder(amount);
       const url = order.checkout_url.startsWith('http')
         ? order.checkout_url
         : `${config.apiBaseUrl}${order.checkout_url}`;
-      await WebBrowser.openAuthSessionAsync(url, 'hearmeout://wallet');
-      // The webhook credits asynchronously; give it a moment, then continue.
-      await new Promise((r) => setTimeout(r, 2000));
-      goBackToFlow();
+      const result = await WebBrowser.openAuthSessionAsync(url, 'hearmeout://wallet');
+      // A 'success' redirect means Razorpay bounced back to us, so the webhook is
+      // likely on its way: poll the full ~7.5s window (5 x 1.5s) so a slightly slow
+      // credit is not falsely reported as a failure. If the user cancelled or
+      // dismissed the browser, re-check once in case an edge path credited.
+      const attempts = result.type === 'success' ? 5 : 1;
+      let credited = false;
+      for (let i = 0; i < attempts; i++) {
+        await new Promise((r) => setTimeout(r, 1500));
+        const now = await readBalance();
+        if (now != null && now > before) {
+          credited = true;
+          break;
+        }
+      }
+      if (credited) {
+        goBackToFlow();
+      } else {
+        // Either they backed out, or the credit is still unconfirmed. Keep them
+        // here to retry rather than sending them into a flow they cannot afford.
+        appAlert(t('topup.notCompletedTitle'), t('topup.notCompletedBody'));
+      }
     } catch (e) {
-      // No Razorpay configured (dev) -> fall back to the instant dev top-up.
+      // No Razorpay configured (dev) -> fall back to the instant dev top-up, but
+      // still confirm it actually credited before proceeding.
       try {
         await api.devTopup(amount);
-        goBackToFlow();
+        const now = await readBalance();
+        if (now != null && now > before) {
+          goBackToFlow();
+        } else {
+          appAlert(t('topup.notCompletedTitle'), t('topup.notCompletedBody'));
+        }
       } catch {
         appAlert(t('wallet.couldNotAdd'), e instanceof Error ? e.message : t('common.retry'));
       }

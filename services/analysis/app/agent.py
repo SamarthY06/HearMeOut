@@ -32,8 +32,8 @@ log = logging.getLogger("analysis.agent")
 cfg = config.load()
 app = FastAPI(title="Hear Me Out Analysis Agent")
 
-# Self-hosted moderation engine (mock | presidio | llm), built lazily on first use
-# so the heavy engines load only when selected.
+# Moderation engine (openai | mock), built lazily on first use so the OpenAI
+# client / Redis cache initialise only when actually needed.
 _moderator: mod_mod.ModerationEngine | None = None
 
 
@@ -63,7 +63,7 @@ def healthz() -> dict[str, str]:
 
 @app.post("/moderate")
 async def moderate(request: Request) -> dict:
-    """Classify one piece of text in our own infra and return a verdict.
+    """Classify one piece of text and return a verdict.
 
     Authenticated by the shared analysis-plane token (same as ingest). The Go
     server's safety.LocalScanner calls this; the response matches safety.Verdict.
@@ -80,10 +80,9 @@ async def moderate(request: Request) -> dict:
     context = [c for c in (body or {}).get("context", []) if isinstance(c, str)][-50:]
     if not isinstance(text, str) or not text.strip():
         raise HTTPException(status_code=400, detail="text required")
-    # scan() is blocking (the LLM HTTP call). Offload it to a thread so it never
-    # blocks the event loop — that's what lets one worker serve many concurrent
-    # /moderate requests. (The LLM serialises inference per its parallelism; the
-    # queue + replicas absorb the rest.)
+    # scan() is blocking (the cloud model HTTP call). Offload it to a thread so it
+    # never blocks the event loop, so one worker can serve many concurrent
+    # /moderate requests.
     verdict = await asyncio.to_thread(_get_moderator().scan, text, context, lang)
     return verdict.to_dict()
 
@@ -126,7 +125,7 @@ async def _transcribe_room(session_id: str) -> None:
 
     room = rtc.Room()
     started = time.monotonic()
-    engine = stt_mod.build(cfg.stt_engine, model=cfg.whisper_model, device=cfg.whisper_device, lang=cfg.default_lang)
+    engine = stt_mod.build(cfg.stt_engine, lang=cfg.default_lang)
     client = IngestClient(cfg.control_plane_url, cfg.ingest_token)
 
     @room.on("track_subscribed")

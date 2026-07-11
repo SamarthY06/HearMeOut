@@ -128,6 +128,12 @@ export interface Connection {
   session_count: number;
 }
 
+// A chat entry. Most are normal text bubbles (kind absent / 'text'). A
+// 'call_event' is a system chip posted by the server when a voice call
+// starts/ends; it renders centered (WhatsApp style) instead of as a bubble.
+export type MessageKind = 'text' | 'call_event';
+export type CallEvent = 'call_started' | 'call_ended';
+
 export interface ChatMessage {
   id: string;
   session_id: string;
@@ -136,6 +142,9 @@ export interface ChatMessage {
   body: string;
   sent_at: string;
   client_msg_id?: string;
+  kind?: MessageKind;
+  event?: CallEvent;
+  duration_sec?: number;
 }
 
 export interface IceServer {

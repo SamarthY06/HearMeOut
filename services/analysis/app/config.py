@@ -12,11 +12,9 @@ class Config:
     livekit_url: str
     livekit_api_key: str
     livekit_api_secret: str
-    stt_engine: str         # mock | whisper
-    whisper_model: str
-    whisper_device: str
+    stt_engine: str         # mock (only engine; no real STT is wired)
     default_lang: str | None
-    moderation_engine: str  # mock | presidio | llm
+    moderation_engine: str  # openai | cloud (real, prod default) | mock (dev/CI)
 
 
 def load() -> Config:
@@ -27,8 +25,8 @@ def load() -> Config:
         livekit_api_key=os.getenv("LIVEKIT_API_KEY", ""),
         livekit_api_secret=os.getenv("LIVEKIT_API_SECRET", ""),
         stt_engine=os.getenv("STT_ENGINE", "mock"),
-        whisper_model=os.getenv("WHISPER_MODEL", "base"),
-        whisper_device=os.getenv("WHISPER_DEVICE", "cpu"),
         default_lang=os.getenv("STT_LANG") or None,
-        moderation_engine=os.getenv("MODERATION_ENGINE", "mock"),
+        # Real cloud moderation by default; the OpenAI key comes from OPENAI_API_KEY
+        # (build() degrades to mock with a clear error if that key is absent).
+        moderation_engine=os.getenv("MODERATION_ENGINE", "openai"),
     )

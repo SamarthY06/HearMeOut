@@ -13,7 +13,7 @@
 #     hard-denies /v1/admin/* from the internet.
 #   - The server binds to 127.0.0.1:8080 on the VM (loopback only) — so the admin
 #     plane is reachable ONLY via an SSH tunnel from your laptop, never publicly.
-#   - Postgres/Redis/analysis/ollama/minio have NO host ports — Docker network only.
+#   - Postgres/Redis/analysis/minio have NO host ports, Docker network only.
 
 name: hearmeout
 
@@ -80,9 +80,9 @@ services:
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
 
-      # Moderation provider. Default "openai" (cheap gpt-5-nano, no Ollama → fits a
-      # 4GB VM). Set SAFETY_PROVIDER=local + start Ollama (--profile llm) for the
-      # self-hosted LLM; add the ONNX classifier tier for high-throughput later.
+      # Moderation provider. Default "openai" (cheap gpt-5-nano, in the server).
+      # Set SAFETY_PROVIDER=local to route moderation through the analysis
+      # service's /moderate (also OpenAI-backed; adds PII masking + context).
       SAFETY_PROVIDER: ${SAFETY_PROVIDER:-openai}
       ANALYSIS_URL: http://analysis:8090
       ANALYSIS_INGEST_TOKEN: ${ANALYSIS_INGEST_TOKEN}
@@ -158,11 +158,6 @@ services:
     build:
       context: ../services/analysis
       dockerfile: Dockerfile
-      args:
-        # Real STT (PyTorch/Whisper) is heavy (~1.5GB RAM). Off by default so the
-        # stack fits a 4GB VM; set WITH_WHISPER=1 (+ STT_ENGINE=whisper, bigger VM
-        # or a dedicated worker) to enable real transcription.
-        WITH_WHISPER: ${WITH_WHISPER:-0}
     restart: unless-stopped
     environment:
       CONTROL_PLANE_URL: http://server:8080
@@ -170,15 +165,14 @@ services:
       LIVEKIT_URL: ${LIVEKIT_URL}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
-      STT_ENGINE: ${STT_ENGINE:-whisper}
+      STT_ENGINE: ${STT_ENGINE:-mock}   # only 'mock' is wired (no real STT yet)
       # 'mock' by default — text moderation runs in the SERVER (SAFETY_PROVIDER).
-      # Set MODERATION_ENGINE=llm + start Ollama (--profile llm) for self-hosted.
+      # Set MODERATION_ENGINE=openai (+ OPENAI_API_KEY) to run real cloud
+      # moderation here too (used when SAFETY_PROVIDER=local).
       MODERATION_ENGINE: ${MODERATION_ENGINE:-mock}
       REDIS_URL: redis://redis:6379
-      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434}
-      LLM_MODEL: ${LLM_MODEL:-qwen2.5:3b-instruct}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      FALLBACK_LLM_MODEL: ${FALLBACK_LLM_MODEL:-gpt-5.4-nano}
+      MODERATION_MODEL: ${MODERATION_MODEL:-gpt-5.4-nano}
     depends_on:
       redis: { condition: service_healthy }
 
@@ -226,18 +220,6 @@ services:
       - ./secrets:/secrets:ro
     depends_on:
       postgres: { condition: service_healthy }
-
-  # Self-hosted LLM — only started with `--profile llm` (needs an 8GB+ VM).
-  # The default 4GB deploy uses OpenAI moderation and skips this.
-  ollama:
-    image: ollama/ollama:latest
-    restart: unless-stopped
-    profiles: ["llm"]
-    environment:
-      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-2}   # raise with VM cores
-      OLLAMA_KEEP_ALIVE: 30m
-    volumes:
-      - ollama:/root/.ollama
 
   postgres:
     image: postgres:16
@@ -294,6 +276,5 @@ volumes:
   pgdata:
   redisdata:
   miniodata:
-  ollama:
   caddydata:
   caddyconfig:
