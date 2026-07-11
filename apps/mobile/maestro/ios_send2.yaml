@@ -1,0 +1,21 @@
+appId: com.hearmeout.app
+---
+# tap empty area high on screen to dismiss the numeric keyboard
+- tapOn:
+    point: "50%,25%"
+- assertVisible: "Send code"
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp_sk.js
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- tapOn:
+    point: "50%,25%"
+- tapOn: "Verify & continue"
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+- takeScreenshot: ios-home-ok

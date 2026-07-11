@@ -1,0 +1,16 @@
+appId: com.hearmeout.app
+---
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp_sk.js
+- tapOn:
+    text: ".*123456.*"
+- inputText: ${output.OTP_CODE}
+- tapOn: "Verify & continue"
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+- takeScreenshot: ios-logged-in-home

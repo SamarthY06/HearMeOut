@@ -1,0 +1,22 @@
+appId: com.hearmeout.app
+---
+- tapOn:
+    text: "Talk"
+    optional: true
+- tapOn: "Quick chat"
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+- extendedWaitUntil:
+    visible: "Talking with"
+    timeout: 45000
+- tapOn:
+    text: ".*Type a message.*"
+- inputText: "You can reach me on 9876543210 or priya.sharma@gmail.com anytime"
+- tapOn: "Send"
+- extendedWaitUntil:
+    visible: ".*9876.*|.*reach me.*"
+    timeout: 10000
+- takeScreenshot: pii-ios-sent

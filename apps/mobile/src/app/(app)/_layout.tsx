@@ -1,5 +1,9 @@
-import { Redirect, Stack, useSegments } from 'expo-router';
+import { Redirect, Stack, useRouter, useSegments } from 'expo-router';
 import { useEffect } from 'react';
+import {
+  registerNotificationListeners,
+  setupNotificationChannels,
+} from '@/lib/notifications';
 import { registerForPush } from '@/lib/push';
 import { useAuth } from '@/store/auth';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -7,6 +11,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 export default function AppLayout() {
   const { hydrated, tokens, account } = useAuth();
   const { colors } = useTheme();
+  const router = useRouter();
   const segments = useSegments();
   // The crisis screen is a safety lifeline; it stays reachable even before
   // identity verification is complete.
@@ -15,6 +20,15 @@ export default function AppLayout() {
   useEffect(() => {
     if (tokens) void registerForPush();
   }, [tokens]);
+
+  // Android channels + tap/received listeners. registerForPush already requests
+  // POST_NOTIFICATIONS permission (Android 13+) via requestPermissionsAsync, so
+  // by the time channels are created the user has been prompted.
+  useEffect(() => {
+    void setupNotificationChannels();
+    const dispose = registerNotificationListeners(router);
+    return dispose;
+  }, [router]);
 
   if (hydrated && !tokens) {
     return <Redirect href="/(auth)/sign-in" />;

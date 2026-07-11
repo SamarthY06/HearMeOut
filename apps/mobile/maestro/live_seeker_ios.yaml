@@ -1,0 +1,44 @@
+appId: com.hearmeout.app
+---
+- launchApp
+- tapOn:
+    text: "Continue"
+    optional: true
+- extendedWaitUntil:
+    visible: "Send code"
+    timeout: 25000
+- tapOn: "Phone number"
+- inputText: "+918091110001"
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp_sk.js
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- tapOn: "Verify & continue"
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+- tapOn: "Quick chat"
+- extendedWaitUntil:
+    visible: "Who would you like to talk to?"
+    timeout: 8000
+- tapOn: "Stress"
+- tapOn: "Find a listener"
+- takeScreenshot: live-s-searching
+- extendedWaitUntil:
+    visible: "Talking with"
+    timeout: 45000
+- takeScreenshot: live-s-matched
+- tapOn: "Type a message"
+- inputText: "Hello, I could use someone to talk to."
+- tapOn: "Send"
+- extendedWaitUntil:
+    visible: ".*right here with you.*"
+    timeout: 30000
+- takeScreenshot: live-s-chatted

@@ -1,0 +1,4 @@
+appId: com.hearmeout.app
+---
+- tapOn:
+    point: "50%,48%"

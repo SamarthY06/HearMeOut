@@ -22,10 +22,15 @@ import {
 } from '@expo-google-fonts/newsreader';
 import { AppAlertHost } from '@/components/AppAlert';
 import { hydrateLang } from '@/lib/i18n';
+import { setNotificationHandler } from '@/lib/notifications';
 import { useAuth } from '@/store/auth';
 import { hydrateTheme, useTheme } from '@/theme/ThemeProvider';
 
 void SplashScreen.preventAutoHideAsync();
+
+// Install the foreground-presentation handler once, before any notification can
+// arrive, so delivered pushes actually show while the app is open.
+setNotificationHandler();
 
 export default function RootLayout() {
   const hydrate = useAuth((s) => s.hydrate);

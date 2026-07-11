@@ -102,6 +102,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
           'Hear Me Out can use a photo to verify your identity and keep the community safe.',
       },
     ],
+    // Front-camera liveness recorder (480p, muted) for listener verification.
+    // Audio is muted so no microphone permission is needed here.
+    [
+      'expo-camera',
+      {
+        cameraPermission:
+          'Hear Me Out uses your camera to record a short verification video that keeps the community safe.',
+      },
+    ],
     [
       'expo-splash-screen',
       {

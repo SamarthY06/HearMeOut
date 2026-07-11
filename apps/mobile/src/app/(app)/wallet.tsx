@@ -87,7 +87,6 @@ export default function WalletScreen() {
     <Screen gradient>
       <View style={styles.header}>
         <Txt variant="heading">{t('wallet.title')}</Txt>
-        <Button label={t('common.back')} variant="ghost" onPress={() => router.back()} />
       </View>
 
       <LinearGradient

@@ -1,5 +1,4 @@
 import { useRouter } from "expo-router";
-import * as ImagePicker from "expo-image-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -13,6 +12,7 @@ import {
 } from "react-native";
 import { appAlert } from "@/components/AppAlert";
 import { Avatar } from "@/components/Avatar";
+import { LivenessCamera } from "@/components/LivenessCamera";
 import { BottomTabs } from "@/components/BottomTabs";
 import { Button } from "@/components/Button";
 import { Screen } from "@/components/Screen";
@@ -439,29 +439,23 @@ function ListenerSetup({ resubmit = false }: { resubmit?: boolean }) {
     mime: "video/mp4" | "video/quicktime";
   } | null>(null);
   const [busy, setBusy] = useState(false);
+  // Whether the full-screen liveness recorder modal is open.
+  const [recording, setRecording] = useState(false);
 
-  // Record a short, low-res liveness video (proves a real, present person, a
-  // downloaded photo can't pass this). Capped in length + size so storage and
-  // upload stay small.
-  const recordVideo = async () => {
+  // Open the low-res (480p, muted) front-camera recorder. It proves a real,
+  // present person (a downloaded photo can't pass this) and keeps the clip tiny.
+  const recordVideo = () => setRecording(true);
+
+  // The recorder hands back a local uri + mime. Re-check the file size as a
+  // client-side backstop (the recorder also hard-caps, and the server caps too)
+  // before accepting the clip.
+  const onCaptured = async (v: {
+    uri: string;
+    mime: "video/mp4" | "video/quicktime";
+  }) => {
+    setRecording(false);
     try {
-      const perm = await ImagePicker.requestCameraPermissionsAsync();
-      if (!perm.granted) {
-        appAlert(
-          t("listener.cameraNeeded"),
-          t("listener.cameraBody"),
-        );
-        return;
-      }
-      const result = await ImagePicker.launchCameraAsync({
-        mediaTypes: ["videos"],
-        videoMaxDuration: 6,
-        cameraType: ImagePicker.CameraType.front,
-        quality: 0.5,
-      });
-      if (result.canceled || !result.assets[0]) return;
-      const uri = result.assets[0].uri;
-      const info = await FileSystem.getInfoAsync(uri);
+      const info = await FileSystem.getInfoAsync(v.uri);
       if (
         info.exists &&
         typeof info.size === "number" &&
@@ -473,12 +467,7 @@ function ListenerSetup({ resubmit = false }: { resubmit?: boolean }) {
         );
         return;
       }
-      setVideo({
-        uri,
-        mime: uri.toLowerCase().endsWith(".mov")
-          ? "video/quicktime"
-          : "video/mp4",
-      });
+      setVideo(v);
     } catch (e) {
       appAlert(
         t("listener.couldNotRecord"),
@@ -584,6 +573,12 @@ function ListenerSetup({ resubmit = false }: { resubmit?: boolean }) {
         loading={busy}
         disabled={social.trim().length < 3 || !video}
         style={styles.actions}
+      />
+
+      <LivenessCamera
+        visible={recording}
+        onCaptured={onCaptured}
+        onCancel={() => setRecording(false)}
       />
     </ScrollView>
   );

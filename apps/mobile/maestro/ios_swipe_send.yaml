@@ -1,0 +1,11 @@
+appId: com.hearmeout.app
+---
+- swipe:
+    start: "50%,85%"
+    end: "50%,100%"
+- assertVisible: "Send code"
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- takeScreenshot: ios-otp-screen

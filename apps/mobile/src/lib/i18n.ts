@@ -161,6 +161,15 @@ const en: Dict = {
   "listener.justMissedBody": "That request was taken or expired.",
   "listener.couldNotAccept": "Could not accept",
 
+  // ---- liveness recorder (full-screen camera) ----
+  "liveness.title": "Verification video",
+  "liveness.hold": "Hold still and look at the camera",
+  "liveness.tapToRecord": "Tap to record 5 seconds",
+  "liveness.recording": "Recording...",
+  "liveness.denied":
+    "Camera access is off. Turn it on in Settings to record your verification video.",
+  "liveness.allow": "Allow camera",
+
   // ---- incoming offer card ----
   "offer.wants": "{name} wants a {mode} about {topics}.",
   "offer.something": "something on their mind",
@@ -691,6 +700,12 @@ const en: Dict = {
   "safety.convEndedBody":
     "Take a breath. You did nothing wrong, sometimes we end a chat to keep everyone safe. Help is always in your Profile.",
   "safety.backHome": "Back to home",
+
+  // ---- notifications ----
+  "notif.channel.default": "General",
+  "notif.channel.calls": "Incoming calls",
+  "notif.call.title": "Someone wants to talk",
+  "notif.call.body": "{name} is asking to connect. Tap to open.",
 };
 
 const hi: Dict = {
@@ -841,6 +856,15 @@ const hi: Dict = {
   "listener.justMissed": "अभी चूक गए",
   "listener.justMissedBody": "वह अनुरोध किसी और ने ले लिया या समाप्त हो गया।",
   "listener.couldNotAccept": "स्वीकार नहीं हो सका",
+
+  // ---- liveness recorder (full-screen camera) ----
+  "liveness.title": "सत्यापन वीडियो",
+  "liveness.hold": "स्थिर रहें और कैमरे की ओर देखें",
+  "liveness.tapToRecord": "5 सेकंड रिकॉर्ड करने के लिए टैप करें",
+  "liveness.recording": "रिकॉर्ड हो रहा है...",
+  "liveness.denied":
+    "कैमरा एक्सेस बंद है। अपना सत्यापन वीडियो रिकॉर्ड करने के लिए इसे सेटिंग्स में चालू करें।",
+  "liveness.allow": "कैमरा अनुमति दें",
 
   // ---- incoming offer card ----
   "offer.wants": "{name} {topics} के बारे में {mode} करना चाहते हैं।",
@@ -1371,6 +1395,12 @@ const hi: Dict = {
   "safety.convEndedBody":
     "एक गहरी साँस लें। आपने कुछ गलत नहीं किया, कभी-कभी सबको सुरक्षित रखने के लिए हम बातचीत समाप्त कर देते हैं। मदद हमेशा आपकी प्रोफ़ाइल में है।",
   "safety.backHome": "होम पर वापस",
+
+  // ---- notifications ----
+  "notif.channel.default": "सामान्य",
+  "notif.channel.calls": "आने वाली कॉल",
+  "notif.call.title": "कोई आपसे बात करना चाहता है",
+  "notif.call.body": "{name} जुड़ना चाहते हैं। खोलने के लिए टैप करें।",
 };
 
 const dicts: Record<Lang, Dict> = { en, hi };

@@ -1,0 +1,14 @@
+appId: com.hearmeout.app
+---
+- tapOn: {text: "Continue", optional: true}
+- extendedWaitUntil: {visible: "Send code", timeout: 25000}
+- tapOn: {text: ".*98xxxxxxxx.*"}
+- inputText: "8091110001"
+- tapOn: "Send code"
+- extendedWaitUntil: {visible: "Enter your code", timeout: 15000}
+- runScript: {file: read_otp_sk.js}
+- tapOn: {text: ".*123456.*"}
+- inputText: ${output.OTP_CODE}
+- tapOn: "Verify & continue"
+- tapOn: {text: "Allow", optional: true}
+- extendedWaitUntil: {visible: "How are you feeling?", timeout: 20000}

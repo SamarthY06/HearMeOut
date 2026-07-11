@@ -1,0 +1,18 @@
+appId: com.hearmeout.app
+---
+# tap the title to dismiss the numeric keyboard, then the Send code button is tappable
+- tapOn: "Hear Me Out"
+- assertVisible: "Send code"
+- tapOn: "Send code"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
+- runScript:
+    file: read_otp_sk.js
+- tapOn: "Verification code"
+- inputText: ${output.OTP_CODE}
+- tapOn: "Verify & continue"
+- extendedWaitUntil:
+    visible: "How are you feeling?"
+    timeout: 20000
+- takeScreenshot: ios-home-ok

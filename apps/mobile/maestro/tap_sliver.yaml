@@ -1,0 +1,7 @@
+appId: com.hearmeout.app
+---
+- tapOn:
+    point: "50%,49%"
+- extendedWaitUntil:
+    visible: "Enter your code"
+    timeout: 15000
