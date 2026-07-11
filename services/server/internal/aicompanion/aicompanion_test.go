@@ -31,21 +31,43 @@ func (f *fakeWallet) Charge(_ context.Context, _ uuid.UUID, amount int64, _, _, 
 	return f.bal, nil
 }
 
-// fakeSessions records created/ended AI sessions.
+// fakeSessions records created/ended AI sessions and maps conversations to owners.
 type fakeSessions struct {
 	created uuid.UUID
+	convID  uuid.UUID
 	owner   uuid.UUID
 	ended   bool
+	paused  bool
+	// convOwners lets a test seed an existing conversation -> owner for resume.
+	convOwners map[uuid.UUID]uuid.UUID
 }
 
-func (f *fakeSessions) CreateAISession(_ context.Context, seeker uuid.UUID) (uuid.UUID, error) {
+func (f *fakeSessions) CreateAISession(_ context.Context, seeker, conversationID uuid.UUID) (uuid.UUID, uuid.UUID, error) {
 	f.created = uuid.New()
 	f.owner = seeker
-	return f.created, nil
+	if conversationID == uuid.Nil {
+		f.convID = uuid.New() // fresh conversation
+	} else {
+		f.convID = conversationID // resume
+	}
+	return f.created, f.convID, nil
 }
 func (f *fakeSessions) EndAISession(_ context.Context, _ uuid.UUID) error { f.ended = true; return nil }
 func (f *fakeSessions) AISessionOwner(_ context.Context, _ uuid.UUID) (uuid.UUID, error) {
 	return f.owner, nil
+}
+func (f *fakeSessions) ConversationOwner(_ context.Context, conversationID uuid.UUID) (uuid.UUID, error) {
+	if f.convOwners == nil {
+		return uuid.Nil, nil
+	}
+	return f.convOwners[conversationID], nil // uuid.Nil when unknown
+}
+func (f *fakeSessions) PauseAISession(_ context.Context, _ uuid.UUID) (uuid.UUID, error) {
+	f.paused = true
+	if f.convID == uuid.Nil {
+		f.convID = uuid.New()
+	}
+	return f.convID, nil
 }
 
 func TestStart_RequiresStartFloor(t *testing.T) {
@@ -53,12 +75,12 @@ func TestStart_RequiresStartFloor(t *testing.T) {
 	seeker := uuid.New()
 	// Start floor == rate 1500; balance 1000 < floor -> can't start.
 	svc := NewService(newWallet(1000), &fakeSessions{}, true, 1500, 1500)
-	if _, err := svc.Start(ctx, seeker, "", ""); !errors.Is(err, ErrInsufficient) {
+	if _, err := svc.Start(ctx, seeker, "", "", uuid.Nil); !errors.Is(err, ErrInsufficient) {
 		t.Errorf("start below floor = %v, want ErrInsufficient", err)
 	}
 	// Exactly the floor -> starts.
 	svc2 := NewService(newWallet(1500), &fakeSessions{}, true, 1500, 1500)
-	if _, err := svc2.Start(ctx, seeker, "", ""); err != nil {
+	if _, err := svc2.Start(ctx, seeker, "", "", uuid.Nil); err != nil {
 		t.Errorf("start at floor: %v", err)
 	}
 }
@@ -71,7 +93,7 @@ func TestStart_FloorAboveRate(t *testing.T) {
 	// (d) rate 1000, floor 5000. Balances in [1000, 4999] used to start; now rejected.
 	for _, bal := range []int64{1000, 4999} {
 		svc := NewService(newWallet(bal), &fakeSessions{}, true, 1000, 5000)
-		_, err := svc.Start(ctx, seeker, "", "")
+		_, err := svc.Start(ctx, seeker, "", "", uuid.Nil)
 		var insuff *InsufficientError
 		if !errors.As(err, &insuff) {
 			t.Fatalf("start with bal %d = %v, want InsufficientError", bal, err)
@@ -85,11 +107,11 @@ func TestStart_FloorAboveRate(t *testing.T) {
 	w := newWallet(5000)
 	sess := &fakeSessions{}
 	svc := NewService(w, sess, true, 1000, 5000)
-	sid, err := svc.Start(ctx, seeker, "", "")
+	res, err := svc.Start(ctx, seeker, "", "", uuid.Nil)
 	if err != nil {
 		t.Fatalf("start at floor 5000: %v", err)
 	}
-	r0, err := svc.Tick(ctx, seeker, sid, 0)
+	r0, err := svc.Tick(ctx, seeker, res.SessionID, 0)
 	if err != nil || r0.ChargedPaise != 1000 || r0.BalancePaise != 4000 {
 		t.Fatalf("tick0 = %+v err=%v, want charged 1000 bal 4000", r0, err)
 	}
@@ -97,7 +119,7 @@ func TestStart_FloorAboveRate(t *testing.T) {
 
 func TestStart_Disabled(t *testing.T) {
 	svc := NewService(newWallet(100000), &fakeSessions{}, false, 1500, 5000)
-	if _, err := svc.Start(context.Background(), uuid.New(), "", ""); err != ErrDisabled {
+	if _, err := svc.Start(context.Background(), uuid.New(), "", "", uuid.Nil); err != ErrDisabled {
 		t.Errorf("disabled start = %v, want ErrDisabled", err)
 	}
 }
@@ -109,9 +131,13 @@ func TestTick_MetersAndWindsDown(t *testing.T) {
 	sess := &fakeSessions{}
 	svc := NewService(w, sess, true, 1500, 1500)
 
-	sid, err := svc.Start(ctx, seeker, "", "")
+	res, err := svc.Start(ctx, seeker, "", "", uuid.Nil)
 	if err != nil {
 		t.Fatalf("start: %v", err)
+	}
+	sid := res.SessionID
+	if res.Resumed {
+		t.Errorf("fresh start reported resumed=true")
 	}
 
 	// Minute 0: charge 1500 -> 2000 left, can afford next.
@@ -119,10 +145,16 @@ func TestTick_MetersAndWindsDown(t *testing.T) {
 	if err != nil || r0.BalancePaise != 2000 || !r0.Continue {
 		t.Fatalf("tick0 = %+v err=%v, want bal 2000 continue true", r0, err)
 	}
-	// Minute 1: charge 1500 -> 500 left, can't afford the next minute.
+	if r0.Paused {
+		t.Errorf("tick0 paused=true while continuing")
+	}
+	// Minute 1: charge 1500 -> 500 left, can't afford the next minute -> paused.
 	r1, err := svc.Tick(ctx, seeker, sid, 1)
 	if err != nil || r1.BalancePaise != 500 || r1.Continue {
 		t.Fatalf("tick1 = %+v err=%v, want bal 500 continue false", r1, err)
+	}
+	if !r1.Paused || r1.ConversationID == "" {
+		t.Errorf("tick1 at zero balance: paused=%v conv=%q, want paused true + conversation_id", r1.Paused, r1.ConversationID)
 	}
 	// Idempotency: replaying minute 1 doesn't double-charge.
 	r1again, _ := svc.Tick(ctx, seeker, sid, 1)
@@ -142,5 +174,43 @@ func TestTick_MetersAndWindsDown(t *testing.T) {
 	sess.ended = false
 	if err := svc.Stop(ctx, sid, uuid.New()); err != ErrNotOwner || sess.ended {
 		t.Errorf("stop by non-owner = %v ended=%v, want ErrNotOwner and not ended", err, sess.ended)
+	}
+}
+
+// Resume: a start that carries a conversation_id owned by the caller reuses that
+// conversation and reports resumed=true; a stranger's id is rejected.
+func TestStart_Resume(t *testing.T) {
+	ctx := context.Background()
+	seeker := uuid.New()
+	conv := uuid.New()
+	sess := &fakeSessions{convOwners: map[uuid.UUID]uuid.UUID{conv: seeker}}
+	svc := NewService(newWallet(5000), sess, true, 1000, 5000)
+
+	// Owner resumes: same conversation_id carried over, resumed=true.
+	res, err := svc.Start(ctx, seeker, "", "", conv)
+	if err != nil {
+		t.Fatalf("resume start: %v", err)
+	}
+	if !res.Resumed {
+		t.Errorf("resume reported resumed=false")
+	}
+	if res.ConversationID != conv {
+		t.Errorf("resume conversation = %s, want %s (reused)", res.ConversationID, conv)
+	}
+
+	// A different account cannot resume someone else's conversation.
+	if _, err := svc.Start(ctx, uuid.New(), "", "", conv); err != ErrNotOwner {
+		t.Errorf("resume by non-owner = %v, want ErrNotOwner", err)
+	}
+
+	// An unknown conversation id is rejected the same way (no leak).
+	if _, err := svc.Start(ctx, seeker, "", "", uuid.New()); err != ErrNotOwner {
+		t.Errorf("resume unknown conversation = %v, want ErrNotOwner", err)
+	}
+
+	// The start floor still applies to a resume.
+	poor := NewService(newWallet(100), &fakeSessions{convOwners: map[uuid.UUID]uuid.UUID{conv: seeker}}, true, 1000, 5000)
+	if _, err := poor.Start(ctx, seeker, "", "", conv); !errors.Is(err, ErrInsufficient) {
+		t.Errorf("resume below floor = %v, want ErrInsufficient", err)
 	}
 }

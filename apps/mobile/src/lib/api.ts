@@ -334,16 +334,26 @@ export const api = {
 
   // --- AI companion (speech-to-speech fallback) ---
   aiConfig: () => request<{ enabled: boolean; rate_paise_per_min: number }>('/v1/ai/config'),
-  aiStart: (persona?: string, language?: string) =>
-    request<{ session_id: string; rate_paise_per_min: number }>('/v1/ai/start', {
-      method: 'POST',
-      body: { persona, language },
-    }),
-  aiTick: (sessionId: string, minuteIndex: number) =>
-    request<{ session_id: string; minute_index: number; charged_paise: number; balance_paise: number; continue: boolean }>(
-      `/v1/ai/${sessionId}/tick`,
-      { method: 'POST', body: { minute_index: minuteIndex } },
+  // Passing a conversationId you own RESUMES that thread (same transcript);
+  // omit it for a fresh conversation. `resumed` reports which happened.
+  aiStart: (persona?: string, language?: string, conversationId?: string) =>
+    request<{ session_id: string; conversation_id: string; resumed: boolean; rate_paise_per_min: number }>(
+      '/v1/ai/start',
+      { method: 'POST', body: { persona, language, conversation_id: conversationId } },
     ),
+  // On a minute the wallet cannot cover (zero balance), tick returns
+  // `paused:true` + the resumable `conversation_id` and ends the session
+  // server-side with a resume marker (rather than 402-ing).
+  aiTick: (sessionId: string, minuteIndex: number) =>
+    request<{
+      session_id: string;
+      conversation_id?: string;
+      minute_index: number;
+      charged_paise: number;
+      balance_paise: number;
+      continue: boolean;
+      paused?: boolean;
+    }>(`/v1/ai/${sessionId}/tick`, { method: 'POST', body: { minute_index: minuteIndex } }),
   aiStop: (sessionId: string) => request<{ status: string }>(`/v1/ai/${sessionId}/stop`, { method: 'POST' }),
 
   // --- wallet ---

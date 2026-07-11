@@ -35,10 +35,17 @@ export default function AISessionScreen() {
   const { t, lang } = useT();
   const { gradients } = useTheme();
   const styles = useThemedStyles(makeStyles);
-  const params = useLocalSearchParams<{ persona?: string }>();
+  const params = useLocalSearchParams<{ persona?: string; conversation_id?: string }>();
   // A persona deep-linked from "People" (Resume) shows the memory pre-call card
   // before starting. Absent -> the chooser.
   const resumePersona = isPersonaId(params.persona) ? params.persona : null;
+  // A conversation_id param means we are returning from a top-up to RESUME the
+  // SAME thread (round-trip from insufficient-balance). We hand it to aiStart so
+  // the backend reloads the transcript and the agent continues where it paused.
+  const resumeConvId =
+    typeof params.conversation_id === 'string' && params.conversation_id
+      ? params.conversation_id
+      : null;
 
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [ratePerMin, setRatePerMin] = useState(0);
@@ -50,8 +57,21 @@ export default function AISessionScreen() {
   const [muted, setMuted] = useState(false);
   // AI globally off (config disabled or a 503 on start): a calm, safe state.
   const [aiOff, setAiOff] = useState(false);
-  // The companion whose live session is starting/running. Null = pre-call.
-  const [active, setActive] = useState<PersonaId | null>(null);
+  // The companion whose live session is starting/running. Null = pre-call. When
+  // we arrive to resume (persona + conversation_id params), skip the pre-call
+  // card and go straight back into the same thread.
+  const [active, setActive] = useState<PersonaId | null>(
+    resumeConvId && resumePersona ? resumePersona : null,
+  );
+  // Ran out of credit mid-call: the LiveKit room is closed but the thread is
+  // retained (conversationIdRef). Shows the calm "top up to continue" overlay.
+  const [paused, setPaused] = useState(false);
+  // Backend conversation thread id. Seeded from the resume param (so the first
+  // aiStart resumes), then overwritten with each start/pause response. Source of
+  // truth for the top-up round-trip.
+  const conversationIdRef = useRef<string | null>(resumeConvId);
+  // Guards a second aiStart for the same chosen persona (idempotent resume).
+  const startedRef = useRef(false);
   const minuteRef = useRef(0);
   // Latest session id, readable from the empty-dep unmount cleanup (which can't
   // see the newest sessionId state). Guards a single teardown so hardware back
@@ -88,6 +108,27 @@ export default function AISessionScreen() {
         required_paise: String(err.requiredPaise ?? ratePerMin),
         balance_paise: String(err.balancePaise ?? 0),
         return_to: 'ai',
+        ...(active ? { persona: active } : {}),
+      },
+    });
+  };
+
+  // Send the user to top up, then RESUME this same thread. Unlike goInsufficient
+  // (a start-time 402, no thread yet), this carries the conversation_id so
+  // insufficient-balance replaces back into ai-session with it after a confirmed
+  // credit and the agent picks up the paused conversation.
+  const goResumeTopUp = () => {
+    if (!active) return;
+    router.push({
+      pathname: '/(app)/insufficient-balance',
+      params: {
+        context: 'ai',
+        name: personaById(active).name,
+        required_paise: String(ratePerMin || 0),
+        balance_paise: '0',
+        return_to: 'ai',
+        persona: active,
+        ...(conversationIdRef.current ? { conversation_id: conversationIdRef.current } : {}),
       },
     });
   };
@@ -96,6 +137,8 @@ export default function AISessionScreen() {
   // participant). Runs once a companion has been chosen (active set).
   useEffect(() => {
     if (!active) return;
+    if (startedRef.current) return; // idempotent: one aiStart per chosen persona
+    startedRef.current = true;
     let alive = true;
     setStatus('connecting');
     setSpentPaise(0);
@@ -103,9 +146,13 @@ export default function AISessionScreen() {
     minuteRef.current = 0;
     (async () => {
       try {
-        const s = await api.aiStart(active, lang);
+        // conversationIdRef seeded from the resume param -> backend resumes that
+        // thread; null -> a fresh conversation. Either way we keep the id it
+        // returns for a later top-up round-trip.
+        const s = await api.aiStart(active, lang, conversationIdRef.current ?? undefined);
         if (!alive) return;
         sessionIdRef.current = s.session_id;
+        conversationIdRef.current = s.conversation_id;
         setSessionId(s.session_id);
         setRatePerMin(s.rate_paise_per_min);
         const token = await api.callToken(s.session_id);
@@ -117,6 +164,8 @@ export default function AISessionScreen() {
         setStatus('live');
       } catch (e) {
         if (!alive) return;
+        // A failed start clears the guard so re-picking a persona can start again.
+        startedRef.current = false;
         if (e instanceof ApiRequestError && e.code === 'insufficient_balance') {
           setActive(null);
           goInsufficient(personaById(active).name, e);
@@ -155,12 +204,20 @@ export default function AISessionScreen() {
         const r = await api.aiTick(sessionId, minuteRef.current);
         minuteRef.current += 1;
         setSpentPaise((p) => p + r.charged_paise);
+        // Ran out of credit: the backend ended the session with a resume marker
+        // and handed back the thread id. PAUSE (don't summarise-and-forget) so
+        // the user can top up and continue the same conversation.
+        if (r.paused) {
+          if (r.conversation_id) conversationIdRef.current = r.conversation_id;
+          await pauseCall();
+          return;
+        }
         if (!r.continue) appAlert(t('ai.lowBalance'), t('ai.lowBalanceBody'));
       } catch (e) {
+        // A minute we cannot afford may 402 instead of returning paused; treat it
+        // the same and resume with the conversation_id we already hold.
         if (e instanceof ApiRequestError && e.code === 'insufficient_balance') {
-          const name = personaById(active).name;
-          await stopCall();
-          goInsufficient(name, e);
+          await pauseCall();
         }
       }
     };
@@ -168,6 +225,22 @@ export default function AISessionScreen() {
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, sessionId, ratePerMin]);
+
+  // Ran out of credit mid-call: close the LiveKit room/mic cleanly but KEEP the
+  // conversation thread (conversationIdRef) for resume. The server already ended
+  // the session with a resume marker, so we do NOT aiStop here; endedRef is set
+  // so the unmount cleanup / Leave path won't tear the session down again.
+  const pauseCall = async () => {
+    if (endedRef.current) return;
+    endedRef.current = true;
+    setStatus('ended');
+    try {
+      await callManager.stop();
+    } catch {
+      /* best-effort */
+    }
+    setPaused(true);
+  };
 
   const stopCall = async () => {
     if (endedRef.current) return; // already torn down (e.g. by unmount cleanup)
@@ -379,6 +452,28 @@ export default function AISessionScreen() {
           </Pressable>
         </View>
       </View>
+
+      {/* Paused (out of credit): a calm card, not a hard exit. Resume routes to
+          top-up and comes back to this same thread; Leave tears down + goes home. */}
+      {paused && (
+        <View style={styles.pauseOverlay}>
+          <View style={styles.pauseCard}>
+            <View style={styles.pauseBadge}>
+              <Text style={styles.pauseEmoji}>🪙</Text>
+            </View>
+            <Txt variant="title" style={styles.pauseTitle}>
+              {t('ai.pausedTitle')}
+            </Txt>
+            <Txt variant="muted" style={styles.pauseBody}>
+              {t('ai.pausedBody')}
+            </Txt>
+            <View style={styles.pauseActions}>
+              <Button label={t('ai.resume')} onPress={goResumeTopUp} />
+              <Button label={t('ai.leave')} variant="ghost" onPress={() => void end()} />
+            </View>
+          </View>
+        </View>
+      )}
     </Screen>
   );
 }
@@ -467,6 +562,43 @@ const makeStyles = (t: ThemedTokens) =>
     ctrlEndGlyph: { fontSize: 24, color: '#FFFFFF', fontWeight: '800' },
 
     callActions: { gap: spacing.sm, paddingBottom: spacing.sm },
+
+    // Paused (out of credit) overlay: a calm centered card over the call.
+    pauseOverlay: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      backgroundColor: t.colors.overlay,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: spacing.lg,
+    },
+    pauseCard: {
+      width: '100%',
+      maxWidth: 360,
+      backgroundColor: t.colors.surface,
+      borderRadius: radius.xl,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      padding: spacing.xl,
+      alignItems: 'center',
+      gap: spacing.sm,
+      ...t.elevation.md,
+    },
+    pauseBadge: {
+      width: 72,
+      height: 72,
+      borderRadius: radius.pill,
+      backgroundColor: t.colors.honeySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    pauseEmoji: { fontSize: 34 },
+    pauseTitle: { textAlign: 'center' },
+    pauseBody: { textAlign: 'center', lineHeight: 22, maxWidth: 300 },
+    pauseActions: { alignSelf: 'stretch', gap: spacing.sm, marginTop: spacing.sm },
 
     // Graceful "AI unavailable" state.
     stateWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md },

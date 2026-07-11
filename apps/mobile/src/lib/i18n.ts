@@ -663,6 +663,11 @@ const en: Dict = {
   "ai.resumeLine":
     "They pick up where you left off, and every conversation continues.",
   "ai.continueTalking": "Continue talking",
+  "ai.pausedTitle": "Paused",
+  "ai.pausedBody":
+    "You have run out of credit. Top up to pick up right where you left off, same conversation.",
+  "ai.resume": "Top up and resume",
+  "ai.leave": "Leave",
 
   // ---- home (redesign) ----
   "home.goodMorning": "Good morning",
@@ -1364,6 +1369,11 @@ const hi: Dict = {
   "ai.resumeLine":
     "वे वहीं से आगे बढ़ते हैं जहाँ आपने छोड़ा था, और हर बातचीत जारी रहती है।",
   "ai.continueTalking": "बात करना जारी रखें",
+  "ai.pausedTitle": "रुका हुआ",
+  "ai.pausedBody":
+    "आपका क्रेडिट खत्म हो गया है। पैसे जोड़ें और वहीं से आगे बढ़ें जहाँ आपने छोड़ा था, वही बातचीत।",
+  "ai.resume": "पैसे जोड़ें और जारी रखें",
+  "ai.leave": "छोड़ें",
 
   // ---- home (redesign) ----
   "home.goodMorning": "सुप्रभात",

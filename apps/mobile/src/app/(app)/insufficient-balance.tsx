@@ -30,6 +30,8 @@ export default function InsufficientBalance() {
     required_paise?: string;
     balance_paise?: string;
     return_to?: string;
+    persona?: string;
+    conversation_id?: string;
   }>();
   // The companion's name for the copy (the primary paid action this screen
   // guards); defaults to Ava if a caller doesn't pass one.
@@ -38,9 +40,22 @@ export default function InsufficientBalance() {
   const returnTo = params.return_to ?? 'home';
   const [pending, setPending] = useState<number | null>(null);
 
+  // Only reached once a top-up is CONFIRMED credited. When we came from a paused
+  // AI session, resume the SAME thread by handing ai-session back the persona
+  // and conversation_id (it re-starts with that id, and the agent reloads the
+  // transcript). Both are forwarded verbatim from the paused overlay's Resume.
   const goBackToFlow = () => {
-    if (returnTo === 'ai') router.replace('/(app)/ai-session');
-    else router.back();
+    if (returnTo === 'ai') {
+      router.replace({
+        pathname: '/(app)/ai-session',
+        params: {
+          ...(params.persona ? { persona: params.persona } : {}),
+          ...(params.conversation_id ? { conversation_id: params.conversation_id } : {}),
+        },
+      });
+    } else {
+      router.back();
+    }
   };
 
   // Read the current wallet balance, tolerating a transient network error.

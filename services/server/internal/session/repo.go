@@ -203,23 +203,85 @@ var aiListenerID = uuid.MustParse("00000000-0000-0000-0000-0000000a1c0a")
 
 // CreateAISession opens an ai-mode session for a seeker (the listener is the
 // system AI account). No escrow/matcher — billing is metered separately.
-func (r *Repo) CreateAISession(ctx context.Context, seekerID uuid.UUID) (uuid.UUID, error) {
+//
+// conversationID is the stable conversation identity that outlives a single
+// room: pass uuid.Nil to mint a fresh conversation (a brand-new chat), or an
+// existing conversation_id to RESUME it (the new room joins that conversation so
+// its memory + saved transcript carry over). Returns the new session id and the
+// conversation_id actually used.
+func (r *Repo) CreateAISession(ctx context.Context, seekerID, conversationID uuid.UUID) (uuid.UUID, uuid.UUID, error) {
 	// The AI listener is seeded by migration 0018, but that row can be removed
 	// out of band (test truncation, an accounts cascade) leaving nothing to
 	// re-create it — which would fail the listener_id FK below with an opaque
 	// 500. Self-heal the system account so an AI session never breaks on it.
 	if err := r.ensureAIAccount(ctx); err != nil {
-		return uuid.Nil, fmt.Errorf("repo: create ai session: %w", err)
+		return uuid.Nil, uuid.Nil, fmt.Errorf("repo: create ai session: %w", err)
 	}
-	var id uuid.UUID
-	err := r.pool.QueryRow(ctx,
-		`INSERT INTO sessions (seeker_id, listener_id, mode, status)
-		 VALUES ($1,$2,'ai','active') RETURNING id`,
-		seekerID, aiListenerID).Scan(&id)
+	var id, conv uuid.UUID
+	var err error
+	if conversationID == uuid.Nil {
+		// Fresh conversation: let the column DEFAULT mint the id and read it back.
+		err = r.pool.QueryRow(ctx,
+			`INSERT INTO sessions (seeker_id, listener_id, mode, status)
+			 VALUES ($1,$2,'ai','active') RETURNING id, conversation_id`,
+			seekerID, aiListenerID).Scan(&id, &conv)
+	} else {
+		// Resume: the new room joins the given conversation.
+		err = r.pool.QueryRow(ctx,
+			`INSERT INTO sessions (seeker_id, listener_id, mode, status, conversation_id)
+			 VALUES ($1,$2,'ai','active',$3) RETURNING id, conversation_id`,
+			seekerID, aiListenerID, conversationID).Scan(&id, &conv)
+	}
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("repo: create ai session: %w", err)
+		return uuid.Nil, uuid.Nil, fmt.Errorf("repo: create ai session: %w", err)
 	}
-	return id, nil
+	return id, conv, nil
+}
+
+// ConversationOwner returns the seeker that owns an AI conversation, so a resume
+// can reject someone else's conversation_id. Returns uuid.Nil (no error) when no
+// AI session carries that conversation_id, so the caller treats an unknown id the
+// same as "not yours" without leaking existence.
+func (r *Repo) ConversationOwner(ctx context.Context, conversationID uuid.UUID) (uuid.UUID, error) {
+	var seeker uuid.UUID
+	err := r.pool.QueryRow(ctx,
+		`SELECT seeker_id FROM sessions
+		  WHERE conversation_id=$1 AND mode='ai'
+		  ORDER BY started_at DESC LIMIT 1`, conversationID).Scan(&seeker)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, nil
+	}
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("session: conversation owner: %w", err)
+	}
+	return seeker, nil
+}
+
+// PauseAISession marks an active AI session ended with a resumable reason
+// (the wallet hit zero mid-call). The stored conversation_id is returned so the
+// client can top up and resume the same conversation. Idempotent: if the session
+// is already ended it just returns the conversation_id.
+func (r *Repo) PauseAISession(ctx context.Context, sessionID uuid.UUID) (uuid.UUID, error) {
+	var conv uuid.UUID
+	err := r.pool.QueryRow(ctx,
+		`UPDATE sessions
+		    SET status='ended', ended_at=now(),
+		        duration_sec=EXTRACT(EPOCH FROM (now()-started_at))::int,
+		        ended_reason='paused_zero_balance'
+		  WHERE id=$1 AND status='active' AND mode='ai'
+		  RETURNING conversation_id`, sessionID).Scan(&conv)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Already ended (or not an AI session): fall back to reading the id.
+		err = r.pool.QueryRow(ctx,
+			`SELECT conversation_id FROM sessions WHERE id=$1 AND mode='ai'`, sessionID).Scan(&conv)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return uuid.Nil, ErrSessionNotFound
+		}
+	}
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("repo: pause ai session: %w", err)
+	}
+	return conv, nil
 }
 
 // ensureAIAccount idempotently upserts the system AI listener account+profile

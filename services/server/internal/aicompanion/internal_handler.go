@@ -27,6 +27,7 @@ func NewInternalHandler(memory *MemoryRepo, token string) *InternalHandler {
 func (h *InternalHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /internal/v1/ai/context", h.auth(http.HandlerFunc(h.context)))
 	mux.Handle("POST /internal/v1/ai/memory", h.auth(http.HandlerFunc(h.addMemory)))
+	mux.Handle("POST /internal/v1/ai/transcript", h.auth(http.HandlerFunc(h.saveTranscript)))
 }
 
 func (h *InternalHandler) auth(next http.Handler) http.Handler {
@@ -87,6 +88,34 @@ func (h *InternalHandler) addMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"stored": true})
+}
+
+// saveTranscript upserts the current recent-turns snapshot for an ai session's
+// conversation, so a paused conversation's live transcript survives to be
+// replayed on resume. The agent calls this periodically and on shutdown.
+func (h *InternalHandler) saveTranscript(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Room  string `json:"room"`
+		Turns []Turn `json:"turns"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<18)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
+		return
+	}
+	room, err := uuid.Parse(body.Room)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "room must be a session uuid")
+		return
+	}
+	if err := h.memory.SaveTranscript(r.Context(), room, body.Turns); err != nil {
+		if errors.Is(err, ErrNotActive) {
+			writeErr(w, http.StatusNotFound, "not_found", "no such ai session")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "internal", "could not save transcript")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"saved": true})
 }
 
 func bearer(r *http.Request) string {

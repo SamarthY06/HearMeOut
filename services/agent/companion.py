@@ -22,12 +22,14 @@ Validate on the VM; the laptop can't run the Realtime audio path.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 
 import httpx
 from livekit.agents import (
     AutoSubscribe,
+    ChatContext,
     JobContext,
     WorkerOptions,
     cli,
@@ -45,6 +47,16 @@ SUMMARY_MODEL = os.getenv("AI_SUMMARY_MODEL", "gpt-4o-mini")
 
 HMO_API_URL = os.getenv("HMO_API_URL", "http://server:8080")
 AGENT_TOKEN = os.getenv("AGENT_INTERNAL_TOKEN", "")
+
+# How often we snapshot the live conversation and push it to the backend so a
+# pause (e.g. zero balance) preserves the verbatim recent turns for a seamless
+# resume. Kept coarse: this is a durability checkpoint, not per-token streaming.
+TRANSCRIPT_PUSH_SEC = float(os.getenv("AI_TRANSCRIPT_PUSH_SEC", "25"))
+# The backend keeps only the last 40 turns; snapshotting more than that is waste.
+TRANSCRIPT_MAX_TURNS = 40
+# The backend clamps text to 4000 chars; clamp here too to stay under the 256 KiB
+# body limit even on very long calls.
+TRANSCRIPT_MAX_CHARS = 4000
 
 # --- Personas -------------------------------------------------------------
 
@@ -147,11 +159,15 @@ def build_instructions(persona: str, memory: str, language: str = "") -> str:
 
 # --- Backend memory calls -------------------------------------------------
 
-async def fetch_context(room: str) -> tuple[str, str, str]:
-    """Return (persona, memory, language) for this room from the backend. Falls
-    back to the default persona + no memory + no language pin on any error."""
+async def fetch_context(room: str) -> tuple[str, str, str, list[dict]]:
+    """Return (persona, memory, language, transcript) for this room from the
+    backend. `transcript` is the saved recent turns of THIS session's
+    conversation, oldest-first, as [{"role": "user"|"assistant", "text": ...}];
+    it is [] for a fresh conversation and non-empty on a resume (continue after a
+    pause). Falls back to the default persona + no memory + no language + empty
+    transcript on any error."""
     if not AGENT_TOKEN:
-        return "ava", "", ""
+        return "ava", "", "", []
     try:
         async with httpx.AsyncClient(timeout=8) as client:
             r = await client.get(
@@ -161,14 +177,86 @@ async def fetch_context(room: str) -> tuple[str, str, str]:
             )
             r.raise_for_status()
             data = r.json()
+            raw = data.get("transcript") or []
+            transcript = _clean_turns(raw) if isinstance(raw, list) else []
             return (
                 data.get("persona") or "ava",
                 data.get("memory") or "",
                 data.get("language") or "",
+                transcript,
             )
     except Exception as e:  # noqa: BLE001 — memory is best-effort
         log.warning("fetch_context failed: %s", e)
-        return "ava", "", ""
+        return "ava", "", "", []
+
+
+def _clean_turns(raw: list) -> list[dict]:
+    """Normalise a list of {role,text} turns: keep only user/assistant roles with
+    non-empty text, coerce to str, clamp length. Oldest-first order preserved."""
+    turns: list[dict] = []
+    for t in raw:
+        if not isinstance(t, dict):
+            continue
+        role = t.get("role")
+        if role not in ("user", "assistant"):
+            continue
+        text = t.get("text")
+        if not isinstance(text, str):
+            text = "" if text is None else str(text)
+        text = text.strip()
+        if not text:
+            continue
+        turns.append({"role": role, "text": text[:TRANSCRIPT_MAX_CHARS]})
+    return turns
+
+
+def _seed_chat_ctx(transcript: list[dict]) -> ChatContext:
+    """Build a ChatContext from saved turns so the model continues the SAME
+    conversation verbatim on resume. Turns are oldest-first."""
+    ctx = ChatContext.empty()
+    for t in transcript:
+        ctx.add_message(role=t["role"], content=t["text"])
+    return ctx
+
+
+def _snapshot_turns(session: AgentSession) -> list[dict]:
+    """Serialise the live conversation into [{role,text}], oldest-first, keeping
+    only user/assistant message turns (system/tool/function turns are skipped).
+    Returns at most the last TRANSCRIPT_MAX_TURNS turns."""
+    history = session.history if hasattr(session, "history") else None
+    items = getattr(history, "items", None) or []
+    turns: list[dict] = []
+    for it in items:
+        role = getattr(it, "role", None)
+        if role not in ("user", "assistant"):
+            continue
+        text = getattr(it, "text_content", None)
+        if not text:
+            continue
+        text = text.strip()
+        if not text:
+            continue
+        turns.append({"role": role, "text": text[:TRANSCRIPT_MAX_CHARS]})
+    if len(turns) > TRANSCRIPT_MAX_TURNS:
+        turns = turns[-TRANSCRIPT_MAX_TURNS:]
+    return turns
+
+
+async def push_transcript(room: str, turns: list[dict]) -> None:
+    """Persist a full verbatim snapshot of the recent turns for seamless resume.
+    Best-effort with a short timeout so a backend hiccup never blocks the call."""
+    if not AGENT_TOKEN or not turns:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            r = await client.post(
+                f"{HMO_API_URL}/internal/v1/ai/transcript",
+                json={"room": room, "turns": turns},
+                headers={"Authorization": f"Bearer {AGENT_TOKEN}"},
+            )
+            r.raise_for_status()
+    except Exception as e:  # noqa: BLE001 — transcript is best-effort
+        log.warning("push_transcript failed: %s", e)
 
 
 async def store_memory(room: str, summary: str) -> None:
@@ -238,8 +326,28 @@ async def summarise(session: AgentSession) -> str:
 # --- Agent ---------------------------------------------------------------
 
 class CompanionAgent(Agent):
-    def __init__(self, instructions: str) -> None:
-        super().__init__(instructions=instructions)
+    def __init__(self, instructions: str, chat_ctx: ChatContext | None = None) -> None:
+        # chat_ctx seeds the model with the prior turns of this same conversation
+        # (a resume) so it continues verbatim instead of starting fresh.
+        super().__init__(instructions=instructions, chat_ctx=chat_ctx)
+
+
+async def _transcript_pusher(session: AgentSession, room: str) -> None:
+    """Periodically snapshot the live conversation and persist it, so a pause
+    preserves the verbatim recent turns. Debounced: only posts when the snapshot
+    actually changed since the last push, so it never posts on every token."""
+    last: list[dict] = []
+    try:
+        while True:
+            await asyncio.sleep(TRANSCRIPT_PUSH_SEC)
+            turns = _snapshot_turns(session)
+            if turns and turns != last:
+                await push_transcript(room, turns)
+                last = turns
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:  # noqa: BLE001 — never let the checkpoint loop crash the call
+        log.warning("transcript pusher stopped: %s", e)
 
 
 async def entrypoint(ctx: JobContext) -> None:
@@ -248,11 +356,18 @@ async def entrypoint(ctx: JobContext) -> None:
     room = ctx.room.name
     log.info("AI companion joining room %s", room)
 
-    persona, memory, language = await fetch_context(room)
+    persona, memory, language, transcript = await fetch_context(room)
     cfg = PERSONAS.get(persona, PERSONAS["ava"])
     instructions = build_instructions(persona, memory, language)
     remembered = bool(memory.strip())
-    log.info("persona=%s remembered=%s language=%s", persona, remembered, language or "auto")
+    # A non-empty transcript means this is a resume: continue the SAME paused
+    # conversation rather than greeting as if new.
+    resuming = bool(transcript)
+    seed_ctx = _seed_chat_ctx(transcript) if resuming else None
+    log.info(
+        "persona=%s remembered=%s language=%s resuming=%s(turns=%d)",
+        persona, remembered, language or "auto", resuming, len(transcript),
+    )
 
     max_session_sec = float(os.getenv("AI_MAX_SESSION_SEC", "3600"))
 
@@ -265,11 +380,19 @@ async def entrypoint(ctx: JobContext) -> None:
         ),
     )
 
-    await session.start(agent=CompanionAgent(instructions), room=ctx.room)
+    await session.start(agent=CompanionAgent(instructions, chat_ctx=seed_ctx), room=ctx.room)
 
-    # Greet first so the person isn't met with silence. If we remember them, greet
-    # like someone who's glad they're back; otherwise introduce gently.
-    if remembered:
+    # Greet first so the person isn't met with silence — UNLESS we're resuming a
+    # paused conversation, in which case pick the thread back up naturally instead
+    # of a fresh introduction.
+    if resuming:
+        greet = (
+            f"You are mid-conversation with them; the call briefly paused and has just "
+            f"reconnected. As {cfg['name']}, continue naturally from where you both left off "
+            "— do NOT re-introduce yourself or greet them as if this is a new call. Warmly pick "
+            "the thread back up from the last thing that was said."
+        )
+    elif remembered:
         greet = (
             f"Warmly welcome them back by feel (not by name). Briefly, as {cfg['name']}, say it's "
             "good to talk again, gently reference something you remember from before, and ask how "
@@ -284,8 +407,18 @@ async def entrypoint(ctx: JobContext) -> None:
         greet += " Speak in warm, natural Hindi."
     await session.generate_reply(instructions=greet)
 
-    # On room close, summarise + persist for next time (best-effort).
+    # Periodically checkpoint the live transcript so a pause preserves it.
+    pusher = asyncio.create_task(_transcript_pusher(session, room))
+
+    # On room close: stop the pusher, push one final snapshot so an abrupt end
+    # still saves the latest turns, then summarise + persist long-term memory.
     async def _on_close():
+        pusher.cancel()
+        try:
+            await pusher
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            pass
+        await push_transcript(room, _snapshot_turns(session))
         summary = await summarise(session)
         await store_memory(room, summary)
 

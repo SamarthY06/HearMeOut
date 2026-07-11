@@ -40,17 +40,29 @@ func (h *Handler) config(w http.ResponseWriter, _ *http.Request) {
 func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 	p, _ := auth.PrincipalFrom(r.Context())
 	var body struct {
-		Persona  string `json:"persona"`
-		Language string `json:"language"`
+		Persona        string `json:"persona"`
+		Language       string `json:"language"`
+		ConversationID string `json:"conversation_id"` // optional: resume this conversation
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&body)
-	id, err := h.svc.Start(r.Context(), p.AccountID, body.Persona, body.Language)
+	convID := uuid.Nil
+	if body.ConversationID != "" {
+		parsed, err := uuid.Parse(body.ConversationID)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid_input", "invalid conversation_id")
+			return
+		}
+		convID = parsed
+	}
+	res, err := h.svc.Start(r.Context(), p.AccountID, body.Persona, body.Language, convID)
 	if err != nil {
 		mapErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"session_id":         id.String(),
+		"session_id":         res.SessionID.String(),
+		"conversation_id":    res.ConversationID.String(),
+		"resumed":            res.Resumed,
 		"rate_paise_per_min": h.svc.RatePerMin(),
 	})
 }
