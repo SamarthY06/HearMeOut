@@ -11,9 +11,10 @@ type IoniconName = keyof typeof Ionicons.glyphMap;
 
 // The two real destinations of the app: Home and People. There is no Discover /
 // Browse tab, matching is automatic and a seeker cannot pick a specific stranger,
-// so a listener marketplace would contradict the product. We reuse the existing
-// routes (no expo-router (tabs) group) and navigate with router.replace so tabs
-// never stack on top of each other.
+// so a listener marketplace would contradict the product. We navigate with
+// router.navigate (not replace): it pops back to a tab already in the history or
+// pushes it otherwise, so tabs never stack up AND the hardware/gesture back still
+// returns to the previous tab instead of exiting the app.
 const TABS: {
   key: TabKey;
   route: "/(app)/home" | "/(app)/connections";
@@ -46,7 +47,7 @@ export function BottomTabs({ active }: { active: TabKey }) {
             style={styles.item}
             hitSlop={8}
             onPress={() => {
-              if (!on) router.replace(tab.route);
+              if (!on) router.navigate(tab.route);
             }}
           >
             <Ionicons name={on ? tab.icon : (`${tab.icon}-outline` as IoniconName)} size={24} color={tint} />
