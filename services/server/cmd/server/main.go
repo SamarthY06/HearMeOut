@@ -322,6 +322,26 @@ func main() {
 		}
 		pushSender = fcm
 		logger.Info("push provider", "provider", "fcm")
+
+		// iOS: if APNs token-auth creds are supplied, build an APNs sender and
+		// route android->FCM, ios->APNs behind one CompositeSender. If the key
+		// file is unreadable or invalid, log and degrade to FCM-only (don't crash).
+		if cfg.APNSKeyFile != "" && cfg.APNSKeyID != "" && cfg.APNSTeamID != "" {
+			keyBytes, kerr := os.ReadFile(cfg.APNSKeyFile)
+			switch {
+			case kerr != nil:
+				logger.Error("apns key file read failed - iOS push disabled", "err", kerr, "file", cfg.APNSKeyFile)
+			default:
+				apnsSender, aerr := push.NewAPNsSender(keyBytes, cfg.APNSKeyID, cfg.APNSTeamID, cfg.APNSTopic, cfg.APNSProduction)
+				if aerr != nil {
+					logger.Error("apns sender init failed - iOS push disabled", "err", aerr)
+				} else {
+					apnsSender.SetLogger(logger)
+					pushSender = push.NewCompositeSender(fcm, apnsSender)
+					logger.Info("push provider", "provider", "fcm+apns", "topic", cfg.APNSTopic, "production", cfg.APNSProduction)
+				}
+			}
+		}
 	}
 	pusher := push.NewPusher(devicesRepo, pushSender, logger)
 

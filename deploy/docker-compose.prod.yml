@@ -123,6 +123,13 @@ services:
       PUSH_PROVIDER: ${PUSH_PROVIDER:-}
       FCM_CREDENTIALS_FILE: ${FCM_CREDENTIALS_FILE:-}
       FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
+      # Push (APNs, iOS). Token .p8 mounted under /secrets. Set all three of
+      # KEY_FILE/KEY_ID/TEAM_ID (alongside FCM) to enable iOS; absent => FCM only.
+      APNS_KEY_FILE: ${APNS_KEY_FILE:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_TOPIC: ${APNS_TOPIC:-me.hearmeout.app}
+      APNS_PRODUCTION: ${APNS_PRODUCTION:-true}
 
       # Object storage (selfies) — internal MinIO. Presigned GETs are viewed by
       # the admin browser over the SSH tunnel (forward VM :9000 -> laptop :9000),

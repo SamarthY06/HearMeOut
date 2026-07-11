@@ -74,6 +74,14 @@ type Config struct {
 	FCMCredentialsJSON string // service-account JSON (inline) or...
 	FCMCredentialsFile string // ...path to the service-account JSON file
 
+	// Push (APNs, iOS). Token-based .p8 auth. When APNSKeyFile + APNSKeyID +
+	// APNSTeamID are all set alongside FCM, both platforms send. Absent => FCM only.
+	APNSKeyFile    string // path to the .p8 signing key (e.g. /secrets/apns-key.p8)
+	APNSKeyID      string // the key's Key ID
+	APNSTeamID     string // Apple Developer Team ID
+	APNSTopic      string // APNs topic = app bundle id (default me.hearmeout.app)
+	APNSProduction bool   // true => api.push.apple.com, false => sandbox host
+
 	// Admin plane (monitoring dashboard).
 	AdminJWTKey            string // signing key for admin tokens (falls back to JWTSigningKey)
 	AdminBootstrapUser     string // if set with password, upserts this admin on boot
@@ -160,6 +168,11 @@ func Load() (*Config, error) {
 		FCMProjectID:        getEnv("FCM_PROJECT_ID", ""),
 		FCMCredentialsJSON:  getEnv("FCM_CREDENTIALS_JSON", ""),
 		FCMCredentialsFile:  getEnv("FCM_CREDENTIALS_FILE", ""),
+		APNSKeyFile:         getEnv("APNS_KEY_FILE", ""),
+		APNSKeyID:           getEnv("APNS_KEY_ID", ""),
+		APNSTeamID:          getEnv("APNS_TEAM_ID", ""),
+		APNSTopic:           getEnv("APNS_TOPIC", "me.hearmeout.app"),
+		APNSProduction:      getEnv("APNS_PRODUCTION", "true") == "true",
 
 		AdminJWTKey:            getEnv("ADMIN_JWT_KEY", ""),
 		AdminBootstrapUser:     getEnv("ADMIN_BOOTSTRAP_USER", ""),
