@@ -54,8 +54,9 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
   const data = text ? JSON.parse(text) : {};
   if (!res.ok) {
     const code = data?.error?.code ?? 'error';
-    // A 401 on anything other than the login route means the session is gone.
-    if (res.status === 401 && !path.endsWith('/login')) {
+    // A 401 on anything other than an auth/login route means the session is gone.
+    const isAuthRoute = path.endsWith('/login') || path.includes('/admin/auth/');
+    if (res.status === 401 && !isAuthRoute) {
       clearSession();
       onUnauthorized?.();
     }
@@ -202,6 +203,11 @@ export const api = {
     req<{ token: string; username: string; expires_in: number }>('/v1/admin/login', {
       method: 'POST',
       body: JSON.stringify({ username, password, otp: otp ?? '' }),
+    }),
+  googleLogin: (idToken: string) =>
+    req<{ token: string; username: string; expires_in: number }>('/v1/admin/auth/google', {
+      method: 'POST',
+      body: JSON.stringify({ id_token: idToken }),
     }),
   stats: () => req<Stats>('/v1/admin/stats'),
   system: () => req<SystemInfo>('/v1/admin/system'),

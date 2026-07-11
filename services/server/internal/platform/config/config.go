@@ -77,6 +77,10 @@ type Config struct {
 	AdminJWTKey            string // signing key for admin tokens (falls back to JWTSigningKey)
 	AdminBootstrapUser     string // if set with password, upserts this admin on boot
 	AdminBootstrapPassword string
+	// AdminEmails is the allowlist of Google accounts permitted to sign in to the
+	// operator console via POST /v1/admin/auth/google. Empty = Google admin login
+	// is closed (never fails open).
+	AdminEmails []string
 
 	// Analysis plane (call transcription ingest + self-hosted moderation).
 	AnalysisIngestToken string
@@ -158,6 +162,7 @@ func Load() (*Config, error) {
 		AdminJWTKey:            getEnv("ADMIN_JWT_KEY", ""),
 		AdminBootstrapUser:     getEnv("ADMIN_BOOTSTRAP_USER", ""),
 		AdminBootstrapPassword: getEnv("ADMIN_BOOTSTRAP_PASSWORD", ""),
+		AdminEmails:            getCSV("ADMIN_EMAILS"),
 
 		AnalysisIngestToken: getEnv("ANALYSIS_INGEST_TOKEN", ""),
 		AnalysisURL:         getEnv("ANALYSIS_URL", "http://analysis:8090"),

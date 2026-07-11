@@ -227,6 +227,36 @@ func (r *Repo) recordFailure(ctx context.Context, id uuid.UUID, current int) {
 	_, _ = r.pool.Exec(ctx, `UPDATE admins SET failed_attempts=failed_attempts+1 WHERE id=$1`, id)
 }
 
+// AdminForGoogle resolves the admin row a Google operator login maps onto.
+// Google sign-in is gated by the ADMIN_EMAILS allowlist, not the admins table,
+// so every allow-listed operator shares one admin identity (full operator
+// permissions) and every action is still attributed to a real admin row for the
+// audit foreign key. It prefers the configured bootstrap username and falls back
+// to the oldest admin row so a session can be issued even if the name differs.
+func (r *Repo) AdminForGoogle(ctx context.Context, username string) (uuid.UUID, string, error) {
+	var id uuid.UUID
+	var uname string
+	if username != "" {
+		err := r.pool.QueryRow(ctx,
+			`SELECT id, username FROM admins WHERE lower(username)=lower($1)`, username).Scan(&id, &uname)
+		if err == nil {
+			return id, uname, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return uuid.Nil, "", fmt.Errorf("admin: google admin lookup: %w", err)
+		}
+	}
+	err := r.pool.QueryRow(ctx,
+		`SELECT id, username FROM admins ORDER BY created_at ASC LIMIT 1`).Scan(&id, &uname)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, "", fmt.Errorf("admin: no admin row to attach google session: %w", err)
+	}
+	if err != nil {
+		return uuid.Nil, "", fmt.Errorf("admin: google admin fallback: %w", err)
+	}
+	return id, uname, nil
+}
+
 // MFAStatus reports whether the admin has TOTP enabled.
 func (r *Repo) MFAStatus(ctx context.Context, adminID uuid.UUID) (bool, error) {
 	var enabled bool

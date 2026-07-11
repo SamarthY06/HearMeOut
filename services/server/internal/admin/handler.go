@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/hearmeout/hearmeout/services/server/internal/auth/social"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -29,6 +30,14 @@ type Handler struct {
 	issuer  *TokenIssuer
 	limiter *rateLimiter
 	sys     *System
+
+	// Google operator sign-in (optional). google is the shared Google ID-token
+	// verifier (audience = GOOGLE_WEB_CLIENT_ID); adminEmails is the normalised
+	// (trimmed + lowercased) allowlist; adminUser is the admin row Google sessions
+	// attach to. All unset => the Google login route rejects everything.
+	google      social.Verifier
+	adminEmails []string
+	adminUser   string
 }
 
 // NewHandler builds the admin handler.
@@ -36,10 +45,27 @@ func NewHandler(repo *Repo, issuer *TokenIssuer, sys *System) *Handler {
 	return &Handler{repo: repo, issuer: issuer, limiter: newRateLimiter(), sys: sys}
 }
 
+// SetGoogleAuth enables the Google operator sign-in path. verifier is the shared
+// social Google verifier (nil disables the path); adminEmails is the allowlist of
+// operator Google accounts; adminUser is the admins.username that Google logins
+// map onto. The allowlist is normalised (trim + lowercase) and empties dropped,
+// so an unset/empty ADMIN_EMAILS closes the path (never fails open).
+func (h *Handler) SetGoogleAuth(verifier social.Verifier, adminEmails []string, adminUser string) {
+	h.google = verifier
+	h.adminUser = adminUser
+	h.adminEmails = h.adminEmails[:0]
+	for _, e := range adminEmails {
+		if norm := strings.ToLower(strings.TrimSpace(e)); norm != "" {
+			h.adminEmails = append(h.adminEmails, norm)
+		}
+	}
+}
+
 // RegisterRoutes mounts admin routes. Login is public (rate-limited); everything
 // else requires a valid admin token. All responses carry hardening headers.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/admin/login", h.secure(http.HandlerFunc(h.login)))
+	mux.Handle("POST /v1/admin/auth/google", h.secure(http.HandlerFunc(h.googleLogin)))
 	mux.Handle("GET /v1/admin/stats", h.mw(h.stats))
 	mux.Handle("GET /v1/admin/system", h.mw(h.system))
 	mux.Handle("GET /v1/admin/online", h.mw(h.online))
@@ -135,6 +161,71 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	}
 	h.repo.Audit(r.Context(), id, "login", "", ip)
 	writeJSON(w, http.StatusOK, map[string]any{"token": tok, "expires_in": ttl, "username": body.Username})
+}
+
+type googleLoginBody struct {
+	IDToken string `json:"id_token"`
+}
+
+// googleLogin authenticates an allow-listed Google account as an operator. Google
+// is the second factor (the verified identity) and ADMIN_EMAILS is the gate, so
+// this path deliberately skips the TOTP MFA that password login enforces. On
+// success it issues the SAME admin session token as password login and returns
+// the identical response body so the frontend treats both paths uniformly.
+func (h *Handler) googleLogin(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if !h.limiter.allow(ip) {
+		writeErr(w, http.StatusTooManyRequests, "rate_limited", "too many attempts, slow down")
+		return
+	}
+	if h.google == nil {
+		writeErr(w, http.StatusUnauthorized, "provider_disabled", "google sign-in is not configured")
+		return
+	}
+	var body googleLoginBody
+	if !decode(w, r, &body) {
+		return
+	}
+	if strings.TrimSpace(body.IDToken) == "" {
+		writeErr(w, http.StatusUnauthorized, "invalid_token", "missing id token")
+		return
+	}
+	// Verify signature, audience (GOOGLE_WEB_CLIENT_ID), issuer, and expiry via the
+	// shared social verifier, then require a verified email.
+	ident, err := h.google.Verify(r.Context(), body.IDToken)
+	if err != nil || !ident.EmailVerified {
+		writeErr(w, http.StatusUnauthorized, "invalid_token", "could not verify google identity")
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(ident.Email))
+	if email == "" || !h.emailAllowed(email) {
+		// Closed by default: an empty allowlist rejects everyone.
+		writeErr(w, http.StatusForbidden, "not_authorized", "this account is not an operator")
+		return
+	}
+	id, username, err := h.repo.AdminForGoogle(r.Context(), h.adminUser)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not resolve admin identity")
+		return
+	}
+	tok, ttl, err := h.issuer.Issue(id, username)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not issue token")
+		return
+	}
+	h.repo.Audit(r.Context(), id, "login", "google", ip)
+	writeJSON(w, http.StatusOK, map[string]any{"token": tok, "expires_in": ttl, "username": username})
+}
+
+// emailAllowed reports whether a normalised email is in the operator allowlist.
+// An empty allowlist matches nothing, so the Google path never fails open.
+func (h *Handler) emailAllowed(email string) bool {
+	for _, e := range h.adminEmails {
+		if e == email {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Handler) stats(w http.ResponseWriter, r *http.Request) {

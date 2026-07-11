@@ -381,6 +381,12 @@ func main() {
 		Pool:         pool.Pool,
 	}
 	adminHandler := admin.NewHandler(adminRepo, admin.NewTokenIssuer(cfg.AdminJWTKey), adminSys)
+	// Google operator sign-in: reuse the shared Google ID-token verifier (audience
+	// = GOOGLE_WEB_CLIENT_ID). Gated by the ADMIN_EMAILS allowlist; empty = closed.
+	if googleVerifier != nil && len(cfg.AdminEmails) > 0 {
+		adminHandler.SetGoogleAuth(googleVerifier, cfg.AdminEmails, cfg.AdminBootstrapUser)
+		logger.Info("admin google sign-in enabled", "operators", len(cfg.AdminEmails))
+	}
 
 	srv := httpserver.New(httpserver.Options{
 		Addr:            cfg.HTTPAddr,
