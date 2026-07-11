@@ -184,6 +184,9 @@ export interface LogEntry {
   msg: string;
   err?: string;
 }
+export interface AdminSettings {
+  transcription_enabled: boolean;
+}
 export interface SystemInfo {
   started_at: string;
   uptime_sec: number;
@@ -234,4 +237,10 @@ export const api = {
   mfaEnable: (otp: string) =>
     req<{ enabled: boolean }>('/v1/admin/mfa/enable', { method: 'POST', body: JSON.stringify({ otp }) }),
   mfaDisable: () => req<{ enabled: boolean }>('/v1/admin/mfa/disable', { method: 'POST' }),
+  getSettings: () => req<AdminSettings>('/v1/admin/settings'),
+  setTranscription: (enabled: boolean) =>
+    req<AdminSettings>('/v1/admin/settings/transcription', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
 };

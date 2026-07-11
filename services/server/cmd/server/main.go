@@ -39,6 +39,7 @@ import (
 	"github.com/hearmeout/hearmeout/services/server/internal/safety"
 	"github.com/hearmeout/hearmeout/services/server/internal/schedule"
 	"github.com/hearmeout/hearmeout/services/server/internal/session"
+	"github.com/hearmeout/hearmeout/services/server/internal/settings"
 	"github.com/hearmeout/hearmeout/services/server/internal/transcript"
 	"github.com/hearmeout/hearmeout/services/server/internal/verification"
 	"github.com/hearmeout/hearmeout/services/server/internal/waitlist"
@@ -351,6 +352,12 @@ func main() {
 		logger.Info("transcription ingest enabled")
 	}
 
+	// Global operator-controlled app settings (e.g. the call-transcription switch,
+	// default OFF). Read by the admin plane and by the analysis worker over an
+	// internal route authed with the same shared token as transcript ingest.
+	settingsRepo := settings.NewRepo(pool.Pool)
+	settingsInternalHandler := settings.NewInternalHandler(settingsRepo, cfg.AnalysisIngestToken)
+
 	// Admin monitoring plane (separate bcrypt + admin JWT auth, no PII exposed).
 	var adminSelfies admin.SelfieStore
 	if selfieStore != nil {
@@ -384,6 +391,7 @@ func main() {
 		Pool:         pool.Pool,
 	}
 	adminHandler := admin.NewHandler(adminRepo, admin.NewTokenIssuer(cfg.AdminJWTKey), adminSys)
+	adminHandler.SetSettings(settingsRepo)
 	// Google operator sign-in: reuse the shared Google ID-token verifier (audience
 	// = GOOGLE_WEB_CLIENT_ID). Gated by the ADMIN_EMAILS allowlist; empty = closed.
 	if googleVerifier != nil && len(cfg.AdminEmails) > 0 {
@@ -416,6 +424,7 @@ func main() {
 			devicesHandler.RegisterRoutes(mux)
 			adminHandler.RegisterRoutes(mux)
 			transcriptHandler.RegisterRoutes(mux)
+			settingsInternalHandler.RegisterRoutes(mux)
 			wallet.NewHandler(walletRepo, authMW, cfg.DevEndpoints).RegisterRoutes(mux)
 			paymentsHandler.RegisterRoutes(mux)
 			waitlist.NewHandler(waitlistSvc, authMW).RegisterRoutes(mux)

@@ -43,6 +43,32 @@ def _get_moderator() -> mod_mod.ModerationEngine:
         _moderator = mod_mod.build(cfg.moderation_engine)
     return _moderator
 
+
+def transcription_enabled() -> bool:
+    """Runtime admin gate for call transcription (default OFF).
+
+    Asks the control plane whether an operator has turned transcription ON (to
+    investigate a suspected scam). Reuses the same base URL + bearer token as the
+    ingest client. Returns False on ANY error so the safe default is: transcribe
+    nothing, store nothing.
+    """
+    import httpx  # lazy: keep module import light for the stt/ingest unit tests
+
+    base = cfg.control_plane_url.rstrip("/")
+    try:
+        r = httpx.get(
+            f"{base}/internal/v1/transcription/enabled",
+            headers={"Authorization": f"Bearer {cfg.ingest_token}"},
+            timeout=3.0,
+        )
+        if r.status_code >= 300:
+            log.warning("transcription toggle check failed %s: %s", r.status_code, r.text[:200])
+            return False
+        return bool((r.json() or {}).get("enabled", False))
+    except Exception as e:  # noqa: BLE001 - safe default is OFF
+        log.warning("transcription toggle check errored: %s", e)
+        return False
+
 # Rooms we're already transcribing (avoid duplicate joiners).
 _active_rooms: set[str] = set()
 
@@ -111,6 +137,15 @@ async def livekit_webhook(request: Request):
 
 async def _transcribe_room(session_id: str) -> None:
     from livekit import api, rtc
+
+    # Runtime admin gate (default OFF). Re-checked per room so an operator turning
+    # transcription ON/OFF mid-investigation affects subsequent calls. When OFF we
+    # never join for audio, never run STT, and never post any segment: transcribe
+    # nothing, store nothing. Best-effort: the check itself defaults to OFF on error.
+    if not await asyncio.to_thread(transcription_enabled):
+        log.info("transcription disabled; skipping room %s", session_id)
+        _active_rooms.discard(session_id)
+        return
 
     log.info("joining room %s for transcription", session_id)
     token = (

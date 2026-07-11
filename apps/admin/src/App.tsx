@@ -9,7 +9,7 @@ const NAV = [
   { to: '/reports', label: 'User reports', end: false },
   { to: '/verifications', label: 'Verifications', end: false },
   { to: '/audit', label: 'Audit log', end: false },
-  { to: '/settings', label: 'Security', end: false },
+  { to: '/settings', label: 'Settings', end: false },
 ];
 
 export function App() {

@@ -12,7 +12,9 @@ class Config:
     livekit_url: str
     livekit_api_key: str
     livekit_api_secret: str
-    stt_engine: str         # mock (only engine; no real STT is wired)
+    stt_engine: str         # openai (real whisper-1) | mock (dev/CI). Used ONLY
+                            # when the admin transcription toggle is ON; regardless
+                            # of this value, transcription is gated by that toggle.
     default_lang: str | None
     moderation_engine: str  # openai | cloud (real, prod default) | mock (dev/CI)
 
@@ -24,7 +26,11 @@ def load() -> Config:
         livekit_url=os.getenv("LIVEKIT_URL", "ws://localhost:7880"),
         livekit_api_key=os.getenv("LIVEKIT_API_KEY", ""),
         livekit_api_secret=os.getenv("LIVEKIT_API_SECRET", ""),
-        stt_engine=os.getenv("STT_ENGINE", "mock"),
+        # Real OpenAI whisper-1 by default (needs OPENAI_API_KEY; build() degrades
+        # to mock if absent). NOTE: call transcription is additionally gated by the
+        # runtime admin toggle (agent.transcription_enabled), which defaults to OFF,
+        # so setting this does NOT by itself cause any audio to be transcribed.
+        stt_engine=os.getenv("STT_ENGINE", "openai"),
         default_lang=os.getenv("STT_LANG") or None,
         # Real cloud moderation by default; the OpenAI key comes from OPENAI_API_KEY
         # (build() degrades to mock with a clear error if that key is absent).

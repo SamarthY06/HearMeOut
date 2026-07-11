@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/hearmeout/hearmeout/services/server/internal/auth/social"
+	"github.com/hearmeout/hearmeout/services/server/internal/settings"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -38,6 +39,11 @@ type Handler struct {
 	google      social.Verifier
 	adminEmails []string
 	adminUser   string
+
+	// settings is the global app-settings store (operator-controlled flags such
+	// as the call-transcription switch). Optional; nil disables the settings
+	// routes' backing store (they return a 500 if called).
+	settings *settings.Repo
 }
 
 // NewHandler builds the admin handler.
@@ -61,6 +67,9 @@ func (h *Handler) SetGoogleAuth(verifier social.Verifier, adminEmails []string, 
 	}
 }
 
+// SetSettings wires the global app-settings store used by the settings routes.
+func (h *Handler) SetSettings(repo *settings.Repo) { h.settings = repo }
+
 // RegisterRoutes mounts admin routes. Login is public (rate-limited); everything
 // else requires a valid admin token. All responses carry hardening headers.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
@@ -80,6 +89,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/admin/listeners/{id}/reject", h.mw(h.rejectListener))
 	mux.Handle("POST /v1/admin/accounts/{id}/suspend", h.mw(h.suspendAccount))
 	mux.Handle("POST /v1/admin/accounts/{id}/unsuspend", h.mw(h.unsuspendAccount))
+	mux.Handle("GET /v1/admin/settings", h.mw(h.getSettings))
+	mux.Handle("PUT /v1/admin/settings/transcription", h.mw(h.setTranscription))
 	mux.Handle("GET /v1/admin/audit", h.mw(h.auditLog))
 	mux.Handle("GET /v1/admin/mfa", h.mw(h.mfaStatus))
 	mux.Handle("POST /v1/admin/mfa/setup", h.mw(h.mfaSetup))
@@ -398,6 +409,46 @@ func (h *Handler) accountStatus(w http.ResponseWriter, r *http.Request, fn func(
 	p := principal(r.Context())
 	h.repo.Audit(r.Context(), p.ID, action, id.String(), clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]any{"status": status})
+}
+
+// getSettings returns the current global operator flags.
+func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
+	if h.settings == nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "settings unavailable")
+		return
+	}
+	enabled, err := h.settings.TranscriptionEnabled(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not load settings")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"transcription_enabled": enabled})
+}
+
+// setTranscription toggles the global call-transcription switch and records the
+// change in the admin audit trail (target = "true"/"false").
+func (h *Handler) setTranscription(w http.ResponseWriter, r *http.Request) {
+	if h.settings == nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "settings unavailable")
+		return
+	}
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	value := "false"
+	if body.Enabled {
+		value = "true"
+	}
+	if err := h.settings.Set(r.Context(), settings.KeyTranscriptionEnabled, value); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not update setting")
+		return
+	}
+	p := principal(r.Context())
+	h.repo.Audit(r.Context(), p.ID, "set_transcription", value, clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"transcription_enabled": body.Enabled})
 }
 
 func (h *Handler) auditLog(w http.ResponseWriter, r *http.Request) {
