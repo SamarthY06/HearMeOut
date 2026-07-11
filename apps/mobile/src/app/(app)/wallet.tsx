@@ -96,11 +96,13 @@ export default function WalletScreen() {
         end={{ x: 1, y: 1 }}
         style={styles.balanceCard}
       >
-        <Txt variant="muted">{t('wallet.balance')}</Txt>
+        <Txt variant="muted">{t('wallet.availableToSpend')}</Txt>
         <Txt style={styles.balance}>₹{balance == null ? '…' : (balance / 100).toFixed(0)}</Txt>
-        <Txt variant="muted" style={styles.note}>
-          {t('wallet.note')}
-        </Txt>
+        <View style={styles.priceChip}>
+          <Txt variant="muted" style={styles.priceChipText}>
+            {t('wallet.priceLine')}
+          </Txt>
+        </View>
       </LinearGradient>
 
       <Txt variant="heading" style={styles.addTitle}>
@@ -140,7 +142,16 @@ const makeStyles = (t: ThemedTokens) => StyleSheet.create({
     ...t.elevation.md,
   },
   balance: { ...typography.display, color: t.colors.primary, marginTop: spacing.xs },
-  note: { marginTop: spacing.sm, lineHeight: 20, textAlign: 'center' },
+  priceChip: {
+    marginTop: spacing.sm,
+    paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: t.colors.surface,
+    borderWidth: 1,
+    borderColor: t.colors.borderSoft,
+  },
+  priceChipText: { textAlign: 'center' },
   addTitle: { marginTop: spacing.lg, marginBottom: spacing.md },
   actions: { gap: spacing.sm },
   devNote: { textAlign: 'center', marginTop: spacing.lg },

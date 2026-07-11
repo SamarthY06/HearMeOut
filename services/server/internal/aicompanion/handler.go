@@ -101,6 +101,13 @@ func pathID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 }
 
 func mapErr(w http.ResponseWriter, err error) {
+	// Insufficient balance carries the amounts so the client can render its
+	// top-up screen. errors.As unwraps to the enriched value.
+	var insuff *InsufficientError
+	if errors.As(err, &insuff) {
+		writeInsufficient(w, "please top up to keep talking", insuff.RequiredPaise, insuff.BalancePaise)
+		return
+	}
 	switch {
 	case errors.Is(err, ErrDisabled):
 		writeErr(w, http.StatusServiceUnavailable, "ai_disabled", "the AI companion isn't available right now")
@@ -121,4 +128,15 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeErr(w http.ResponseWriter, status int, code, msg string) {
 	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": msg}})
+}
+
+// writeInsufficient writes a 402 insufficient_balance body enriched with the
+// per-minute rate that couldn't be covered and the current wallet balance, so
+// the client can show "you need ₹X, you have ₹Y".
+func writeInsufficient(w http.ResponseWriter, msg string, requiredPaise, balancePaise int64) {
+	writeJSON(w, http.StatusPaymentRequired, map[string]any{
+		"error":          map[string]string{"code": "insufficient_balance", "message": msg},
+		"required_paise": requiredPaise,
+		"balance_paise":  balancePaise,
+	})
 }

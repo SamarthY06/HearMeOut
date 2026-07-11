@@ -2,10 +2,16 @@ package wallet
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/hearmeout/hearmeout/services/server/internal/auth"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -209,6 +215,141 @@ func TestWithdrawable_ExcludesTopups(t *testing.T) {
 	_ = r.Settle(ctx, "session", "wd_sess", listener)
 	if wd, _ := r.WithdrawableBalance(ctx, listener); wd != 5000 {
 		t.Fatalf("listener withdrawable = %d, want 5000 (earned)", wd)
+	}
+}
+
+// fakeCap stands in for profile.Repo's verified-listener capability: only the
+// accounts in `verified` pass the gate.
+type fakeCap struct{ verified map[uuid.UUID]bool }
+
+func (f fakeCap) IsVerifiedListener(_ context.Context, id uuid.UUID) (bool, error) {
+	return f.verified[id], nil
+}
+
+// TestPayout_ListenerGate locks in the HIGH payout-authorization fix: only a
+// verified listener may register a payout method or withdraw. A non-listener
+// (any authenticated account) gets 403 and no state is written.
+func TestPayout_ListenerGate(t *testing.T) {
+	pool := deps(t)
+	repo := NewRepo(pool)
+	ctx := context.Background()
+
+	seeker := acct(t, pool, "seeker")
+	listener := acct(t, pool, "listener")
+	cap := fakeCap{verified: map[uuid.UUID]bool{listener: true}}
+
+	// Real auth middleware (no DB → tokens accepted) injects the principal, so we
+	// exercise the exact gate the mounted routes run.
+	issuer := auth.NewTokenIssuer("test-signing-key-for-wallet-gate-000")
+	authMW := auth.NewService(auth.NewRepo(nil), issuer, "").Middleware()
+	h := NewPayoutHandler(repo, authMW, cap)
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+
+	// Give the listener genuine earnings so a real withdraw can succeed.
+	if _, err := repo.Topup(ctx, seeker, 20000, "pay_gate"); err != nil {
+		t.Fatalf("topup: %v", err)
+	}
+	if err := repo.Hold(ctx, seeker, 20000, "session", "gate_sess"); err != nil {
+		t.Fatalf("hold: %v", err)
+	}
+	if err := repo.Settle(ctx, "session", "gate_sess", listener); err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+
+	do := func(id uuid.UUID, method, path, body string) *httptest.ResponseRecorder {
+		pair, err := issuer.Issue(id, "seeker", "")
+		if err != nil {
+			t.Fatalf("issue token: %v", err)
+		}
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+pair.AccessToken)
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+		return rr
+	}
+
+	// (a) Non-listener seeker: 403 on register AND withdraw.
+	if rr := do(seeker, "POST", "/v1/me/payout", `{"upi_id":"attacker@okbank"}`); rr.Code != http.StatusForbidden {
+		t.Fatalf("seeker register: status=%d body=%s, want 403", rr.Code, rr.Body.String())
+	}
+	if rr := do(seeker, "POST", "/v1/me/payout/withdraw", ``); rr.Code != http.StatusForbidden {
+		t.Fatalf("seeker withdraw: status=%d body=%s, want 403", rr.Code, rr.Body.String())
+	}
+	// The gate must actually block writes: no payout method for the seeker.
+	if m, _ := repo.GetPayoutMethod(ctx, seeker); m.Set {
+		t.Fatalf("seeker payout method was written despite 403")
+	}
+
+	// (b) Verified listener: register then withdraw both succeed.
+	if rr := do(listener, "POST", "/v1/me/payout", `{"upi_id":"listener@okbank"}`); rr.Code != http.StatusOK {
+		t.Fatalf("listener register: status=%d body=%s, want 200", rr.Code, rr.Body.String())
+	}
+	if rr := do(listener, "POST", "/v1/me/payout/withdraw", ``); rr.Code != http.StatusOK {
+		t.Fatalf("listener withdraw: status=%d body=%s, want 200", rr.Code, rr.Body.String())
+	}
+	if bal, _ := repo.Balance(ctx, listener); bal != 0 {
+		t.Fatalf("listener balance after withdraw = %d, want 0 (earnings cashed out)", bal)
+	}
+}
+
+// TestEscrow_ConcurrentSettleRelease_ExactlyOneOutcome locks in the escrow-race
+// fix: a simultaneous Settle + Release on ONE held escrow must yield exactly one
+// outcome — either the listener is paid OR the seeker is refunded, never both.
+// Repeated rounds make a missing row-lock likely to surface.
+func TestEscrow_ConcurrentSettleRelease_ExactlyOneOutcome(t *testing.T) {
+	pool := deps(t)
+	r := NewRepo(pool)
+	ctx := context.Background()
+
+	for i := 0; i < 40; i++ {
+		seeker := acct(t, pool, "seeker")
+		listener := acct(t, pool, "listener")
+		ref := fmt.Sprintf("race_sess_%d", i)
+		if _, err := r.Topup(ctx, seeker, 5000, "pay_"+ref); err != nil {
+			t.Fatalf("round %d topup: %v", i, err)
+		}
+		if err := r.Hold(ctx, seeker, 5000, "session", ref); err != nil {
+			t.Fatalf("round %d hold: %v", i, err)
+		}
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var errs [2]error
+		wg.Add(2)
+		go func() { defer wg.Done(); <-start; errs[0] = r.Settle(ctx, "session", ref, listener) }()
+		go func() { defer wg.Done(); <-start; errs[1] = r.Release(ctx, "session", ref) }()
+		close(start)
+		wg.Wait()
+		for _, e := range errs {
+			if e != nil {
+				t.Fatalf("round %d: unexpected op error: %v", i, e)
+			}
+		}
+
+		seekerBal, _ := r.Balance(ctx, seeker)
+		listenerBal, _ := r.Balance(ctx, listener)
+		settled := listenerBal == 5000 && seekerBal == 0
+		released := seekerBal == 5000 && listenerBal == 0
+		if settled == released { // neither, or (impossibly) both
+			t.Fatalf("round %d: not exactly one outcome — seeker=%d listener=%d", i, seekerBal, listenerBal)
+		}
+
+		// The ledger must never carry BOTH movements for one escrow.
+		var dual int
+		if err := pool.QueryRow(ctx, `
+			SELECT count(*) FROM (
+				SELECT ref_id,
+				       bool_or(kind='settle_in')      AS has_settle,
+				       bool_or(kind='escrow_release')  AS has_release
+				FROM wallet_ledger WHERE ref_type='session' AND ref_id=$1
+				GROUP BY ref_id
+			) t WHERE has_settle AND has_release`, ref).Scan(&dual); err != nil {
+			t.Fatalf("round %d ledger query: %v", i, err)
+		}
+		if dual != 0 {
+			t.Fatalf("round %d: double-pay — both settle_in AND escrow_release ledgered", i)
+		}
 	}
 }
 

@@ -22,6 +22,17 @@ var (
 	ErrWaitlisted          = errors.New("session: seeker is waitlisted")
 )
 
+// InsufficientBalanceError enriches ErrInsufficientBalance with the amounts the
+// client needs to render its top-up screen ("you need ₹X, you have ₹Y"). It
+// unwraps to ErrInsufficientBalance so existing errors.Is checks keep working.
+type InsufficientBalanceError struct {
+	RequiredPaise int64 // the fee that couldn't be covered
+	BalancePaise  int64 // the seeker's current wallet balance
+}
+
+func (e *InsufficientBalanceError) Error() string { return ErrInsufficientBalance.Error() }
+func (e *InsufficientBalanceError) Unwrap() error { return ErrInsufficientBalance }
+
 // Admission gates the seek action behind a waitlist (implemented by
 // *waitlist.Service). Optional; nil disables gating. Admit is the skip-the-line
 // path used when an account starts listening.
@@ -166,7 +177,7 @@ func (s *Service) Request(ctx context.Context, seekerID uuid.UUID, mode, genderP
 			return RequestResult{}, err
 		}
 		if bal < s.fee {
-			return RequestResult{}, ErrInsufficientBalance
+			return RequestResult{}, &InsufficientBalanceError{RequiredPaise: s.fee, BalancePaise: bal}
 		}
 	}
 
@@ -240,7 +251,10 @@ func (s *Service) Request(ctx context.Context, seekerID uuid.UUID, mode, genderP
 	if s.escrow != nil && s.fee > 0 {
 		if err := s.escrow.Hold(ctx, seekerID, s.fee, "request", req.ID); err != nil {
 			if errors.Is(err, wallet.ErrInsufficient) {
-				return RequestResult{}, ErrInsufficientBalance
+				// Lost the fail-fast race (balance dropped between the check and the
+				// hold). Re-read the balance so the 402 still carries the numbers.
+				bal, _ := s.escrow.Balance(ctx, seekerID)
+				return RequestResult{}, &InsufficientBalanceError{RequiredPaise: s.fee, BalancePaise: bal}
 			}
 			return RequestResult{}, err
 		}

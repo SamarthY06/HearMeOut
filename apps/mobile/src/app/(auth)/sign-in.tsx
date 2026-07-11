@@ -7,7 +7,7 @@ import {
   statusCodes,
 } from '@react-native-google-signin/google-signin';
 import { appAlert } from '@/components/AppAlert';
-import { BreathingOrb } from '@/components/BreathingOrb';
+import { BrandMark, Wordmark } from '@/components/BrandMark';
 import { Button } from '@/components/Button';
 import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScrollView';
 import { Screen } from '@/components/Screen';
@@ -40,7 +40,11 @@ export default function SignInScreen() {
     // the whole screen, so skip it on iOS when no iosClientId is set. The dev/test
     // login and Apple sign-in still work. Android configures fine with webClientId.
     try {
-      if (Platform.OS !== 'ios' || config.googleIosClientId) {
+      // Without a real OAuth Web client id, Android's native sign-in returns a
+      // cryptic DEVELOPER_ERROR. Skip configure() when it's unset so we can show
+      // a clear message on tap instead (see onGoogle). iOS additionally needs an
+      // iosClientId, so gate on that there too.
+      if (config.googleWebClientId && (Platform.OS !== 'ios' || config.googleIosClientId)) {
         GoogleSignin.configure({
           webClientId: config.googleWebClientId,
           iosClientId: config.googleIosClientId || undefined,
@@ -57,6 +61,13 @@ export default function SignInScreen() {
   const afterLogin = () => router.replace('/');
 
   const onGoogle = async () => {
+    // Guard the not-yet-configured build: a real OAuth Web client id (and its
+    // matching SHA-1 in Google Cloud) is required, else signIn() throws
+    // DEVELOPER_ERROR. Point testers at the dev login until creds land.
+    if (!config.googleWebClientId) {
+      appAlert(t('auth.failTitle'), t('auth.googleUnconfigured'));
+      return;
+    }
     setBusy('google');
     try {
       await GoogleSignin.hasPlayServices();
@@ -114,10 +125,8 @@ export default function SignInScreen() {
     <Screen>
       <KeyboardAwareScrollView contentContainerStyle={styles.container}>
         <View style={styles.brand}>
-          <BreathingOrb size={44} />
-        </View>
-        <View style={styles.header}>
-          <Txt variant="title">{t('auth.title')}</Txt>
+          <BrandMark size={64} />
+          <Wordmark size={26} />
           <Txt variant="muted" style={styles.subtitle}>
             {t('auth.subtitle')}
           </Txt>
@@ -176,9 +185,8 @@ function errMsg(e: unknown): string {
 
 const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   container: { flexGrow: 1, justifyContent: 'center', gap: spacing.xl },
-  brand: { alignItems: 'center', marginBottom: spacing.md },
-  header: { gap: spacing.md },
-  subtitle: { lineHeight: 22 },
+  brand: { alignItems: 'center', gap: spacing.md },
+  subtitle: { lineHeight: 22, textAlign: 'center', maxWidth: 320 },
   actions: { gap: spacing.md },
   devBox: {
     marginTop: spacing.xl,

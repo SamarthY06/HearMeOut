@@ -20,7 +20,11 @@ export default function AppLayout() {
     return <Redirect href="/(auth)/sign-in" />;
   }
   if (hydrated && tokens && account && !account.onboarded) {
-    return <Redirect href="/(onboard)/wizard" />;
+    return <Redirect href="/(onboard)/path" />;
+  }
+  // Onboarded members must have accepted the seeker agreement before entering.
+  if (hydrated && tokens && account?.onboarded && !account.seeker_agreement_accepted && !onCrisis) {
+    return <Redirect href="/(onboard)/agreement" />;
   }
   // Seekers enter the app once onboarded (the wizard confirms their email, the
   // light "phone + email" gate). Strong identity verification (selfie/liveness +

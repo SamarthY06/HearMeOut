@@ -2,6 +2,7 @@ package aicompanion
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -52,7 +53,7 @@ func TestStart_RequiresOneMinuteBalance(t *testing.T) {
 	seeker := uuid.New()
 	// Rate 1500 paise/min; balance 1000 < rate -> can't start.
 	svc := NewService(newWallet(1000), &fakeSessions{}, true, 1500)
-	if _, err := svc.Start(ctx, seeker, "", ""); err != ErrInsufficient {
+	if _, err := svc.Start(ctx, seeker, "", ""); !errors.Is(err, ErrInsufficient) {
 		t.Errorf("start with < 1 min balance = %v, want ErrInsufficient", err)
 	}
 	// Exactly one minute -> starts.

@@ -37,6 +37,9 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	// Collect + validate the member's phone as a contact attribute (not identity,
 	// not OTP-verified).
 	mux.Handle("POST /v1/me/phone", h.svc.Middleware()(http.HandlerFunc(h.setPhone)))
+	// Record per-role agreement acceptance (seeker at onboarding, listener at
+	// verification). Idempotent.
+	mux.Handle("POST /v1/me/agreements", h.svc.Middleware()(http.HandlerFunc(h.acceptAgreement)))
 }
 
 type googleBody struct {
@@ -55,6 +58,10 @@ type refreshBody struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
+type agreementBody struct {
+	Role string `json:"role"`
+}
+
 type accountDTO struct {
 	ID                 string  `json:"id"`
 	Role               string  `json:"role"`
@@ -64,18 +71,24 @@ type accountDTO struct {
 	IsListener         bool    `json:"is_listener"`
 	ListenerVerified   bool    `json:"listener_verified"`
 	VerificationStatus *string `json:"verification_status"`
+	// Per-role agreement acceptance, so the client knows whether to show each
+	// agreement (seeker at onboarding, listener at verification).
+	SeekerAgreementAccepted   bool `json:"seeker_agreement_accepted"`
+	ListenerAgreementAccepted bool `json:"listener_agreement_accepted"`
 }
 
 func toDTO(a Account) accountDTO {
 	return accountDTO{
-		ID:                 a.ID.String(),
-		Role:               a.Role,
-		Alias:              a.Alias,
-		Gender:             a.Gender,
-		Onboarded:          a.Onboarded,
-		IsListener:         a.IsListener,
-		ListenerVerified:   a.ListenerVerified,
-		VerificationStatus: a.VerificationStatus,
+		ID:                        a.ID.String(),
+		Role:                      a.Role,
+		Alias:                     a.Alias,
+		Gender:                    a.Gender,
+		Onboarded:                 a.Onboarded,
+		IsListener:                a.IsListener,
+		ListenerVerified:          a.ListenerVerified,
+		VerificationStatus:        a.VerificationStatus,
+		SeekerAgreementAccepted:   a.SeekerAgreementAccepted,
+		ListenerAgreementAccepted: a.ListenerAgreementAccepted,
 	}
 }
 
@@ -136,6 +149,27 @@ func (h *Handler) setPhone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"phone": e164})
+}
+
+func (h *Handler) acceptAgreement(w http.ResponseWriter, r *http.Request) {
+	p, ok := PrincipalFrom(r.Context())
+	if !ok {
+		writeError(w, ErrInvalidToken)
+		return
+	}
+	var body agreementBody
+	if !decode(w, r, &body) {
+		return
+	}
+	acc, err := h.svc.AcceptAgreement(r.Context(), p.AccountID, body.Role)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"seeker_agreement_accepted":   acc.SeekerAgreementAccepted,
+		"listener_agreement_accepted": acc.ListenerAgreementAccepted,
+	})
 }
 
 func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {

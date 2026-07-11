@@ -163,6 +163,89 @@ func TestSocial_RefreshAndMe(t *testing.T) {
 	}
 }
 
+// TestRevocation_SuspendedOrDeletedAccount proves the token-revocation fix
+// (Strix vuln-0003): once an account is suspended or deleted, its previously
+// issued — still cryptographically valid — access and refresh tokens must stop
+// working, on both the auth middleware (GET /v1/me) and the refresh exchange
+// (POST /v1/auth/refresh). An active account is the control: both paths pass.
+func TestRevocation_SuspendedOrDeletedAccount(t *testing.T) {
+	id := social.Identity{Provider: "google", Subject: "google-sub-revoke", Email: "revoke@example.com", EmailVerified: true}
+	svc, _ := newService(t, id)
+	h := NewHandler(svc)
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	ctx := context.Background()
+
+	acc, tokens, err := svc.LoginWithGoogle(ctx, "token")
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+
+	// GET /v1/me with a bearer access token -> HTTP status (exercises middleware).
+	getMe := func(access string) int {
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/me", nil)
+		req.Header.Set("Authorization", "Bearer "+access)
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("me request: %v", err)
+		}
+		r.Body.Close()
+		return r.StatusCode
+	}
+	// POST /v1/auth/refresh -> HTTP status (exercises the refresh exchange).
+	doRefresh := func(refresh string) int {
+		resp := postJSON(t, ts.URL+"/v1/auth/refresh", map[string]string{"refresh_token": refresh})
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	// setStatus flips the account's status directly (mirrors admin suspend and the
+	// deleted tombstone) so the revocation check is tested independent of the
+	// delete/suspend plumbing.
+	setStatus := func(status string) {
+		if _, err := svc.repo.pool.Exec(ctx,
+			`UPDATE accounts SET status = $2::account_status WHERE id = $1`, acc.ID, status); err != nil {
+			t.Fatalf("set status %s: %v", status, err)
+		}
+	}
+
+	// Control: an active account passes both paths.
+	if code := getMe(tokens.AccessToken); code != http.StatusOK {
+		t.Errorf("active GET /v1/me = %d, want 200", code)
+	}
+	if code := doRefresh(tokens.RefreshToken); code != http.StatusOK {
+		t.Errorf("active refresh = %d, want 200", code)
+	}
+	if _, err := svc.Refresh(ctx, tokens.RefreshToken); err != nil {
+		t.Errorf("active service Refresh: %v", err)
+	}
+
+	// Suspended: the same valid tokens are rejected on both paths.
+	setStatus("suspended")
+	if code := getMe(tokens.AccessToken); code != http.StatusUnauthorized {
+		t.Errorf("suspended GET /v1/me = %d, want 401", code)
+	}
+	if code := doRefresh(tokens.RefreshToken); code != http.StatusUnauthorized {
+		t.Errorf("suspended refresh = %d, want 401", code)
+	}
+	if _, err := svc.Refresh(ctx, tokens.RefreshToken); err == nil {
+		t.Error("suspended service Refresh should fail, got nil error")
+	}
+
+	// Deleted (soft-delete tombstone): identical enforcement.
+	setStatus("deleted")
+	if code := getMe(tokens.AccessToken); code != http.StatusUnauthorized {
+		t.Errorf("deleted GET /v1/me = %d, want 401", code)
+	}
+	if code := doRefresh(tokens.RefreshToken); code != http.StatusUnauthorized {
+		t.Errorf("deleted refresh = %d, want 401", code)
+	}
+	if _, err := svc.Refresh(ctx, tokens.RefreshToken); err == nil {
+		t.Error("deleted service Refresh should fail, got nil error")
+	}
+}
+
 func TestHandler_HTTPFlow(t *testing.T) {
 	id := social.Identity{Provider: "google", Subject: "google-sub-4", Email: "d@example.com", EmailVerified: true}
 	svc, _ := newService(t, id)

@@ -182,6 +182,17 @@ func (s *Service) Me(ctx context.Context, id uuid.UUID) (Account, error) {
 	return s.repo.GetByID(ctx, id)
 }
 
+// AcceptAgreement records that the caller accepted the guidelines for a role
+// ("seeker" or "listener"). Idempotent. Returns the refreshed account so the
+// handler can report both agreement flags. Rejects an unknown role with
+// ErrInvalidInput.
+func (s *Service) AcceptAgreement(ctx context.Context, id uuid.UUID, role string) (Account, error) {
+	if role != "seeker" && role != "listener" {
+		return Account{}, ErrInvalidInput
+	}
+	return s.repo.AcceptAgreement(ctx, id, role)
+}
+
 // DeleteMe soft-deletes and anonymises the account. Existing JWTs expire
 // naturally; GET /v1/me returns 404 immediately after deletion so the client
 // can clear local state and redirect to onboarding.

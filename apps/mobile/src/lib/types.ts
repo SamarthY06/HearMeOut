@@ -33,6 +33,10 @@ export interface Account {
   is_listener: boolean;
   listener_verified: boolean;
   verification_status: VerificationStatus | null;
+  // Per-role guideline acceptance (nullable timestamps server-side -> booleans
+  // here). Optional so accounts hydrated from an older cache default to false.
+  seeker_agreement_accepted?: boolean;
+  listener_agreement_accepted?: boolean;
 }
 
 export interface Profile {

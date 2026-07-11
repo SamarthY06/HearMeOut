@@ -3,14 +3,33 @@ package httpserver
 
 import (
 	"context"
+	"crypto/subtle"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hearmeout/hearmeout/services/server/internal/platform/observability"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
+
+// metricsGuard optionally protects /metrics with a bearer token. When token is
+// empty the endpoint is left open (dev/local). The compare is constant-time.
+func metricsGuard(token string, next http.Handler) http.Handler {
+	if token == "" {
+		return next
+	}
+	want := "Bearer " + token
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got := strings.TrimSpace(r.Header.Get("Authorization"))
+		if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 // Options configures the server.
 type Options struct {
@@ -21,6 +40,11 @@ type Options struct {
 	ReadinessChecks map[string]ReadinessCheck
 	// RateLimiter bounds per-IP traffic (optional; nil disables).
 	RateLimiter *RateLimiter
+	// MetricsToken, when set, requires "Authorization: Bearer <token>" on /metrics
+	// so the Prometheus scrape endpoint isn't world-readable at the app level (the
+	// edge also denies it, this is defense in depth). Empty leaves /metrics open
+	// for local/dev scraping.
+	MetricsToken string
 	// Register mounts application routes on the mux (optional).
 	Register func(mux *http.ServeMux)
 }
@@ -37,7 +61,8 @@ func New(opts Options) *Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", livenessHandler())
 	mux.HandleFunc("GET /readyz", readinessHandler(opts.ReadinessChecks))
-	mux.Handle("GET /metrics", promhttp.HandlerFor(opts.Metrics.Registry, promhttp.HandlerOpts{}))
+	mux.Handle("GET /metrics", metricsGuard(opts.MetricsToken,
+		promhttp.HandlerFor(opts.Metrics.Registry, promhttp.HandlerOpts{})))
 	if opts.Register != nil {
 		opts.Register(mux)
 	}

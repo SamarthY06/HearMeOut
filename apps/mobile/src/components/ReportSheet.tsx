@@ -3,10 +3,10 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { appAlert } from '@/components/AppAlert';
 import { api, ApiRequestError } from '@/lib/api';
 import { useT } from '@/lib/i18n';
-import { font, radius, spacing } from '@/theme';
+import { fonts, radius, spacing } from '@/theme';
 import { useTheme, useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 import { Button } from './Button';
-import { Chip } from './Chip';
+import { Sheet } from './Sheet';
 import { Txt } from './Text';
 import { Icon } from './Icon';
 import { TextField } from './TextField';
@@ -52,70 +52,81 @@ export function ReportSheet({ sessionId, onClose }: { sessionId: string; onClose
   };
 
   return (
-    <View style={styles.overlay}>
-      <View style={styles.sheet}>
-        <Txt variant="heading">{t('report.title')}</Txt>
-        <Txt variant="muted" style={styles.lead}>
-          {t('report.lead')}
-        </Txt>
-        <View style={styles.chips}>
-          {REASONS.map((r) => (
-            <Chip key={r.value} label={t(r.labelKey)} selected={reason === r.value} onPress={() => setReason(r.value)} />
-          ))}
-        </View>
-        <TextField
-          label=""
-          value={details}
-          onChangeText={setDetails}
-          placeholder={t('report.detailsPlaceholder')}
-          maxLength={1000}
-          multiline
-        />
-        <Pressable style={styles.blockRow} onPress={() => setBlock((b) => !b)}>
-          <View style={[styles.check, block && styles.checkOn]}>
-            {block && <Icon name="checkmark" size={16} color={colors.bg} />}
-          </View>
-          <Txt>{t('report.alsoBlock')}</Txt>
-        </Pressable>
-        <View style={styles.actions}>
-          <Button label={t('report.submit')} onPress={submit} loading={busy} />
-          <Button label={t('common.cancel')} variant="ghost" onPress={onClose} />
-        </View>
+    <Sheet visible onClose={onClose}>
+      <Txt variant="heading">{t('report.title')}</Txt>
+      <Txt variant="muted" style={styles.lead}>
+        {t('report.lead')}
+      </Txt>
+
+      <View style={styles.reasons}>
+        {REASONS.map((r) => {
+          const on = reason === r.value;
+          return (
+            <Pressable
+              key={r.value}
+              style={[styles.reason, on && styles.reasonOn]}
+              onPress={() => setReason(r.value)}
+            >
+              {on && <Icon name="checkmark-circle" size={16} color={colors.primary} />}
+              <Txt style={[styles.reasonLabel, on && styles.reasonLabelOn]}>{t(r.labelKey)}</Txt>
+            </Pressable>
+          );
+        })}
       </View>
-    </View>
+
+      <TextField
+        label=""
+        value={details}
+        onChangeText={setDetails}
+        placeholder={t('report.detailsPlaceholder')}
+        maxLength={1000}
+        multiline
+      />
+
+      <Pressable style={styles.blockRow} onPress={() => setBlock((b) => !b)}>
+        <View style={[styles.check, block && styles.checkOn]}>
+          {block && <Icon name="checkmark" size={16} color={colors.onPrimary} />}
+        </View>
+        <Txt style={styles.blockLabel}>{t('report.alsoBlock')}</Txt>
+      </Pressable>
+
+      <View style={styles.actions}>
+        <Button label={t('report.submit')} onPress={submit} loading={busy} />
+        <Button label={t('common.cancel')} variant="ghost" onPress={onClose} />
+      </View>
+    </Sheet>
   );
 }
 
-const makeStyles = (t: ThemedTokens) => StyleSheet.create({
-  overlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    backgroundColor: t.colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
-  lead: { marginTop: -spacing.xs },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  blockRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  check: {
-    width: 24,
-    height: 24,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: t.colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkOn: { backgroundColor: t.colors.primary, borderColor: t.colors.primary },
-  checkMark: { color: t.colors.bg, fontSize: font.small },
-  actions: { gap: spacing.sm, marginTop: spacing.sm },
-});
+const makeStyles = (t: ThemedTokens) =>
+  StyleSheet.create({
+    lead: { marginTop: -spacing.xs },
+    reasons: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    reason: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.pill,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      backgroundColor: t.colors.surfaceAlt,
+    },
+    reasonOn: { backgroundColor: t.colors.primarySoft, borderColor: t.colors.primary },
+    reasonLabel: { color: t.colors.textMuted, fontFamily: fonts.bodySemi, fontSize: 13 },
+    reasonLabelOn: { color: t.colors.primaryDark },
+    blockRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    blockLabel: { flex: 1, color: t.colors.text },
+    check: {
+      width: 24,
+      height: 24,
+      borderRadius: radius.sm,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    checkOn: { backgroundColor: t.colors.primary, borderColor: t.colors.primary },
+    actions: { gap: spacing.sm, marginTop: spacing.sm },
+  });

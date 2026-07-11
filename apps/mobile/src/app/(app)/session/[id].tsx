@@ -9,12 +9,14 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
 import { appAlert } from "@/components/AppAlert";
-import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import { Screen } from "@/components/Screen";
 import { Txt } from "@/components/Text";
 import { Icon } from "@/components/Icon";
+import { Avatar } from "@/components/Avatar";
+import { Stars } from "@/components/Stars";
 import { QuickExit } from "@/components/QuickExit";
 import { ReportSheet } from "@/components/ReportSheet";
 import { AudioWaveform } from "@/components/AudioWaveform";
@@ -31,7 +33,12 @@ import {
   type SessionMode,
 } from "@/lib/types";
 import { useAuth } from "@/store/auth";
-import { colors, font, radius, spacing } from "@/theme";
+import { font, fonts, radius, spacing } from "@/theme";
+import {
+  useTheme,
+  useThemedStyles,
+  type ThemedTokens,
+} from "@/theme/ThemeProvider";
 
 type CallState = "idle" | "connecting" | "connected" | "reconnecting" | "ended";
 type EndedReason = { reported: boolean } | null;
@@ -40,17 +47,25 @@ function uid(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function fmtClock(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
 export default function SessionScreen() {
   const router = useRouter();
   const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
+  const { colors, gradients } = useTheme();
   const params = useLocalSearchParams<{
     id: string;
     mode: SessionMode;
     peer: string;
   }>();
   const sessionId = params.id;
-  // Mode can change mid-session: a chat can be escalated to a call by either
-  // party, so it's state (seeded from the route) rather than a constant.
+  // Mode can change mid-session: a chat can be escalated to a call by the
+  // LISTENER, so it's state (seeded from the route) rather than a constant.
   const [mode, setMode] = useState<SessionMode>(
     (params.mode as SessionMode) ?? "chat",
   );
@@ -62,12 +77,26 @@ export default function SessionScreen() {
   const [callState, setCallState] = useState<CallState>(
     mode === "call" ? "connecting" : "idle",
   );
+  const [callSeconds, setCallSeconds] = useState(0);
   const [muted, setMuted] = useState(false);
   const [peerOnCall, setPeerOnCall] = useState(false);
   const [ended, setEnded] = useState<EndedReason>(null);
   const [reporting, setReporting] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  // The seeker never joins a call automatically: when the listener starts one we
+  // show an invite card and only connect once they tap Join.
+  const [incomingCall, setIncomingCall] = useState(false);
+  // Role decides the whole call affordance: only a LISTENER may start a call or
+  // grant the seeker standing permission to call. Seeded false, set once the
+  // session detail resolves. A ref backs the realtime callback (which captures a
+  // stale closure) so the call.started handler routes correctly.
+  const [amListener, setAmListener] = useState(false);
+  const amListenerRef = useRef(false);
+  // Local-only "let the seeker call me anytime" grant. There is no server
+  // endpoint for a standing call permission yet, so this stays visual.
+  // TODO: wire to a grant-call-permission API once one exists.
+  const [allowSeekerCall, setAllowSeekerCall] = useState(false);
   const seenIds = useRef<Set<string>>(new Set());
 
   const addMessage = useCallback((m: ChatMessage) => {
@@ -82,6 +111,28 @@ export default function SessionScreen() {
     void callManager.stop();
     setEnded({ reported });
   }, []);
+
+  // Resolve which side of the session we're on (seeker vs listener) so call
+  // controls can be gated. Best-effort: a failure just leaves us as the seeker
+  // (no call button), which is the safe default.
+  useEffect(() => {
+    if (!sessionId || !myId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { session } = await api.getSession(sessionId);
+        if (cancelled) return;
+        const listener = session.listener_id === myId;
+        amListenerRef.current = listener;
+        setAmListener(listener);
+      } catch {
+        /* default: treat as seeker (no call button) */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, myId]);
 
   // Chat: history + live subscription on the session channel (messages +
   // session.terminated), plus the user channel for private safety notices.
@@ -102,8 +153,14 @@ export default function SessionScreen() {
             return;
           }
           if (isCallStarted(data)) {
-            // The other party started a voice call - switch into it.
-            setMode("call");
+            // The listener started a voice call. The listener (initiator) is
+            // already switching locally; the seeker gets an invite card and only
+            // joins when they choose to.
+            if (amListenerRef.current) {
+              setMode("call");
+            } else {
+              setIncomingCall(true);
+            }
             return;
           }
           addMessage(data as ChatMessage);
@@ -117,7 +174,7 @@ export default function SessionScreen() {
                   t("session.noResponseBody"),
                   [
                     {
-                      text: "OK",
+                      text: t("common.ok"),
                       onPress: () => router.replace("/(app)/home"),
                     },
                   ],
@@ -179,6 +236,14 @@ export default function SessionScreen() {
     };
   }, [mode, sessionId]);
 
+  // A running call timer: ticks only while connected, freezes on end so the
+  // call-ended screen can show the final duration.
+  useEffect(() => {
+    if (callState !== "connected") return;
+    const id = setInterval(() => setCallSeconds((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [callState]);
+
   const send = async () => {
     const body = draft.trim();
     if (!body || !sessionId) return;
@@ -194,12 +259,13 @@ export default function SessionScreen() {
     }
   };
 
+  // Listener-only: escalate the chat to a voice call.
   const startCall = async () => {
     setCallState("connecting");
     try {
       // Mark the session a call on the server FIRST, then flip local mode so the
       // call effect's call-token request sees mode=call (avoids a "not a call"
-      // race). The other party joins via the call.started event.
+      // race). The seeker gets the call.started event and is invited to join.
       await api.startCall(sessionId);
       setMode("call");
     } catch (e) {
@@ -211,10 +277,31 @@ export default function SessionScreen() {
     }
   };
 
+  // Seeker accepts the listener's call invite: connect via the existing call
+  // effect (flip mode) and dismiss the invite.
+  const joinCall = () => {
+    setIncomingCall(false);
+    setCallState("connecting");
+    setMode("call");
+  };
+
   const toggleMute = async () => {
+    Haptics.selectionAsync().catch(() => {});
     const next = !muted;
     setMuted(next);
     await callManager.setMuted(next);
+  };
+
+  // End the voice call: drop the room + close the session, then surface the calm
+  // "call ended" screen (Done from there opens feedback).
+  const endCall = async () => {
+    try {
+      await callManager.stop();
+      await api.endSession(sessionId);
+    } catch {
+      /* best-effort */
+    }
+    setCallState("ended");
   };
 
   const leave = async () => {
@@ -243,43 +330,134 @@ export default function SessionScreen() {
     router.replace("/(app)/home");
   };
 
+  // --- Voice-call surface (frames 5 + 6) --------------------------------------
+  if (mode === "call") {
+    return (
+      <Screen padded={false}>
+        <QuickExit />
+        {callState === "ended" ? (
+          <CallEndedSurface
+            seconds={callSeconds}
+            onDone={() => setFeedbackOpen(true)}
+          />
+        ) : (
+          <LinearGradient
+            colors={gradients.call}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.callSurface}
+          >
+            <View style={styles.callTop}>
+              <View style={styles.connectedPill}>
+                <View style={styles.pillDot} />
+                <Txt style={styles.pillText}>
+                  {callState === "connected"
+                    ? peerOnCall
+                      ? t("session.onCall")
+                      : t("session.connected")
+                    : callState === "reconnecting"
+                      ? t("session.reconnecting")
+                      : t("session.connecting")}
+                </Txt>
+              </View>
+            </View>
+
+            <View style={styles.callCenter}>
+              <View style={styles.callAvatarRing}>
+                <Avatar name={peer} size={104} />
+              </View>
+              <Txt style={styles.callPeer}>{peer}</Txt>
+              <Txt style={styles.callTimer}>{fmtClock(callSeconds)}</Txt>
+              {callState === "connected" && (
+                <View style={styles.callWave}>
+                  <AudioWaveform active={!muted && peerOnCall} />
+                </View>
+              )}
+            </View>
+
+            <View style={styles.callControls}>
+              <Pressable
+                style={[styles.roundBtn, muted && styles.roundBtnOn]}
+                onPress={toggleMute}
+                disabled={callState !== "connected"}
+                accessibilityLabel={muted ? t("session.unmute") : t("session.mute")}
+              >
+                <Icon
+                  name={muted ? "mic-off" : "mic"}
+                  size={24}
+                  color={muted ? colors.primary : "#FFFFFF"}
+                />
+              </Pressable>
+              <Pressable
+                style={styles.endCallBtn}
+                onPress={endCall}
+                accessibilityLabel={t("common.end")}
+              >
+                <Icon name="call" size={26} color="#FFFFFF" />
+              </Pressable>
+            </View>
+          </LinearGradient>
+        )}
+
+        {reporting && (
+          <ReportSheet
+            sessionId={sessionId}
+            onClose={() => setReporting(false)}
+          />
+        )}
+        {ended && (
+          <EndedOverlay
+            reported={ended.reported}
+            onClose={() => router.replace("/(app)/home")}
+          />
+        )}
+        {feedbackOpen && !ended && (
+          <FeedbackOverlay
+            peer={peer}
+            onSubmit={submitFeedback}
+            onSkip={() => router.replace("/(app)/home")}
+          />
+        )}
+      </Screen>
+    );
+  }
+
+  // --- Chat surface (frames 3, 4 + listener frame 8) --------------------------
   return (
     <Screen padded={false}>
       <QuickExit />
       <View style={styles.header}>
-        <View>
-          <Txt variant="muted">{t("session.talkingWith")}</Txt>
-          <Txt variant="heading">{peer}</Txt>
+        <Pressable
+          onPress={leave}
+          hitSlop={10}
+          accessibilityLabel={t("common.back")}
+        >
+          <Icon name="chevron-back" size={26} color={colors.text} />
+        </Pressable>
+        <Avatar name={peer} size={40} />
+        <View style={styles.headerText}>
+          <View style={styles.nameRow}>
+            <Txt variant="heading" style={styles.headerName} numberOfLines={1}>
+              {peer}
+            </Txt>
+            {!amListener && (
+              <Icon name="checkmark-circle" size={16} color={colors.primary} />
+            )}
+          </View>
+          <Txt variant="muted" style={styles.headerStatus} numberOfLines={1}>
+            {amListener ? t("common.anonymous") : t("profile.verified")}
+          </Txt>
         </View>
-        <View style={styles.headerActions}>
-          {mode === "chat" && !ended && (
-            <Pressable style={styles.callBtn} onPress={startCall}>
-              <Txt style={styles.callBtnLabel}>{t("session.call")}</Txt>
-            </Pressable>
-          )}
-          <Pressable
-            style={styles.menuBtn}
-            onPress={() => setReporting(true)}
-            hitSlop={10}
-            accessibilityLabel={t("session.report")}
-            testID="report-button"
-          >
-            <Icon name="ellipsis-vertical" size={22} />
-          </Pressable>
-          <Pressable style={styles.endBtn} onPress={leave}>
-            <Txt style={styles.endLabel}>{t("common.end")}</Txt>
-          </Pressable>
-        </View>
+        <Pressable
+          style={styles.shieldBtn}
+          onPress={() => setReporting(true)}
+          hitSlop={10}
+          accessibilityLabel={t("session.report")}
+          testID="report-button"
+        >
+          <Icon name="shield-outline" size={20} color={colors.text} />
+        </Pressable>
       </View>
-
-      {mode === "call" && (
-        <CallBar
-          state={callState}
-          peerOnCall={peerOnCall}
-          muted={muted}
-          onToggleMute={toggleMute}
-        />
-      )}
 
       {banner && (
         <Pressable style={styles.banner} onPress={() => setBanner(null)}>
@@ -311,6 +489,40 @@ export default function SessionScreen() {
           }
         />
 
+        {amListener ? (
+          // Listener controls (frame 8): grant standing call permission + start a
+          // voice call now.
+          <View style={styles.listenerControls}>
+            <Pressable
+              style={styles.grantRow}
+              onPress={() => setAllowSeekerCall((v) => !v)}
+            >
+              {/* No API for a standing call grant yet; kept local + visual. */}
+              <Txt style={styles.grantLabel}>
+                {t("session.grantCall", { peer })}
+              </Txt>
+              <View
+                style={[styles.toggle, allowSeekerCall && styles.toggleOn]}
+              >
+                <View
+                  style={[styles.knob, allowSeekerCall && styles.knobOn]}
+                />
+              </View>
+            </Pressable>
+            {!ended && (
+              <Pressable style={styles.startCallBtn} onPress={startCall}>
+                <Icon name="call" size={18} color={colors.onPrimary} />
+                <Txt style={styles.startCallLabel}>{t("session.call")}</Txt>
+              </Pressable>
+            )}
+          </View>
+        ) : (
+          // Seeker note (frame 3): only the listener can start a call.
+          <Txt variant="muted" style={styles.seekerNote}>
+            {t("session.seekerNote", { peer })}
+          </Txt>
+        )}
+
         <View style={styles.inputRow}>
           <TextInput
             style={styles.input}
@@ -321,13 +533,24 @@ export default function SessionScreen() {
             selectionColor={colors.primary}
             multiline
           />
-          <Pressable style={styles.sendBtn} onPress={send}>
-            <Txt style={styles.sendLabel}>{t("common.send")}</Txt>
+          <Pressable
+            style={styles.sendBtn}
+            onPress={send}
+            accessibilityLabel={t("common.send")}
+          >
+            <Icon name="send" size={20} color={colors.onPrimary} />
           </Pressable>
         </View>
       </KeyboardAvoidingView>
 
       {/* Overlays render LAST so they sit on top of the chat input (z-order). */}
+      {incomingCall && (
+        <IncomingCallCard
+          peer={peer}
+          onJoin={joinCall}
+          onStay={() => setIncomingCall(false)}
+        />
+      )}
       {reporting && (
         <ReportSheet
           sessionId={sessionId}
@@ -351,8 +574,83 @@ export default function SessionScreen() {
   );
 }
 
-// FeedbackOverlay collects a quick post-session rating. A thumbs-up/down plus an
-// optional "talk again" signal feeds the listener's rating and the reconnection
+// IncomingCallCard (frame 4, seeker view): the listener started a voice call.
+// The seeker can Join (connects via the existing call flow) or Stay on chat.
+function IncomingCallCard({
+  peer,
+  onJoin,
+  onStay,
+}: {
+  peer: string;
+  onJoin: () => void;
+  onStay: () => void;
+}) {
+  const { t } = useT();
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  return (
+    <View style={styles.inviteWrap}>
+      <View style={styles.inviteCard}>
+        <View style={styles.inviteIcon}>
+          <Icon name="call" size={24} color={colors.primary} />
+        </View>
+        <Txt variant="heading" style={styles.inviteTitle}>
+          {t("session.inviteTitle", { peer })}
+        </Txt>
+        <Txt variant="muted" style={styles.inviteBody}>
+          {t("session.inviteBody")}
+        </Txt>
+        <View style={styles.inviteRow}>
+          <Pressable style={styles.invitePrimary} onPress={onJoin}>
+            <Txt style={styles.invitePrimaryLabel}>{t("session.joinCall")}</Txt>
+          </Pressable>
+          <Pressable style={styles.inviteGhost} onPress={onStay}>
+            <Txt style={styles.inviteGhostLabel}>{t("session.stayChat")}</Txt>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+// CallEndedSurface (frame 6): a gentle close after a voice call, with the final
+// duration and a Done button (which opens the feedback prompt).
+function CallEndedSurface({
+  seconds,
+  onDone,
+}: {
+  seconds: number;
+  onDone: () => void;
+}) {
+  const { t } = useT();
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return (
+    <View style={styles.endedCall}>
+      <View style={styles.endedCallInner}>
+        <View style={styles.endedAvatar}>
+          <Icon name="leaf-outline" size={30} color={colors.primary} />
+        </View>
+        <Txt variant="heading" style={styles.endedCallTitle}>
+          {t("session.callEnded")}
+        </Txt>
+        <Txt variant="muted" style={styles.endedCallBody}>
+          {t("session.callEndedBody", {
+            count: minutes,
+            unit: minutes === 1 ? t("session.minute") : t("session.minutes"),
+          })}
+        </Txt>
+      </View>
+      <Pressable style={styles.overlayBtn} onPress={onDone}>
+        <Txt style={styles.overlayBtnLabel}>{t("session.backHome")}</Txt>
+      </Pressable>
+    </View>
+  );
+}
+
+// FeedbackOverlay (frame 7): a 5-star post-session rating. An optional thank-you
+// note + "talk again" signal feed the listener's rating and the reconnection
 // graph; it never blocks the seeker from leaving.
 function FeedbackOverlay({
   peer,
@@ -364,52 +662,68 @@ function FeedbackOverlay({
   onSkip: () => void;
 }) {
   const { t } = useT();
-  const [sentiment, setSentiment] = useState<"up" | "down" | null>(null);
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const [stars, setStars] = useState(0);
+  const [note, setNote] = useState("");
   const [reconnect, setReconnect] = useState(false);
+
+  const submit = () => {
+    if (!stars) return;
+    // Map the 5-star rating onto the existing feedback contract (unchanged):
+    // sentiment = 'down' for 1-2 stars, 'up' for 3-5. would_reconnect comes from
+    // the "talk again" chip. The free-text note has no API field yet, so it is
+    // collected but not sent (kept local).
+    const sentiment: "up" | "down" = stars <= 2 ? "down" : "up";
+    onSubmit(sentiment, reconnect);
+  };
+
   return (
     <View style={styles.overlay}>
       <View style={styles.overlayCard}>
+        <View style={styles.fbLeaf}>
+          <Icon name="leaf-outline" size={26} color={colors.primary} />
+        </View>
         <Txt variant="heading" style={styles.overlayTitle}>
           {t("session.howFeel")}
         </Txt>
+        <View style={styles.starsRow}>
+          <Stars value={stars} onChange={setStars} size={34} />
+        </View>
         <Txt variant="muted" style={styles.overlayBody}>
           {t("session.feedbackLead")}
         </Txt>
-        <View style={styles.fbRow}>
-          <Pressable
-            style={[styles.fbChoice, sentiment === "up" && styles.fbChoiceOn]}
-            onPress={() => setSentiment("up")}
-          >
-            <Icon
-              name="thumbs-up"
-              size={18}
-              color={sentiment === 'up' ? colors.primary : colors.textMuted}
-            />
-            <Txt style={styles.fbChoiceText}>{t("session.helped")}</Txt>
-          </Pressable>
-          <Pressable
-            style={[styles.fbChoice, sentiment === "down" && styles.fbChoiceOn]}
-            onPress={() => setSentiment("down")}
-          >
-            <Icon
-              name="thumbs-down"
-              size={18}
-              color={sentiment === 'down' ? colors.primary : colors.textMuted}
-            />
-            <Txt style={styles.fbChoiceText}>{t("session.notReally")}</Txt>
-          </Pressable>
-        </View>
+        <TextInput
+          style={styles.noteInput}
+          value={note}
+          onChangeText={setNote}
+          placeholder={t("session.notePlaceholder")}
+          placeholderTextColor={colors.textMuted}
+          selectionColor={colors.primary}
+          multiline
+        />
         <Pressable
-          style={styles.fbReconnect}
+          style={[styles.reconnectChip, reconnect && styles.reconnectChipOn]}
           onPress={() => setReconnect((v) => !v)}
         >
-          <View style={[styles.checkbox, reconnect && styles.checkboxOn]} />
-          <Txt variant="body">{t("session.talkAgain", { name: peer })}</Txt>
+          <Icon
+            name={reconnect ? "checkmark" : "add"}
+            size={16}
+            color={reconnect ? colors.primary : colors.textMuted}
+          />
+          <Txt
+            style={[
+              styles.reconnectLabel,
+              reconnect && styles.reconnectLabelOn,
+            ]}
+          >
+            {t("session.talkAgain", { name: peer })}
+          </Txt>
         </Pressable>
         <Pressable
-          style={[styles.overlayBtn, !sentiment && styles.overlayBtnDisabled]}
-          disabled={!sentiment}
-          onPress={() => sentiment && onSubmit(sentiment, reconnect)}
+          style={[styles.overlayBtn, !stars && styles.overlayBtnDisabled]}
+          disabled={!stars}
+          onPress={submit}
         >
           <Txt style={styles.overlayBtnLabel}>{t("common.submit")}</Txt>
         </Pressable>
@@ -432,6 +746,7 @@ function EndedOverlay({
   onClose: () => void;
 }) {
   const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.overlay}>
       <View style={styles.overlayCard}>
@@ -451,250 +766,414 @@ function EndedOverlay({
   );
 }
 
-function CallBar({
-  state,
-  peerOnCall,
-  muted,
-  onToggleMute,
-}: {
-  state: CallState;
-  peerOnCall: boolean;
-  muted: boolean;
-  onToggleMute: () => void;
-}) {
-  const { t } = useT();
-  const connected = state === "connected";
-  const label = connected
-    ? peerOnCall
-      ? t("session.onCall")
-      : t("session.connected")
-    : state === "reconnecting"
-      ? t("session.reconnecting")
-      : state === "ended"
-        ? t("session.callEnded")
-        : t("session.connecting");
-  const toggle = () => {
-    Haptics.selectionAsync().catch(() => {});
-    onToggleMute();
-  };
-  return (
-    <BlurView intensity={28} tint="dark" style={styles.callBar}>
-      <View style={[styles.dot, connected && styles.dotOn]} />
-      <Txt variant="body" style={styles.callLabel}>
-        {label}
-      </Txt>
-      {connected && <AudioWaveform active={!muted && peerOnCall} />}
-      <Pressable
-        style={[styles.muteBtn, muted && styles.muteBtnOn]}
-        onPress={toggle}
-        disabled={!connected}
-      >
-        <Txt style={[styles.muteLabel, muted && styles.muteLabelOn]}>
-          {muted ? t("session.unmute") : t("session.mute")}
-        </Txt>
-      </Pressable>
-    </BlurView>
-  );
-}
-
-const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  header: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-end",
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.xl,
-    paddingBottom: spacing.md,
-  },
-  headerActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-  },
-  callBtn: {
-    backgroundColor: colors.primary,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.pill,
-  },
-  callBtnLabel: { color: colors.bg, fontWeight: "700" },
-  // Ending a session is mundane, so keep it NEUTRAL. Red/danger is reserved for
-  // the "Quick exit" safety control so that affordance visibly stands out.
-  endBtn: {
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.pill,
-  },
-  endLabel: { color: colors.textMuted, fontWeight: "700" },
-  menuBtn: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    justifyContent: "center",
-  },
-  menuDots: {
-    color: colors.textMuted,
-    fontSize: font.heading,
-    fontWeight: "700",
-  },
-  callBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    marginHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.lg,
-    overflow: "hidden",
-    backgroundColor: "rgba(38,49,79,0.45)",
-    borderWidth: 1,
-    borderColor: colors.borderSoft,
-  },
-  dot: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-    backgroundColor: colors.textMuted,
-  },
-  dotOn: { backgroundColor: colors.success },
-  callLabel: { flex: 1, fontWeight: "600" },
-  muteBtn: {
-    paddingVertical: spacing.xs,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.primary,
-  },
-  muteBtnOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  muteLabel: { color: colors.primary, fontWeight: "700" },
-  muteLabelOn: { color: colors.bg },
-  messages: { padding: spacing.lg, gap: spacing.sm, flexGrow: 1 },
-  empty: {
-    textAlign: "center",
-    marginTop: spacing.xxl,
-    paddingHorizontal: spacing.lg,
-  },
-  bubble: {
-    maxWidth: "80%",
-    padding: spacing.md,
-    borderRadius: radius.md,
-  },
-  mine: { alignSelf: "flex-end", backgroundColor: colors.primaryDark },
-  theirs: { alignSelf: "flex-start", backgroundColor: colors.surface },
-  bubbleText: { color: colors.text, fontSize: font.body },
-  inputRow: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-    gap: spacing.sm,
-    padding: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  input: {
-    flex: 1,
-    maxHeight: 120,
-    minHeight: 48,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.sm,
-    color: colors.text,
-    fontSize: font.body,
-  },
-  sendBtn: {
-    height: 48,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radius.md,
-    backgroundColor: colors.primary,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  sendLabel: { color: colors.bg, fontWeight: "700" },
-  banner: {
-    marginHorizontal: spacing.lg,
-    marginTop: spacing.sm,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.primary,
-  },
-  bannerText: { color: colors.text },
-  bannerDismiss: {
-    color: colors.textMuted,
-    fontSize: font.small,
-    marginTop: spacing.xs,
-  },
-  overlay: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: "rgba(0,0,0,0.85)",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: spacing.lg,
-  },
-  overlayCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    padding: spacing.xl,
-    gap: spacing.md,
-    width: "100%",
-    maxWidth: 420,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  overlayTitle: { textAlign: "center" },
-  overlayBody: { lineHeight: 22, textAlign: "center" },
-  overlayBtn: {
-    marginTop: spacing.sm,
-    height: 48,
-    borderRadius: radius.md,
-    backgroundColor: colors.primary,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  overlayBtnLabel: { color: colors.bg, fontWeight: "700" },
-  overlayBtnDisabled: { opacity: 0.5 },
-  fbRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm },
-  fbChoice: {
-    flex: 1,
-    flexDirection: "row",
-    gap: spacing.xs,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.bg,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  fbChoiceOn: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primaryDark,
-  },
-  fbChoiceText: { color: colors.text, fontWeight: "700" },
-  fbReconnect: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    marginTop: spacing.md,
-  },
-  checkbox: {
-    width: 20,
-    height: 20,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.bg,
-  },
-  checkboxOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  fbSkip: { textAlign: "center", marginTop: spacing.md },
-});
+const makeStyles = (t: ThemedTokens) =>
+  StyleSheet.create({
+    flex: { flex: 1 },
+    header: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: spacing.sm,
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.md,
+      paddingBottom: spacing.md,
+      borderBottomWidth: 1,
+      borderBottomColor: t.colors.borderSoft,
+    },
+    headerText: { flex: 1, minWidth: 0 },
+    nameRow: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+    headerName: { fontSize: font.body + 2 },
+    headerStatus: { fontSize: font.small, marginTop: 1 },
+    shieldBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: radius.md,
+      backgroundColor: t.colors.surfaceRaised,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    // --- chat thread ---
+    messages: { padding: spacing.lg, gap: spacing.sm, flexGrow: 1 },
+    empty: {
+      textAlign: "center",
+      marginTop: spacing.xxl,
+      paddingHorizontal: spacing.lg,
+    },
+    bubble: {
+      maxWidth: "80%",
+      paddingVertical: spacing.sm + 2,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.lg,
+    },
+    mine: {
+      alignSelf: "flex-end",
+      backgroundColor: t.colors.primarySoft,
+      borderBottomRightRadius: radius.sm,
+    },
+    theirs: {
+      alignSelf: "flex-start",
+      backgroundColor: t.colors.surfaceRaised,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      borderBottomLeftRadius: radius.sm,
+    },
+    bubbleText: { color: t.colors.text, fontSize: font.body },
+    seekerNote: {
+      textAlign: "center",
+      fontSize: font.small,
+      paddingHorizontal: spacing.lg,
+      paddingBottom: spacing.sm,
+    },
+    // --- listener controls (frame 8) ---
+    listenerControls: {
+      paddingHorizontal: spacing.lg,
+      paddingBottom: spacing.sm,
+      gap: spacing.sm,
+    },
+    grantRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      backgroundColor: t.colors.primarySoft,
+      borderRadius: radius.md,
+      paddingVertical: spacing.sm + 2,
+      paddingHorizontal: spacing.md,
+    },
+    grantLabel: {
+      flex: 1,
+      color: t.colors.primaryDark,
+      fontFamily: fonts.bodySemi,
+      fontSize: font.small,
+    },
+    toggle: {
+      width: 44,
+      height: 26,
+      borderRadius: radius.pill,
+      backgroundColor: t.colors.surfaceRaised,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      justifyContent: "center",
+      paddingHorizontal: 3,
+    },
+    toggleOn: { backgroundColor: t.colors.primary, borderColor: t.colors.primary },
+    knob: {
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+      backgroundColor: t.colors.textMuted,
+      alignSelf: "flex-start",
+    },
+    knobOn: { backgroundColor: "#FFFFFF", alignSelf: "flex-end" },
+    startCallBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: spacing.sm,
+      height: 50,
+      borderRadius: radius.md,
+      backgroundColor: t.colors.primary,
+      ...t.elevation.sm,
+    },
+    startCallLabel: {
+      color: t.colors.onPrimary,
+      fontFamily: fonts.displaySemi,
+      fontSize: font.body,
+    },
+    // --- composer ---
+    inputRow: {
+      flexDirection: "row",
+      alignItems: "flex-end",
+      gap: spacing.sm,
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.sm,
+      paddingBottom: spacing.md,
+      borderTopWidth: 1,
+      borderTopColor: t.colors.borderSoft,
+    },
+    input: {
+      flex: 1,
+      maxHeight: 120,
+      minHeight: 48,
+      borderRadius: radius.lg,
+      backgroundColor: t.colors.surfaceRaised,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      paddingHorizontal: spacing.md,
+      paddingTop: spacing.sm,
+      color: t.colors.text,
+      fontSize: font.body,
+      fontFamily: fonts.body,
+    },
+    sendBtn: {
+      width: 48,
+      height: 48,
+      borderRadius: radius.pill,
+      backgroundColor: t.colors.primary,
+      alignItems: "center",
+      justifyContent: "center",
+      ...t.elevation.sm,
+    },
+    // --- safety banner ---
+    banner: {
+      marginHorizontal: spacing.lg,
+      marginTop: spacing.sm,
+      padding: spacing.md,
+      borderRadius: radius.md,
+      backgroundColor: t.colors.surface,
+      borderWidth: 1,
+      borderColor: t.colors.primary,
+    },
+    bannerText: { color: t.colors.text },
+    bannerDismiss: {
+      color: t.colors.textMuted,
+      fontSize: font.small,
+      marginTop: spacing.xs,
+    },
+    // --- incoming call invite (frame 4) ---
+    inviteWrap: {
+      position: "absolute",
+      left: 0,
+      right: 0,
+      bottom: 0,
+      padding: spacing.lg,
+    },
+    inviteCard: {
+      backgroundColor: t.colors.surfaceRaised,
+      borderRadius: radius.xl,
+      padding: spacing.xl,
+      alignItems: "center",
+      gap: spacing.sm,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      ...t.elevation.lg,
+    },
+    inviteIcon: {
+      width: 52,
+      height: 52,
+      borderRadius: radius.pill,
+      backgroundColor: t.colors.primarySoft,
+      alignItems: "center",
+      justifyContent: "center",
+      marginBottom: spacing.xs,
+    },
+    inviteTitle: { textAlign: "center" },
+    inviteBody: { textAlign: "center", lineHeight: 20 },
+    inviteRow: {
+      flexDirection: "row",
+      gap: spacing.sm,
+      marginTop: spacing.sm,
+      alignSelf: "stretch",
+    },
+    invitePrimary: {
+      flex: 1,
+      height: 50,
+      borderRadius: radius.md,
+      backgroundColor: t.colors.primary,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    invitePrimaryLabel: {
+      color: t.colors.onPrimary,
+      fontFamily: fonts.displaySemi,
+      fontSize: font.body,
+    },
+    inviteGhost: {
+      flex: 1,
+      height: 50,
+      borderRadius: radius.md,
+      backgroundColor: t.colors.surface,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    inviteGhostLabel: {
+      color: t.colors.text,
+      fontFamily: fonts.bodySemi,
+      fontSize: font.body,
+    },
+    // --- voice call surface (frame 5) ---
+    callSurface: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingVertical: spacing.xxl,
+      paddingHorizontal: spacing.lg,
+    },
+    callTop: { alignItems: "center" },
+    connectedPill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: spacing.xs,
+      paddingVertical: spacing.xs,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.pill,
+      backgroundColor: "rgba(255,255,255,0.18)",
+    },
+    pillDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      backgroundColor: "#FFFFFF",
+    },
+    pillText: {
+      color: "#FFFFFF",
+      fontFamily: fonts.bodySemi,
+      fontSize: font.small,
+    },
+    callCenter: { alignItems: "center", gap: spacing.sm },
+    callAvatarRing: {
+      padding: 6,
+      borderRadius: radius.pill,
+      backgroundColor: "rgba(255,255,255,0.22)",
+    },
+    callPeer: {
+      color: "#FFFFFF",
+      fontFamily: fonts.serifSemi,
+      fontSize: font.title,
+      marginTop: spacing.sm,
+    },
+    callTimer: {
+      color: "rgba(255,255,255,0.85)",
+      fontFamily: fonts.bodyMedium,
+      fontSize: font.body,
+    },
+    callWave: { marginTop: spacing.md },
+    callControls: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: spacing.xl,
+    },
+    roundBtn: {
+      width: 60,
+      height: 60,
+      borderRadius: 30,
+      backgroundColor: "rgba(255,255,255,0.18)",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    roundBtnOn: { backgroundColor: "#FFFFFF" },
+    endCallBtn: {
+      width: 68,
+      height: 68,
+      borderRadius: 34,
+      backgroundColor: t.colors.danger,
+      alignItems: "center",
+      justifyContent: "center",
+      transform: [{ rotate: "135deg" }],
+    },
+    // --- call ended (frame 6) ---
+    endedCall: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      padding: spacing.xl,
+      gap: spacing.xl,
+    },
+    endedCallInner: { alignItems: "center", gap: spacing.sm },
+    endedAvatar: {
+      width: 72,
+      height: 72,
+      borderRadius: 36,
+      backgroundColor: t.colors.surfaceRaised,
+      alignItems: "center",
+      justifyContent: "center",
+      marginBottom: spacing.sm,
+      ...t.elevation.md,
+    },
+    endedCallTitle: { textAlign: "center" },
+    endedCallBody: {
+      textAlign: "center",
+      lineHeight: 22,
+      maxWidth: 280,
+    },
+    // --- overlays (feedback + safety end) ---
+    overlay: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      backgroundColor: t.colors.overlay,
+      alignItems: "center",
+      justifyContent: "center",
+      padding: spacing.lg,
+    },
+    overlayCard: {
+      backgroundColor: t.colors.surfaceRaised,
+      borderRadius: radius.xl,
+      padding: spacing.xl,
+      gap: spacing.md,
+      width: "100%",
+      maxWidth: 420,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      alignItems: "center",
+      ...t.elevation.lg,
+    },
+    overlayTitle: { textAlign: "center" },
+    overlayBody: { lineHeight: 22, textAlign: "center" },
+    overlayBtn: {
+      marginTop: spacing.sm,
+      height: 52,
+      borderRadius: radius.md,
+      backgroundColor: t.colors.primary,
+      alignItems: "center",
+      justifyContent: "center",
+      alignSelf: "stretch",
+      ...t.elevation.sm,
+    },
+    overlayBtnLabel: {
+      color: t.colors.onPrimary,
+      fontFamily: fonts.displaySemi,
+      fontSize: font.body,
+    },
+    overlayBtnDisabled: { opacity: 0.5 },
+    // --- feedback (frame 7) ---
+    fbLeaf: {
+      width: 52,
+      height: 52,
+      borderRadius: radius.pill,
+      backgroundColor: t.colors.primarySoft,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    starsRow: { marginVertical: spacing.xs },
+    noteInput: {
+      alignSelf: "stretch",
+      minHeight: 48,
+      maxHeight: 120,
+      borderRadius: radius.md,
+      backgroundColor: t.colors.surface,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      paddingHorizontal: spacing.md,
+      paddingTop: spacing.sm,
+      color: t.colors.text,
+      fontSize: font.body,
+      fontFamily: fonts.body,
+    },
+    reconnectChip: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: spacing.xs,
+      paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.pill,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      backgroundColor: t.colors.surface,
+    },
+    reconnectChipOn: {
+      borderColor: t.colors.primary,
+      backgroundColor: t.colors.primarySoft,
+    },
+    reconnectLabel: {
+      color: t.colors.textMuted,
+      fontFamily: fonts.bodySemi,
+      fontSize: font.small,
+    },
+    reconnectLabelOn: { color: t.colors.primaryDark },
+    fbSkip: { textAlign: "center", marginTop: spacing.xs },
+  });

@@ -7,9 +7,10 @@ import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScrollView';
-import { ProgressDots } from '@/components/ProgressDots';
+import { ProgressBar } from '@/components/ProgressBar';
 import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
+import { ThemeSwatchCard } from '@/components/ThemeSwatchCard';
 import { Txt } from '@/components/Text';
 import { ApiRequestError, api } from '@/lib/api';
 import { AVATARS } from '@/lib/avatars';
@@ -18,10 +19,12 @@ import { GENDERS, LANGUAGES, PROMPT_QUESTIONS, TOPICS } from '@/lib/options';
 import { isPlausiblePhone, normalizePhone } from '@/lib/phone';
 import type { Gender, Prompt } from '@/lib/types';
 import { useAuth } from '@/store/auth';
-import { radius, spacing } from '@/theme';
-import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
+import { palettes, radius, spacing } from '@/theme';
+import { THEME_LIST, useTheme, useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
-const STEPS = 6;
+// look, gender, languages, on-your-mind, about, phone, choose-your-colour.
+const STEPS = 7;
+const COLOUR_STEP = 6;
 // Three prompts are offered during onboarding; users may answer any of them.
 const WIZARD_PROMPTS = PROMPT_QUESTIONS.slice(0, 3);
 
@@ -31,6 +34,7 @@ function toggle(list: string[], item: string): string[] {
 
 export default function OnboardWizard() {
   const { t } = useT();
+  const { name: themeName, setTheme } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const account = useAuth((s) => s.account);
@@ -71,7 +75,8 @@ export default function OnboardWizard() {
     (step === 2 && languages.length > 0) ||
     step === 3 ||
     (step === 4 && about.trim().length > 0) ||
-    (step === 5 && isPlausiblePhone(normalizePhone(phone)));
+    (step === 5 && isPlausiblePhone(normalizePhone(phone))) ||
+    step === COLOUR_STEP;
 
   const promptList = (): Prompt[] =>
     WIZARD_PROMPTS.map((q) => ({ q, a: (answers[q] ?? '').trim() })).filter((p) => p.a.length > 0);
@@ -98,7 +103,8 @@ export default function OnboardWizard() {
         return;
       }
       await refreshAccount();
-      router.replace('/(app)/home');
+      // The seeker agreement is the final onboarding gate before Home.
+      router.replace('/(onboard)/agreement');
     } catch (e) {
       appAlert(t('ob.couldNotFinish'), e instanceof ApiRequestError ? e.message : 'Please try again');
     } finally {
@@ -114,7 +120,7 @@ export default function OnboardWizard() {
   return (
     <Screen>
       <View style={styles.top}>
-        <ProgressDots total={STEPS} current={step} />
+        <ProgressBar progress={(step + 1) / STEPS} />
       </View>
 
       <KeyboardAwareScrollView
@@ -268,6 +274,28 @@ export default function OnboardWizard() {
             />
           </View>
         )}
+
+        {step === COLOUR_STEP && (
+          <View style={styles.step}>
+            <Txt variant="title">{t('colour.title')}</Txt>
+            <Txt variant="muted" style={styles.lead}>
+              {t('colour.lead')}
+            </Txt>
+            <View style={styles.themeGrid}>
+              {THEME_LIST.map((p) => (
+                <View key={p.name} style={styles.themeCell}>
+                  <ThemeSwatchCard
+                    name={p.label}
+                    primary={p.swatch}
+                    ground={palettes[p.name].colors.bg}
+                    selected={themeName === p.name}
+                    onPress={() => setTheme(p.name)}
+                  />
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
       </KeyboardAwareScrollView>
     </Screen>
   );
@@ -299,6 +327,8 @@ const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   avatarUploadPlus: { color: t.colors.primary, fontSize: 22, fontWeight: '800', lineHeight: 24 },
   avatarUploadTxt: { fontSize: 10 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  themeGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: spacing.md },
+  themeCell: { width: '48%' },
   footer: { flexDirection: 'row', gap: spacing.md, paddingVertical: spacing.md },
   back: { flex: 1 },
   cont: { flex: 2 },

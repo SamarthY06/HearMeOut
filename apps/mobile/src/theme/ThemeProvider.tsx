@@ -62,7 +62,7 @@ function buildElevation(name: PaletteName): ThemeElevation {
   };
 }
 
-const DEFAULT_THEME: PaletteName = 'aqua';
+const DEFAULT_THEME: PaletteName = 'creamgreen';
 
 let current: PaletteName = DEFAULT_THEME;
 const listeners = new Set<() => void>();
@@ -137,12 +137,13 @@ export function useThemedStyles<T>(factory: (t: ThemedTokens) => T): T {
   );
 }
 
-// Ordered list for the Preferences picker: label + a representative swatch.
+// Ordered list for the Appearance picker: label + a representative swatch.
+// Mirrors the mockup's 6-theme switcher, Cream·Green first (the default).
 export const THEME_LIST: { name: PaletteName; label: string; swatch: string }[] = [
-  { name: 'sunshine', label: 'Sunshine', swatch: '#F5B012' },
-  { name: 'blush', label: 'Blush', swatch: '#EC5F9E' },
-  { name: 'sky', label: 'Sky', swatch: '#3B82F6' },
-  { name: 'meadow', label: 'Meadow', swatch: '#17A97A' },
-  { name: 'lavender', label: 'Lavender', swatch: '#7A5AF8' },
-  { name: 'aqua', label: 'Aqua', swatch: '#12A093' },
+  { name: 'creamgreen', label: 'Cream·Green', swatch: '#2F7D5B' },
+  { name: 'whiteviolet', label: 'White·Violet', swatch: '#7A5AF8' },
+  { name: 'ivoryrose', label: 'Ivory·Rose', swatch: '#DE6C93' },
+  { name: 'mistocean', label: 'Mist·Ocean', swatch: '#2E7CB8' },
+  { name: 'sandclay', label: 'Sand·Clay', swatch: '#C8663E' },
+  { name: 'linenplum', label: 'Linen·Plum', swatch: '#7A4E7E' },
 ];

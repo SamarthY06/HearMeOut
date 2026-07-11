@@ -63,7 +63,7 @@ export default function EarningsScreen() {
       <PayoutDetails balancePaise={e?.balance_paise ?? 0} onChanged={load} />
 
       <Txt variant="muted" style={styles.devNote}>
-        {t('earn.devNote')}
+        {`${t('price.earnFromCalls')} ${t('price.chatUnpaid')}`}
       </Txt>
     </Screen>
   );

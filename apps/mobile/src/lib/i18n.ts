@@ -18,6 +18,8 @@ const en: Dict = {
   "common.continue": "Continue",
   "common.back": "Back",
   "common.finish": "Finish",
+  "common.error": "Something went wrong",
+  "common.tryAgain": "Please try again.",
   "common.save": "Save",
   "common.close": "Close",
   "common.end": "End",
@@ -49,6 +51,8 @@ const en: Dict = {
   "auth.failTitle": "Could not sign in",
   "auth.enterEmail": "Enter a test email",
   "auth.tryAgain": "Please try again.",
+  "auth.googleUnconfigured":
+    "Google sign-in isn't set up for this build yet. Please use the test sign-in below.",
 
   // ---- onboarding wizard ----
   "ob.look": "Pick your look",
@@ -227,6 +231,17 @@ const en: Dict = {
     "Our safety system flagged a message that breaks our community guidelines. This conversation has been logged and will be reviewed.",
   "session.endedSafetyBody":
     "This conversation was ended for a safety reason. You did nothing wrong - we end chats automatically when something looks unsafe.",
+  "session.seekerNote": "{peer} can start a voice call when you're ready.",
+  "session.grantCall": "Let {peer} call you anytime",
+  "session.inviteTitle": "{peer} invited you to a voice call",
+  "session.inviteBody": "Only your listener can start this. Join when you're ready.",
+  "session.joinCall": "Join call",
+  "session.stayChat": "Stay on chat",
+  "session.callEndedBody":
+    "You talked for {count} {unit}. Take a breath, you're doing okay.",
+  "session.minute": "minute",
+  "session.minutes": "minutes",
+  "session.notePlaceholder": "Add a thank-you note (optional)…",
 
   // ---- report sheet ----
   "report.title": "Report this person",
@@ -441,6 +456,223 @@ const en: Dict = {
   "prompt.3": "Lately I've been thinking about",
   "prompt.4": "You can talk to me about",
   "prompt.5": "A small thing that made me smile",
+
+  // ---- onboarding: welcome + how it works (redesign) ----
+  "ob.welcomeTagline": "You don't have to hold it alone.",
+  "ob.getStarted": "Get started",
+  "ob.howEyebrow": "How it works",
+  "ob.howTitle": "Someone's always here.",
+  "ob.howRealTitle": "Real people who get it",
+  "ob.howRealBody": "Kind, verified listeners.",
+  "ob.howCompanionTitle": "Or a companion, instantly",
+  "ob.howCompanionBody": "Ava or Arjun when no one's free.",
+  "ob.howAnonTitle": "Anonymous, always",
+  "ob.howAnonBody": "Just a name you pick.",
+  "ob.createAccount": "Create your account",
+  "ob.authFootnote": "Google everywhere. Apple on iPhone.",
+
+  // ---- onboarding: choose your path ----
+  "path.title": "What brings you here?",
+  "path.lead":
+    "You can switch anytime later from the Talk / Listen toggle. This just sets where we start you.",
+  "path.seeker": "I need to talk",
+  "path.seekerSub": "Find a kind listener or a companion.",
+  "path.listener": "I want to be there for others",
+  "path.listenerSub": "Verify and become a listener.",
+
+  // ---- onboarding: choose your colour ----
+  "colour.title": "Choose your colour",
+  "colour.lead": "Make it yours. Change it anytime in Profile.",
+
+  // ---- onboarding: admitted from waitlist ----
+  "admit.seatOpened": "A seat opened up!",
+  "admit.notifBody": "You're in, welcome",
+  "admit.youreIn": "You're in",
+  "admit.thanksWaiting": "Thanks for waiting. You can start a talk now.",
+  "admit.enter": "Enter HearMeOut",
+
+  // ---- seeker agreement sheet (onboarding) ----
+  "agree.seekerTitle": "A few words we live by",
+  "agree.seekerLead": "Please read and accept before you come in.",
+  "agree.ruleKindTitle": "Be kind and honest.",
+  "agree.ruleKindBody": "Treat every listener with respect.",
+  "agree.ruleAnonTitle": "Stay anonymous.",
+  "agree.ruleAnonBody": "No real names, numbers, or addresses.",
+  "agree.ruleAbuseTitle": "No abuse.",
+  "agree.ruleAbuseBody": "Harassment or sexual content ends the talk.",
+  "agree.readFull": "Read the full guidelines",
+  "agree.checkbox": "I have read and agree to the guidelines",
+  "agree.continue": "Agree and continue",
+
+  // ---- listener responsibilities ----
+  "resp.title": "Your responsibilities",
+  "resp.lead":
+    "You accept these in addition to the seeker agreement you already agreed to. Both apply to you.",
+  "resp.item1Title": "Listen without judging.",
+  "resp.item1Body": "Support, do not diagnose or advise medically.",
+  "resp.item2Title": "Protect privacy.",
+  "resp.item2Body": "Never ask for or share identifying details.",
+  "resp.item3Title": "Know your limits.",
+  "resp.item3Body": "You are not a therapist or a crisis service.",
+  "resp.item4Title": "Escalate crises.",
+  "resp.item4Body": "If someone is in danger, guide them to a helpline.",
+  "resp.item5Title": "No romance, no money.",
+  "resp.item5Body": "Never solicit contact, gifts, or relationships.",
+  "resp.readFull": "Read the full listener guidelines",
+  "resp.checkbox": "I agree to these responsibilities",
+
+  // ---- guidelines hub + full community guidelines ----
+  "guide.introLead":
+    "The promises we all make to keep this space kind and safe. Here to reread anytime.",
+  "guide.communityRow": "Community guidelines",
+  "guide.yourAgreementRow": "Your agreement",
+  "guide.commTitle": "Community guidelines",
+  "guide.commSub": "The promises we all make",
+  "guide.comm1Title": "Be anonymous, stay safe.",
+  "guide.comm1Body":
+    "Never share real names, numbers, or where you live. Never meet in person or send money.",
+  "guide.comm2Title": "Kindness is the rule.",
+  "guide.comm2Body":
+    "Speak gently. No harassment, hate, or sexual content of any kind.",
+  "guide.comm3Title": "Support, not therapy.",
+  "guide.comm3Body":
+    "Listeners are caring people, not doctors or crisis workers.",
+  "guide.comm4Title": "In a crisis, reach a helpline.",
+  "guide.comm4Body":
+    "If anyone is in danger, call KIRAN 1800 599 0019, any time.",
+  "guide.comm5Title": "Report anything wrong.",
+  "guide.comm5Body": "You stay anonymous, and every report is private.",
+  "guide.comm6Title": "We may end a talk to keep everyone safe.",
+  "guide.comm6Body": "It is never a punishment.",
+
+  // ---- full seeker agreement ----
+  "guide.seekerTitle": "Your agreement",
+  "guide.seekerSub": "What you agree to as a seeker",
+  "guide.seeker1Title": "Respect your listener.",
+  "guide.seeker1Body": "They are volunteers who chose to be here for you.",
+  "guide.seeker2Title": "Keep it anonymous.",
+  "guide.seeker2Body":
+    "The name you pick is not your real name, and that is on purpose.",
+  "guide.seeker3Title": "Understand the costs.",
+  "guide.seeker3Body":
+    "Chatting is free. A voice call is 50 rupees for 30 minutes. A companion is 10 rupees a minute.",
+  "guide.seeker4Title": "No abuse or pressure.",
+  "guide.seeker4Body":
+    "Harassment, threats, or sexual content end the conversation.",
+  "guide.seeker5Title": "Emergencies need real help.",
+  "guide.seeker5Body":
+    "We are not an emergency service. Use a helpline if you are in danger.",
+  "guide.seekerAgree": "I agree",
+
+  // ---- full listener guidelines ----
+  "guide.listenerTitle": "Listener guidelines",
+  "guide.listenerSub": "What you accept before verifying",
+  "guide.listener1Title": "Listen first.",
+  "guide.listener1Body": "Let them lead. Do not judge, fix, or rush.",
+  "guide.listener2Title": "Protect their privacy.",
+  "guide.listener2Body":
+    "Never ask for identifying details or share your own.",
+  "guide.listener3Title": "Stay within your role.",
+  "guide.listener3Body": "You are a trained peer listener, not a therapist.",
+  "guide.listener4Title": "Handle crises with care.",
+  "guide.listener4Body":
+    "Guide anyone in danger to a helpline, then tell our team.",
+  "guide.listener5Title": "No romance, no money.",
+  "guide.listener5Body":
+    "No solicitation, and never ask for contact outside the app.",
+  "guide.listener6Title": "How you earn.",
+  "guide.listener6Body":
+    "You earn 50 rupees for each 30 minute call. Chatting is free and unpaid.",
+  "guide.listenerAccept": "I accept and verify",
+
+  // ---- role switch prompt ----
+  "roleswitch.title": "One more agreement",
+  "roleswitch.lead":
+    "You verified as a listener. To also seek support, please read and accept the seeker agreement. It only takes a moment.",
+  "roleswitch.read": "Read the seeker agreement",
+  "roleswitch.checkbox": "I have read and agree",
+  "roleswitch.continue": "Agree and find a listener",
+
+  // ---- pricing copy (parity across intake/chat/wallet/earnings/companion) ----
+  "price.chatFreeLower": "chatting is free",
+  "price.chatFree": "Chat free",
+  "price.callFull":
+    "A voice call is 50 rupees for 30 minutes, and only your listener can start it.",
+  "price.callShort": "Call 50 for 30 min",
+  "price.companionShort": "Companion 10/min",
+  "price.companionPerMin": "10 rupees a minute",
+  "price.chatUnpaid": "Chatting is free and unpaid.",
+  "price.earnFromCalls": "You earn from voice calls (50 for 30 min).",
+
+  // ---- intake chat-first note ----
+  "intake.beforeConnect": "Before we connect you",
+  "intake.chatFirstNote":
+    "You start with a chat, and chatting is free. Your listener may move you to a voice call, that is 50 rupees for 30 minutes, and only they can start it.",
+
+  // ---- insufficient balance / top up ----
+  "topup.title": "Add a little to begin",
+  "topup.body":
+    "A voice conversation with {name} is 10 rupees a minute, and your balance is {balance}. Top up to start, or wait for a human and just chat, which is always free.",
+  "topup.add": "+{amount}",
+  "topup.waitHuman": "Just wait for a human",
+
+  // ---- AI companion (redesign) ----
+  "ai.noneFree": "No one is free right now",
+  "ai.noneFreeBody":
+    "Everyone is in a conversation. You do not have to wait alone, would a companion help?",
+  "ai.talkNow": "Talk to Ava or Arjun now",
+  "ai.companionPriceNote":
+    "Companion is 10 rupees a minute, or wait for a human (free chat)",
+  "ai.voicePerMin": "Voice, 10 rupees a minute",
+  "ai.disclosureBanner": "You are talking to an AI companion, not a human.",
+  "ai.listening": "listening",
+  "ai.remembers": "{name} remembers",
+  "ai.resumeLine":
+    "They pick up where you left off, and every conversation continues.",
+  "ai.continueTalking": "Continue talking",
+
+  // ---- home (redesign) ----
+  "home.goodMorning": "Good morning",
+  "home.goodAfternoon": "Good afternoon",
+  "home.goodEvening": "Good evening",
+  "home.talkNow": "Talk to someone now",
+  "home.orCompanion": "Or talk to a companion now",
+  "home.companionAvail": "Ava and Arjun are always available, no waiting.",
+  "home.findKindListener": "We'll find you a kind listener.",
+
+  // ---- profile hub (redesign) ----
+  "profile.wallet": "Wallet",
+  "profile.earnings": "Earnings",
+  "profile.language": "Language",
+  "profile.personalInfo": "Personal info",
+  "profile.guidelines": "Guidelines",
+  "profile.seekerAlsoListener": "Seeker · also a listener",
+
+  // ---- wallet (redesign) ----
+  "wallet.availableToSpend": "Available balance (to spend)",
+  "wallet.priceLine": "Chat free. Call 50 for 30 min. Companion 10/min",
+
+  // ---- appearance + language screens ----
+  "appearance.lead": "Choose the two colours that feel like you.",
+  "langscreen.lead": "The whole app, in your language.",
+  "langscreen.note":
+    "In Hindi, the companion speaks Hindi too. In English it understands Hinglish.",
+
+  // ---- help & safety (redesign) ----
+  "help.lead":
+    "If things feel too heavy, a trained human is one tap away. Tap a line to call it.",
+  "help.kiran": "KIRAN (Govt.)",
+  "help.kiranSub": "24x7 · 13 languages",
+  "help.icall": "iCall",
+  "help.icallSub": "Mon-Sat, 8-10",
+  "help.callAction": "Call",
+  "help.back": "Back to profile",
+
+  // ---- safety close (redesign) ----
+  "safety.convEnded": "This conversation ended",
+  "safety.convEndedBody":
+    "Take a breath. You did nothing wrong, sometimes we end a chat to keep everyone safe. Help is always in your Profile.",
+  "safety.backHome": "Back to home",
 };
 
 const hi: Dict = {
@@ -449,6 +681,8 @@ const hi: Dict = {
   "common.continue": "जारी रखें",
   "common.back": "वापस",
   "common.finish": "पूरा करें",
+  "common.error": "कुछ गड़बड़ हो गई",
+  "common.tryAgain": "कृपया फिर से कोशिश करें।",
   "common.save": "सहेजें",
   "common.close": "बंद करें",
   "common.end": "समाप्त करें",
@@ -480,6 +714,8 @@ const hi: Dict = {
   "auth.failTitle": "साइन इन नहीं हो सका",
   "auth.enterEmail": "एक टेस्ट ईमेल दर्ज करें",
   "auth.tryAgain": "कृपया फिर से कोशिश करें।",
+  "auth.googleUnconfigured":
+    "इस बिल्ड के लिए Google साइन-इन अभी सेट नहीं है। कृपया नीचे टेस्ट साइन-इन का उपयोग करें।",
 
   // ---- onboarding wizard ----
   "ob.look": "अपना रूप चुनें",
@@ -658,6 +894,17 @@ const hi: Dict = {
     "हमारी सुरक्षा प्रणाली ने एक ऐसे संदेश को चिह्नित किया है जो हमारे समुदाय के दिशानिर्देशों का उल्लंघन करता है। यह बातचीत दर्ज कर ली गई है और इसकी समीक्षा की जाएगी।",
   "session.endedSafetyBody":
     "यह बातचीत सुरक्षा कारण से समाप्त की गई। आपने कुछ गलत नहीं किया, जब कुछ असुरक्षित लगता है तो हम बातचीत अपने आप समाप्त कर देते हैं।",
+  "session.seekerNote": "जब आप तैयार हों तब {peer} वॉइस कॉल शुरू कर सकते हैं।",
+  "session.grantCall": "{peer} को कभी भी आपको कॉल करने दें",
+  "session.inviteTitle": "{peer} ने आपको एक वॉइस कॉल के लिए बुलाया है",
+  "session.inviteBody": "इसे केवल आपका श्रोता शुरू कर सकता है। जब तैयार हों तब जुड़ें।",
+  "session.joinCall": "कॉल में शामिल हों",
+  "session.stayChat": "चैट पर रहें",
+  "session.callEndedBody":
+    "आपने {count} {unit} बात की। एक साँस लें, आप अच्छा कर रहे हैं।",
+  "session.minute": "मिनट",
+  "session.minutes": "मिनट",
+  "session.notePlaceholder": "एक धन्यवाद नोट जोड़ें (वैकल्पिक)…",
 
   // ---- report sheet ----
   "report.title": "इस व्यक्ति की रिपोर्ट करें",
@@ -871,6 +1118,223 @@ const hi: Dict = {
   "prompt.3": "इन दिनों मैं सोच रहा हूँ",
   "prompt.4": "आप मुझसे बात कर सकते हैं",
   "prompt.5": "एक छोटी चीज़ जिसने मुझे मुस्कुराया",
+
+  // ---- onboarding: welcome + how it works (redesign) ----
+  "ob.welcomeTagline": "इसे अकेले सँभालने की ज़रूरत नहीं।",
+  "ob.getStarted": "शुरू करें",
+  "ob.howEyebrow": "यह कैसे काम करता है",
+  "ob.howTitle": "कोई न कोई हमेशा यहाँ है।",
+  "ob.howRealTitle": "असली लोग जो समझते हैं",
+  "ob.howRealBody": "दयालु, सत्यापित श्रोता।",
+  "ob.howCompanionTitle": "या एक साथी, तुरंत",
+  "ob.howCompanionBody": "जब कोई उपलब्ध न हो तो Ava या Arjun।",
+  "ob.howAnonTitle": "हमेशा गुमनाम",
+  "ob.howAnonBody": "बस एक नाम जो आप चुनते हैं।",
+  "ob.createAccount": "अपना खाता बनाएँ",
+  "ob.authFootnote": "हर जगह Google। iPhone पर Apple।",
+
+  // ---- onboarding: choose your path ----
+  "path.title": "आपको यहाँ क्या लाया है?",
+  "path.lead":
+    "आप बाद में कभी भी बात करें / सुनें टॉगल से बदल सकते हैं। यह बस तय करता है कि हम आपको कहाँ से शुरू करें।",
+  "path.seeker": "मुझे बात करनी है",
+  "path.seekerSub": "एक दयालु श्रोता या साथी ढूँढें।",
+  "path.listener": "मैं दूसरों के लिए मौजूद रहना चाहता हूँ",
+  "path.listenerSub": "सत्यापित करें और श्रोता बनें।",
+
+  // ---- onboarding: choose your colour ----
+  "colour.title": "अपना रंग चुनें",
+  "colour.lead": "इसे अपना बनाएँ। प्रोफ़ाइल में कभी भी बदलें।",
+
+  // ---- onboarding: admitted from waitlist ----
+  "admit.seatOpened": "एक सीट खाली हुई!",
+  "admit.notifBody": "आप शामिल हैं, स्वागत है",
+  "admit.youreIn": "आप शामिल हैं",
+  "admit.thanksWaiting": "इंतज़ार करने के लिए धन्यवाद। आप अभी बातचीत शुरू कर सकते हैं।",
+  "admit.enter": "HearMeOut में प्रवेश करें",
+
+  // ---- seeker agreement sheet (onboarding) ----
+  "agree.seekerTitle": "कुछ बातें जिन्हें हम मानते हैं",
+  "agree.seekerLead": "अंदर आने से पहले कृपया पढ़ें और स्वीकार करें।",
+  "agree.ruleKindTitle": "दयालु और ईमानदार रहें।",
+  "agree.ruleKindBody": "हर श्रोता के साथ सम्मान से पेश आएँ।",
+  "agree.ruleAnonTitle": "गुमनाम रहें।",
+  "agree.ruleAnonBody": "कोई असली नाम, नंबर या पता नहीं।",
+  "agree.ruleAbuseTitle": "कोई दुर्व्यवहार नहीं।",
+  "agree.ruleAbuseBody": "उत्पीड़न या यौन सामग्री बातचीत समाप्त कर देती है।",
+  "agree.readFull": "पूरे दिशानिर्देश पढ़ें",
+  "agree.checkbox": "मैंने दिशानिर्देश पढ़ लिए हैं और सहमत हूँ",
+  "agree.continue": "सहमत हों और जारी रखें",
+
+  // ---- listener responsibilities ----
+  "resp.title": "आपकी ज़िम्मेदारियाँ",
+  "resp.lead":
+    "आप इन्हें उस समझौते के अलावा स्वीकार करते हैं जिससे आप एक बात करने वाले के रूप में पहले ही सहमत हो चुके हैं। दोनों आप पर लागू होते हैं।",
+  "resp.item1Title": "बिना कोई राय बनाए सुनें।",
+  "resp.item1Body": "साथ दें, कोई चिकित्सकीय निदान या सलाह न दें।",
+  "resp.item2Title": "निजता की रक्षा करें।",
+  "resp.item2Body": "पहचान बताने वाली जानकारी कभी न माँगें और न साझा करें।",
+  "resp.item3Title": "अपनी सीमाएँ जानें।",
+  "resp.item3Body": "आप कोई थेरेपिस्ट या संकट सेवा नहीं हैं।",
+  "resp.item4Title": "संकट में मदद जुटाएँ।",
+  "resp.item4Body": "अगर कोई खतरे में है, तो उन्हें हेल्पलाइन की ओर मार्गदर्शन दें।",
+  "resp.item5Title": "कोई रोमांस नहीं, कोई पैसा नहीं।",
+  "resp.item5Body": "संपर्क, उपहार या रिश्ते कभी न माँगें।",
+  "resp.readFull": "पूरे श्रोता दिशानिर्देश पढ़ें",
+  "resp.checkbox": "मैं इन ज़िम्मेदारियों से सहमत हूँ",
+
+  // ---- guidelines hub + full community guidelines ----
+  "guide.introLead":
+    "इस जगह को दयालु और सुरक्षित रखने के लिए हम सब जो वादे करते हैं। कभी भी दोबारा पढ़ने के लिए यहाँ।",
+  "guide.communityRow": "समुदाय दिशानिर्देश",
+  "guide.yourAgreementRow": "आपका समझौता",
+  "guide.commTitle": "समुदाय दिशानिर्देश",
+  "guide.commSub": "जो वादे हम सब करते हैं",
+  "guide.comm1Title": "गुमनाम रहें, सुरक्षित रहें।",
+  "guide.comm1Body":
+    "असली नाम, नंबर या आप कहाँ रहते हैं, कभी साझा न करें। कभी आमने-सामने न मिलें और न पैसे भेजें।",
+  "guide.comm2Title": "दयालुता ही नियम है।",
+  "guide.comm2Body":
+    "नरमी से बात करें। किसी भी तरह का उत्पीड़न, नफ़रत या यौन सामग्री नहीं।",
+  "guide.comm3Title": "साथ, थेरेपी नहीं।",
+  "guide.comm3Body":
+    "श्रोता परवाह करने वाले लोग हैं, डॉक्टर या संकट कर्मी नहीं।",
+  "guide.comm4Title": "संकट में, हेल्पलाइन तक पहुँचें।",
+  "guide.comm4Body":
+    "अगर कोई खतरे में है, तो किसी भी समय KIRAN 1800 599 0019 पर कॉल करें।",
+  "guide.comm5Title": "जो भी गलत हो उसकी रिपोर्ट करें।",
+  "guide.comm5Body": "आप गुमनाम रहते हैं, और हर रिपोर्ट निजी है।",
+  "guide.comm6Title": "सबको सुरक्षित रखने के लिए हम किसी बातचीत को समाप्त कर सकते हैं।",
+  "guide.comm6Body": "यह कभी सज़ा नहीं है।",
+
+  // ---- full seeker agreement ----
+  "guide.seekerTitle": "आपका समझौता",
+  "guide.seekerSub": "एक बात करने वाले के रूप में आप किससे सहमत होते हैं",
+  "guide.seeker1Title": "अपने श्रोता का सम्मान करें।",
+  "guide.seeker1Body": "वे स्वयंसेवक हैं जिन्होंने आपके लिए यहाँ रहना चुना।",
+  "guide.seeker2Title": "गुमनाम रखें।",
+  "guide.seeker2Body":
+    "आप जो नाम चुनते हैं वह आपका असली नाम नहीं है, और यह जानबूझकर है।",
+  "guide.seeker3Title": "खर्च समझें।",
+  "guide.seeker3Body":
+    "चैट करना मुफ़्त है। एक वॉइस कॉल 30 मिनट के लिए 50 रुपये है। एक साथी 10 रुपये प्रति मिनट है।",
+  "guide.seeker4Title": "कोई दुर्व्यवहार या दबाव नहीं।",
+  "guide.seeker4Body":
+    "उत्पीड़न, धमकी या यौन सामग्री बातचीत समाप्त कर देती है।",
+  "guide.seeker5Title": "आपात स्थिति में असली मदद चाहिए।",
+  "guide.seeker5Body":
+    "हम कोई आपातकालीन सेवा नहीं हैं। अगर आप खतरे में हैं तो हेल्पलाइन का उपयोग करें।",
+  "guide.seekerAgree": "मैं सहमत हूँ",
+
+  // ---- full listener guidelines ----
+  "guide.listenerTitle": "श्रोता दिशानिर्देश",
+  "guide.listenerSub": "सत्यापन से पहले आप किससे सहमत होते हैं",
+  "guide.listener1Title": "पहले सुनें।",
+  "guide.listener1Body": "उन्हें आगे बढ़ने दें। न कोई राय बनाएँ, न सुधारें, न जल्दबाज़ी करें।",
+  "guide.listener2Title": "उनकी निजता की रक्षा करें।",
+  "guide.listener2Body":
+    "पहचान बताने वाली जानकारी कभी न माँगें और न अपनी साझा करें।",
+  "guide.listener3Title": "अपनी भूमिका में रहें।",
+  "guide.listener3Body": "आप एक प्रशिक्षित साथी श्रोता हैं, थेरेपिस्ट नहीं।",
+  "guide.listener4Title": "संकट को सावधानी से सँभालें।",
+  "guide.listener4Body":
+    "खतरे में किसी को भी हेल्पलाइन की ओर मार्गदर्शन दें, फिर हमारी टीम को बताएँ।",
+  "guide.listener5Title": "कोई रोमांस नहीं, कोई पैसा नहीं।",
+  "guide.listener5Body":
+    "कोई माँग नहीं, और ऐप के बाहर संपर्क कभी न माँगें।",
+  "guide.listener6Title": "आप कैसे कमाते हैं।",
+  "guide.listener6Body":
+    "आप हर 30 मिनट की कॉल के लिए 50 रुपये कमाते हैं। चैट करना मुफ़्त और बिना भुगतान का है।",
+  "guide.listenerAccept": "मैं स्वीकार करता हूँ और सत्यापित करता हूँ",
+
+  // ---- role switch prompt ----
+  "roleswitch.title": "एक और समझौता",
+  "roleswitch.lead":
+    "आपने एक श्रोता के रूप में सत्यापन किया। खुद सहारा पाने के लिए, कृपया बात करने वाले का समझौता पढ़ें और स्वीकार करें। इसमें बस एक पल लगता है।",
+  "roleswitch.read": "बात करने वाले का समझौता पढ़ें",
+  "roleswitch.checkbox": "मैंने पढ़ लिया है और सहमत हूँ",
+  "roleswitch.continue": "सहमत हों और श्रोता ढूँढें",
+
+  // ---- pricing copy (parity across intake/chat/wallet/earnings/companion) ----
+  "price.chatFreeLower": "चैट करना मुफ़्त है",
+  "price.chatFree": "चैट मुफ़्त",
+  "price.callFull":
+    "एक वॉइस कॉल 30 मिनट के लिए 50 रुपये है, और इसे केवल आपका श्रोता शुरू कर सकता है।",
+  "price.callShort": "कॉल 50 में 30 मिनट",
+  "price.companionShort": "साथी 10/मिनट",
+  "price.companionPerMin": "10 रुपये प्रति मिनट",
+  "price.chatUnpaid": "चैट करना मुफ़्त और बिना भुगतान का है।",
+  "price.earnFromCalls": "आप वॉइस कॉल से कमाते हैं (30 मिनट के लिए 50)।",
+
+  // ---- intake chat-first note ----
+  "intake.beforeConnect": "आपको जोड़ने से पहले",
+  "intake.chatFirstNote":
+    "आप एक चैट से शुरू करते हैं, और चैट करना मुफ़्त है। आपका श्रोता आपको वॉइस कॉल पर ले जा सकता है, जो 30 मिनट के लिए 50 रुपये है, और इसे केवल वही शुरू कर सकते हैं।",
+
+  // ---- insufficient balance / top up ----
+  "topup.title": "शुरू करने के लिए थोड़ा जोड़ें",
+  "topup.body":
+    "{name} के साथ एक वॉइस बातचीत 10 रुपये प्रति मिनट है, और आपका बैलेंस {balance} है। शुरू करने के लिए टॉप अप करें, या किसी इंसान का इंतज़ार करें और बस चैट करें, जो हमेशा मुफ़्त है।",
+  "topup.add": "+{amount}",
+  "topup.waitHuman": "बस किसी इंसान का इंतज़ार करें",
+
+  // ---- AI companion (redesign) ----
+  "ai.noneFree": "अभी कोई उपलब्ध नहीं है",
+  "ai.noneFreeBody":
+    "सभी किसी बातचीत में हैं। आपको अकेले इंतज़ार नहीं करना है, क्या एक साथी मदद करेगा?",
+  "ai.talkNow": "अभी Ava या Arjun से बात करें",
+  "ai.companionPriceNote":
+    "साथी 10 रुपये प्रति मिनट है, या किसी इंसान का इंतज़ार करें (मुफ़्त चैट)",
+  "ai.voicePerMin": "वॉइस, 10 रुपये प्रति मिनट",
+  "ai.disclosureBanner": "आप एक AI साथी से बात कर रहे हैं, किसी इंसान से नहीं।",
+  "ai.listening": "सुन रहे हैं",
+  "ai.remembers": "{name} याद रखते हैं",
+  "ai.resumeLine":
+    "वे वहीं से आगे बढ़ते हैं जहाँ आपने छोड़ा था, और हर बातचीत जारी रहती है।",
+  "ai.continueTalking": "बात करना जारी रखें",
+
+  // ---- home (redesign) ----
+  "home.goodMorning": "सुप्रभात",
+  "home.goodAfternoon": "शुभ दोपहर",
+  "home.goodEvening": "शुभ संध्या",
+  "home.talkNow": "अभी किसी से बात करें",
+  "home.orCompanion": "या अभी एक साथी से बात करें",
+  "home.companionAvail": "Ava और Arjun हमेशा उपलब्ध हैं, कोई इंतज़ार नहीं।",
+  "home.findKindListener": "हम आपके लिए एक दयालु श्रोता ढूँढेंगे।",
+
+  // ---- profile hub (redesign) ----
+  "profile.wallet": "वॉलेट",
+  "profile.earnings": "कमाई",
+  "profile.language": "भाषा",
+  "profile.personalInfo": "व्यक्तिगत जानकारी",
+  "profile.guidelines": "दिशानिर्देश",
+  "profile.seekerAlsoListener": "बात करने वाले · श्रोता भी",
+
+  // ---- wallet (redesign) ----
+  "wallet.availableToSpend": "उपलब्ध बैलेंस (खर्च के लिए)",
+  "wallet.priceLine": "चैट मुफ़्त। कॉल 50 में 30 मिनट। साथी 10/मिनट",
+
+  // ---- appearance + language screens ----
+  "appearance.lead": "वे दो रंग चुनें जो आपको अपने लगें।",
+  "langscreen.lead": "पूरा ऐप, आपकी भाषा में।",
+  "langscreen.note":
+    "हिंदी में, साथी भी हिंदी बोलता है। अंग्रेज़ी में यह हिंग्लिश समझता है।",
+
+  // ---- help & safety (redesign) ----
+  "help.lead":
+    "अगर बात बहुत भारी लगे, तो एक प्रशिक्षित इंसान बस एक टैप दूर है। कॉल करने के लिए किसी लाइन पर टैप करें।",
+  "help.kiran": "KIRAN (सरकारी)",
+  "help.kiranSub": "24x7 · 13 भाषाएँ",
+  "help.icall": "iCall",
+  "help.icallSub": "सोम-शनि, 8-10",
+  "help.callAction": "कॉल करें",
+  "help.back": "प्रोफ़ाइल पर वापस",
+
+  // ---- safety close (redesign) ----
+  "safety.convEnded": "यह बातचीत समाप्त हो गई",
+  "safety.convEndedBody":
+    "एक गहरी साँस लें। आपने कुछ गलत नहीं किया, कभी-कभी सबको सुरक्षित रखने के लिए हम बातचीत समाप्त कर देते हैं। मदद हमेशा आपकी प्रोफ़ाइल में है।",
+  "safety.backHome": "होम पर वापस",
 };
 
 const dicts: Record<Lang, Dict> = { en, hi };

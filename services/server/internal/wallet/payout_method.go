@@ -167,15 +167,45 @@ func maskUPI(upi string) string {
 	return upi[:2] + strings.Repeat("•", at-2) + upi[at:]
 }
 
+// ListenerCap reports whether an account is a verified listener. Only verified
+// listeners may register a payout method, change cadence, or withdraw earnings.
+// Implemented by profile.Repo — the SAME capability check that gates going
+// available (see session.Handler.setAvailability).
+type ListenerCap interface {
+	IsVerifiedListener(ctx context.Context, id uuid.UUID) (bool, error)
+}
+
 // PayoutHandler exposes the listener payout-method endpoints.
 type PayoutHandler struct {
 	repo   *Repo
 	authMW func(http.Handler) http.Handler
+	cap    ListenerCap
 }
 
-// NewPayoutHandler builds the payout handler.
-func NewPayoutHandler(repo *Repo, authMW func(http.Handler) http.Handler) *PayoutHandler {
-	return &PayoutHandler{repo: repo, authMW: authMW}
+// NewPayoutHandler builds the payout handler. cap gates the money-movement
+// endpoints (register method, cadence, withdraw) to verified listeners only —
+// without it any authenticated account could register a UPI and withdraw.
+func NewPayoutHandler(repo *Repo, authMW func(http.Handler) http.Handler, cap ListenerCap) *PayoutHandler {
+	return &PayoutHandler{repo: repo, authMW: authMW, cap: cap}
+}
+
+// requireListener enforces that the caller is a verified listener before any
+// payout mutation. On success it returns the principal and true; on failure it
+// has already written the error response (403 not_a_listener for non-listeners).
+func (h *PayoutHandler) requireListener(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	if h.cap != nil {
+		ok, err := h.cap.IsVerifiedListener(r.Context(), p.AccountID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal", "could not check listener status")
+			return p, false
+		}
+		if !ok {
+			writeErr(w, http.StatusForbidden, "not_a_listener", "become a verified listener first")
+			return p, false
+		}
+	}
+	return p, true
 }
 
 // RegisterRoutes mounts the payout-method routes.
@@ -187,7 +217,10 @@ func (h *PayoutHandler) RegisterRoutes(mux *http.ServeMux) {
 }
 
 func (h *PayoutHandler) setCadence(w http.ResponseWriter, r *http.Request) {
-	p, _ := auth.PrincipalFrom(r.Context())
+	p, ok := h.requireListener(w, r)
+	if !ok {
+		return
+	}
 	var body struct {
 		Cadence string `json:"cadence"`
 	}
@@ -200,7 +233,10 @@ func (h *PayoutHandler) setCadence(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *PayoutHandler) withdraw(w http.ResponseWriter, r *http.Request) {
-	p, _ := auth.PrincipalFrom(r.Context())
+	p, ok := h.requireListener(w, r)
+	if !ok {
+		return
+	}
 	amount, err := h.repo.Withdraw(r.Context(), p.AccountID, "instant")
 	if err != nil {
 		switch {
@@ -229,7 +265,10 @@ func (h *PayoutHandler) get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *PayoutHandler) setUPI(w http.ResponseWriter, r *http.Request) {
-	p, _ := auth.PrincipalFrom(r.Context())
+	p, ok := h.requireListener(w, r)
+	if !ok {
+		return
+	}
 	var body struct {
 		UPIID string `json:"upi_id"`
 	}

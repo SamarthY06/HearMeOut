@@ -13,7 +13,7 @@ import { api } from '@/lib/api';
 import { GENDERS, LANGUAGES, PROMPT_QUESTIONS, TOPICS } from '@/lib/options';
 import type { Gender, Prompt } from '@/lib/types';
 import { useAuth } from '@/store/auth';
-import { spacing } from '@/theme';
+import { fonts, radius, spacing } from '@/theme';
 import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 function toggle(list: string[], item: string): string[] {
@@ -126,92 +126,93 @@ export default function PreferencesScreen() {
 
   if (loading)
     return (
-      <Screen>
+      <Screen gradient>
         <Txt variant="muted">{t('common.loading')}</Txt>
       </Screen>
     );
 
   return (
-    <Screen>
+    <Screen gradient>
       <KeyboardAwareScrollView contentContainerStyle={styles.content}>
-        <Txt variant="heading">{t('pref.title')}</Txt>
-        <Txt variant="muted">
+        <View style={styles.breadcrumb}>
+          <Txt style={styles.breadcrumbText}>
+            {`${t('profile.title')} › ${t('profile.personalInfo')}`}
+          </Txt>
+        </View>
+
+        <Txt variant="heading" style={styles.title}>{t('pref.title')}</Txt>
+        <Txt variant="muted" style={styles.lead}>
           {t('pref.lead')}
         </Txt>
 
-        <TextField label={t('pref.displayName')} value={name} onChangeText={setName} maxLength={40} />
+        <View style={styles.card}>
+          <Txt style={styles.label}>{t('pref.displayName')}</Txt>
+          <TextField value={name} onChangeText={setName} maxLength={40} />
 
-        <Txt variant="body" style={styles.section}>
-          {t('pref.gender')}
-        </Txt>
-        <View style={styles.chips}>
-          {GENDERS.map((g) => (
-            <Chip
-              key={g.value}
-              label={tGender(g.value)}
-              selected={gender === g.value}
-              onPress={() => setGender(g.value)}
-            />
-          ))}
-        </View>
+          <Txt style={styles.label}>{t('pref.gender')}</Txt>
+          <View style={styles.chips}>
+            {GENDERS.map((g) => (
+              <Chip
+                key={g.value}
+                label={tGender(g.value)}
+                selected={gender === g.value}
+                onPress={() => setGender(g.value)}
+              />
+            ))}
+          </View>
 
-        <Txt variant="body" style={styles.section}>
-          {t('pref.languages')}
-        </Txt>
-        <View style={styles.chips}>
-          {LANGUAGES.map((l) => (
-            <Chip
-              key={l}
-              label={tLanguage(l)}
-              selected={languages.includes(l)}
-              onPress={() => setLanguages((cur) => toggle(cur, l))}
-            />
-          ))}
-        </View>
+          <Txt style={styles.label}>{t('pref.languages')}</Txt>
+          <View style={styles.chips}>
+            {LANGUAGES.map((l) => (
+              <Chip
+                key={l}
+                label={tLanguage(l)}
+                selected={languages.includes(l)}
+                onPress={() => setLanguages((cur) => toggle(cur, l))}
+              />
+            ))}
+          </View>
 
-        <Txt variant="body" style={styles.section}>
-          {t('pref.mind')}
-        </Txt>
-        <View style={styles.chips}>
-          {TOPICS.map((topic) => (
-            <Chip
-              key={topic}
-              label={tTopic(topic)}
-              selected={topics.includes(topic)}
-              onPress={() => setTopics((cur) => toggle(cur, topic))}
-            />
-          ))}
-        </View>
+          <Txt style={styles.label}>{t('pref.mind')}</Txt>
+          <View style={styles.chips}>
+            {TOPICS.map((topic) => (
+              <Chip
+                key={topic}
+                label={tTopic(topic)}
+                selected={topics.includes(topic)}
+                onPress={() => setTopics((cur) => toggle(cur, topic))}
+              />
+            ))}
+          </View>
 
-        <Txt variant="body" style={styles.section}>
-          {t('pref.about')}
-        </Txt>
-        <TextField
-          value={about}
-          onChangeText={setAbout}
-          placeholder={t('pref.aboutPlaceholder')}
-          maxLength={600}
-          multiline
-        />
-
-        <Txt variant="body" style={styles.section}>
-          {t('pref.starters')}
-        </Txt>
-        {PROMPT_QUESTIONS.map((q, i) => (
+          <Txt style={styles.label}>{t('pref.about')}</Txt>
           <TextField
-            key={q}
-            label={tPrompt(q, i)}
-            value={answers[q] ?? ''}
-            onChangeText={(text) => setAnswers((cur) => ({ ...cur, [q]: text }))}
-            placeholder={t('pref.answerPlaceholder')}
-            maxLength={280}
+            value={about}
+            onChangeText={setAbout}
+            placeholder={t('pref.aboutPlaceholder')}
+            maxLength={600}
+            multiline
           />
-        ))}
+        </View>
+
+        <Txt variant="heading" style={styles.groupTitle}>{t('pref.starters')}</Txt>
+        <View style={styles.card}>
+          {PROMPT_QUESTIONS.map((q, i) => (
+            <TextField
+              key={q}
+              label={tPrompt(q, i)}
+              value={answers[q] ?? ''}
+              onChangeText={(text) => setAnswers((cur) => ({ ...cur, [q]: text }))}
+              placeholder={t('pref.answerPlaceholder')}
+              maxLength={280}
+            />
+          ))}
+        </View>
 
         <Button label={t('common.save')} onPress={save} loading={saving} style={styles.save} />
 
         <View style={styles.dangerZone}>
-          <Txt variant="muted" style={styles.dangerLabel}>{t('pref.dangerZone')}</Txt>
+          <Txt style={styles.dangerLabel}>{t('pref.dangerZone')}</Txt>
           <Pressable
             style={[styles.deleteBtn, deleting && styles.deleteBtnDisabled]}
             onPress={deleteAccount}
@@ -227,18 +228,51 @@ export default function PreferencesScreen() {
 
 const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   content: { gap: spacing.md, paddingVertical: spacing.lg },
-  section: { fontWeight: '700', marginTop: spacing.md },
+  breadcrumb: {
+    alignSelf: 'flex-start',
+    backgroundColor: t.colors.primarySoft,
+    borderRadius: radius.sm,
+    paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.md,
+  },
+  breadcrumbText: { color: t.colors.primaryDark, fontSize: 13, fontFamily: fonts.bodySemi },
+  title: { marginTop: spacing.sm },
+  lead: { marginBottom: spacing.sm },
+  card: {
+    backgroundColor: t.colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: t.colors.borderSoft,
+    padding: spacing.lg,
+    gap: spacing.md,
+    ...t.elevation.sm,
+  },
+  label: {
+    color: t.colors.textMuted,
+    fontSize: 12,
+    fontFamily: fonts.bodySemi,
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+    marginTop: spacing.xs,
+  },
+  groupTitle: { marginTop: spacing.lg },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   save: { marginTop: spacing.xl },
   dangerZone: { marginTop: spacing.xl, paddingTop: spacing.lg, borderTopWidth: 1, borderTopColor: t.colors.border, gap: spacing.sm },
-  dangerLabel: { fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.8 },
+  dangerLabel: {
+    color: t.colors.textMuted,
+    fontSize: 12,
+    fontFamily: fonts.bodySemi,
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+  },
   deleteBtn: {
     borderWidth: 1,
     borderColor: t.colors.danger,
-    borderRadius: 12,
+    borderRadius: radius.md,
     paddingVertical: spacing.md,
     alignItems: 'center',
   },
   deleteBtnDisabled: { opacity: 0.5 },
-  deleteBtnLabel: { color: t.colors.danger, fontWeight: '700' },
+  deleteBtnLabel: { color: t.colors.danger, fontFamily: fonts.bodySemi },
 });

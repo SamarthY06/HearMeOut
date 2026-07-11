@@ -1,22 +1,44 @@
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { FlatList, Pressable, StyleSheet, View } from "react-native";
+import { Image, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { appAlert } from "@/components/AppAlert";
+import { Avatar } from "@/components/Avatar";
 import { BottomTabs } from "@/components/BottomTabs";
+import { Icon } from "@/components/Icon";
 import { Screen } from "@/components/Screen";
-import { ScheduleSheet } from "@/components/ScheduleSheet";
 import { Txt } from "@/components/Text";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { PERSONAS } from "@/lib/personas";
 import type { Connection } from "@/lib/types";
-import { colors, radius, spacing } from "@/theme";
+import { font, fonts, radius, spacing } from "@/theme";
+import { useTheme, useThemedStyles, type ThemedTokens } from "@/theme/ThemeProvider";
+
+// Compact, language-neutral relative time for the "last talked" metadata line
+// (no i18n keys exist for this, so we keep it to short numeric units).
+function relTime(iso: string): string {
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return "";
+  const diff = Date.now() - then;
+  const min = Math.floor(diff / 60_000);
+  if (min < 1) return "now";
+  if (min < 60) return `${min}m`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h`;
+  const day = Math.floor(hr / 24);
+  if (day < 7) return `${day}d`;
+  const wk = Math.floor(day / 7);
+  if (wk < 5) return `${wk}w`;
+  return `${Math.floor(day / 30)}mo`;
+}
 
 export default function ConnectionsScreen() {
   const router = useRouter();
   const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
+  const { colors } = useTheme();
   const [items, setItems] = useState<Connection[]>([]);
   const [loading, setLoading] = useState(true);
-  const [scheduleWith, setScheduleWith] = useState<Connection | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -31,6 +53,8 @@ export default function ConnectionsScreen() {
     })();
   }, []);
 
+  // Reconnect opens a chat with the pinned listener (unchanged matcher flow:
+  // request a session preferring them, then wait on the search screen).
   const reconnect = async (c: Connection) => {
     try {
       const res = await api.requestSession("chat", {
@@ -49,90 +73,136 @@ export default function ConnectionsScreen() {
   };
 
   return (
-    <Screen>
+    <Screen gradient>
       <View style={styles.header}>
-        <Txt variant="heading">{t("conn.title")}</Txt>
+        <Txt variant="title">{t("conn.title")}</Txt>
         <Txt variant="muted">{t("conn.lead")}</Txt>
       </View>
 
-      <View style={styles.list}>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Past human listeners (the only ones you can go back to). */}
         {loading ? (
           <Txt variant="muted">{t("common.loading")}</Txt>
         ) : items.length === 0 ? (
-          <Txt variant="muted">
-            {t("conn.none")}
-          </Txt>
+          <Txt variant="muted">{t("conn.none")}</Txt>
         ) : (
-          <FlatList
-            data={items}
-            keyExtractor={(i) => i.listener_id}
-            contentContainerStyle={{ gap: spacing.sm }}
-            renderItem={({ item }) => (
-            <View style={styles.card}>
-              <Pressable
-                style={styles.cardMain}
-                onPress={() => reconnect(item)}
-              >
-                <View>
-                  <Txt variant="body" style={styles.alias}>
-                    {item.listener_alias}
-                  </Txt>
-                  <Txt variant="muted">
-                    {item.session_count}{" "}
-                    {item.session_count === 1 ? t("conn.talk") : t("conn.talks")}
-                  </Txt>
-                </View>
-                <Txt variant="muted">{t("conn.reconnect")}</Txt>
-              </Pressable>
-              <Pressable
-                style={styles.laterBtn}
-                onPress={() => setScheduleWith(item)}
-              >
-                <Txt style={styles.laterLabel}>{t("conn.talkLater")}</Txt>
-              </Pressable>
-            </View>
-            )}
-          />
+          <View style={styles.rows}>
+            {items.map((item) => {
+              const rel = relTime(item.last_seen);
+              return (
+                <Pressable
+                  key={item.listener_id}
+                  style={styles.row}
+                  onPress={() => reconnect(item)}
+                >
+                  <Avatar name={item.listener_alias} size={48} />
+                  <View style={styles.rowBody}>
+                    <View style={styles.nameRow}>
+                      <Txt style={styles.name}>{item.listener_alias}</Txt>
+                      <Icon
+                        name="checkmark-circle"
+                        size={15}
+                        color={colors.primary}
+                      />
+                    </View>
+                    <Txt variant="muted" style={styles.meta}>
+                      {item.session_count}{" "}
+                      {item.session_count === 1 ? t("conn.talk") : t("conn.talks")}
+                      {rel ? ` · ${rel}` : ""}
+                    </Txt>
+                  </View>
+                  <View style={styles.actionChip}>
+                    <Txt style={styles.actionLabel}>{t("conn.reconnect")}</Txt>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
         )}
-      </View>
 
-      {scheduleWith && (
-        <ScheduleSheet
-          listenerId={scheduleWith.listener_id}
-          listenerAlias={scheduleWith.listener_alias}
-          onClose={() => setScheduleWith(null)}
-        />
-      )}
+        {/* AI companions: always available, remember past talks, resume anytime. */}
+        <Txt style={styles.sectionLabel}>Your companions</Txt>
+        <View style={styles.rows}>
+          {PERSONAS.map((p) => (
+            <Pressable
+              key={p.id}
+              style={styles.row}
+              onPress={() =>
+                router.push({ pathname: "/(app)/ai-session", params: { persona: p.id } })
+              }
+            >
+              <Image source={p.image} style={styles.companionImg} />
+              <View style={styles.rowBody}>
+                <Txt style={styles.name}>{p.name}</Txt>
+                <Txt variant="muted" style={styles.meta}>
+                  {t("ai.remembers", { name: p.name })}
+                </Txt>
+              </View>
+              <View style={styles.actionChip}>
+                <Txt style={styles.actionLabel}>{t("ai.continueTalking")}</Txt>
+              </View>
+            </Pressable>
+          ))}
+        </View>
+      </ScrollView>
+
       <BottomTabs active="people" />
     </Screen>
   );
 }
 
-const styles = StyleSheet.create({
-  header: { paddingVertical: spacing.lg, gap: spacing.xs },
-  list: { flex: 1 },
-  card: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: "hidden",
-  },
-  cardMain: {
-    flex: 1,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    padding: spacing.md,
-  },
-  laterBtn: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-    borderLeftWidth: 1,
-    borderLeftColor: colors.border,
-  },
-  laterLabel: { color: colors.primary, fontWeight: "700" },
-  alias: { fontWeight: "700" },
-});
+const makeStyles = (t: ThemedTokens) =>
+  StyleSheet.create({
+    header: { paddingTop: spacing.lg, paddingBottom: spacing.md, gap: spacing.xs },
+    scroll: { paddingBottom: spacing.xl },
+    rows: { gap: spacing.sm },
+    row: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: spacing.md,
+      padding: spacing.md,
+      borderRadius: radius.lg,
+      backgroundColor: t.colors.surface,
+      borderWidth: 1,
+      borderColor: t.colors.borderSoft,
+      ...t.elevation.sm,
+    },
+    rowBody: { flex: 1, gap: 2 },
+    nameRow: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+    name: {
+      color: t.colors.text,
+      fontSize: font.body,
+      fontFamily: fonts.bodySemi,
+    },
+    meta: { fontSize: font.small },
+    companionImg: {
+      width: 48,
+      height: 48,
+      borderRadius: radius.md,
+      backgroundColor: t.colors.surfaceAlt,
+    },
+    actionChip: {
+      flexShrink: 0,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: radius.pill,
+      backgroundColor: t.colors.primary,
+    },
+    actionLabel: {
+      color: t.colors.onPrimary,
+      fontSize: font.small,
+      fontFamily: fonts.bodySemi,
+    },
+    sectionLabel: {
+      marginTop: spacing.lg,
+      marginBottom: spacing.sm,
+      color: t.colors.textMuted,
+      fontSize: font.small,
+      fontFamily: fonts.bodySemi,
+      textTransform: "uppercase",
+      letterSpacing: 0.6,
+    },
+  });

@@ -1,8 +1,9 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { appAlert } from '@/components/AppAlert';
-import { BreathingOrb } from '@/components/BreathingOrb';
+import { AudioWaveform } from '@/components/AudioWaveform';
 import { Button } from '@/components/Button';
 import { QuickExit } from '@/components/QuickExit';
 import { Screen } from '@/components/Screen';
@@ -10,38 +11,95 @@ import { Txt } from '@/components/Text';
 import { api, ApiRequestError } from '@/lib/api';
 import { callManager } from '@/lib/call';
 import { useT } from '@/lib/i18n';
-import { PERSONAS, personaCopy, type PersonaId } from '@/lib/personas';
-import { font, radius, spacing } from '@/theme';
-import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
+import { PERSONAS, personaById, personaCopy, type PersonaId } from '@/lib/personas';
+import { font, fonts, radius, spacing } from '@/theme';
+import { useTheme, useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
 const rupees = (paise: number) => `₹${(paise / 100).toFixed(0)}`;
 
-// AI companion session: the seeker "calls" the AI on the same call infra. A
-// persistent banner discloses it's an AI; a live meter shows the running cost
-// and the client ticks the backend each minute (which winds the call down when
-// the wallet can't cover the next minute).
+// Elapsed seconds -> "MM:SS".
+const mmss = (sec: number) =>
+  `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+
+function isPersonaId(v: unknown): v is PersonaId {
+  return v === 'ava' || v === 'arjun';
+}
+
+// AI companion session (Journey 3). A persistent banner discloses it's an AI; a
+// live meter shows the running cost. The client ticks the backend each minute
+// (which winds the call down when the wallet can't cover the next minute). The
+// metered billing flow (aiStart -> per-minute aiTick -> aiStop, idempotent minute
+// indexing) is preserved exactly; this is a restyle to the cream+green mockups.
 export default function AISessionScreen() {
   const router = useRouter();
   const { t, lang } = useT();
+  const { gradients } = useTheme();
   const styles = useThemedStyles(makeStyles);
+  const params = useLocalSearchParams<{ persona?: string }>();
+  // A persona deep-linked from "People" (Resume) shows the memory pre-call card
+  // before starting. Absent -> the chooser.
+  const resumePersona = isPersonaId(params.persona) ? params.persona : null;
+
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [ratePerMin, setRatePerMin] = useState(0);
-  const [minutes, setMinutes] = useState(0);
-  const [spent, setSpent] = useState(0);
+  // Cost so far, accumulated from each tick's charged_paise (source of truth for
+  // the live meter's rupees). Elapsed seconds drives the MM:SS readout.
+  const [spentPaise, setSpentPaise] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [status, setStatus] = useState<'connecting' | 'live' | 'ended'>('connecting');
-  // Chosen companion. Null = show the chooser first (don't auto-start).
-  const [persona, setPersona] = useState<PersonaId | null>(null);
+  const [muted, setMuted] = useState(false);
+  // AI globally off (config disabled or a 503 on start): a calm, safe state.
+  const [aiOff, setAiOff] = useState(false);
+  // The companion whose live session is starting/running. Null = pre-call.
+  const [active, setActive] = useState<PersonaId | null>(null);
   const minuteRef = useRef(0);
 
-  // Start the AI session + join the LiveKit room (the agent is the AI participant).
-  // Waits until the user has chosen a companion.
+  // Know up front whether the companion is available so we can show a calm
+  // "not available" state instead of letting a tap fail. Best-effort: if the
+  // config call itself fails we let aiStart surface the real error.
   useEffect(() => {
-    if (!persona) return;
-    let active = true;
+    let alive = true;
+    api
+      .aiConfig()
+      .then((c) => {
+        if (!alive) return;
+        if (c.rate_paise_per_min) setRatePerMin(c.rate_paise_per_min);
+        if (!c.enabled) setAiOff(true);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Send the paywall the numbers from the 402 (falls back to the known rate /
+  // zero balance) and remember to return here after top-up.
+  const goInsufficient = (personaName: string, err: ApiRequestError) => {
+    router.push({
+      pathname: '/(app)/insufficient-balance',
+      params: {
+        context: 'companion',
+        name: personaName,
+        required_paise: String(err.requiredPaise ?? ratePerMin),
+        balance_paise: String(err.balancePaise ?? 0),
+        return_to: 'ai',
+      },
+    });
+  };
+
+  // Start the AI session + join the LiveKit room (the agent is the AI
+  // participant). Runs once a companion has been chosen (active set).
+  useEffect(() => {
+    if (!active) return;
+    let alive = true;
+    setStatus('connecting');
+    setSpentPaise(0);
+    setElapsedSec(0);
+    minuteRef.current = 0;
     (async () => {
       try {
-        const s = await api.aiStart(persona, lang);
-        if (!active) return;
+        const s = await api.aiStart(active, lang);
+        if (!alive) return;
         setSessionId(s.session_id);
         setRatePerMin(s.rate_paise_per_min);
         const token = await api.callToken(s.session_id);
@@ -49,45 +107,54 @@ export default function AISessionScreen() {
           onConnected: () => setStatus('live'),
           onDisconnected: () => setStatus('ended'),
         });
+        if (!alive) return;
         setStatus('live');
       } catch (e) {
+        if (!alive) return;
         if (e instanceof ApiRequestError && e.code === 'insufficient_balance') {
-          appAlert(t('ai.topUp'), t('ai.topUpBody'), [
-            { text: t('common.ok'), onPress: () => router.replace({ pathname: '/(app)/wallet', params: { returnTo: 'ai' } }) },
-          ]);
+          setActive(null);
+          goInsufficient(personaById(active).name, e);
           return;
         }
         if (e instanceof ApiRequestError && e.code === 'ai_disabled') {
-          appAlert(t('ai.notAvailable'), t('ai.notAvailableBody'), [
-            { text: t('common.ok'), onPress: () => router.back() },
-          ]);
+          setActive(null);
+          setAiOff(true);
           return;
         }
         appAlert(t('ai.couldNotStart'), e instanceof Error ? e.message : t('common.retry'), [
-          { text: t('common.ok'), onPress: () => router.back() },
+          { text: t('common.ok'), onPress: () => setActive(null) },
         ]);
       }
     })();
     return () => {
-      active = false;
+      alive = false;
     };
-  }, [router, persona]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, lang]);
 
-  // Per-minute meter: tick the backend; wind down on insufficient balance.
+  // Elapsed-time ticker (drives the MM:SS meter) while the call is live.
+  useEffect(() => {
+    if (status !== 'live') return;
+    const id = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [status]);
+
+  // Per-minute billing meter: tick the backend, accumulate the charged paise,
+  // and wind the call down when the wallet can't cover the next minute. Minute
+  // indexing stays idempotent via minuteRef.
   useEffect(() => {
     if (status !== 'live' || !sessionId) return;
     const tick = async () => {
       try {
         const r = await api.aiTick(sessionId, minuteRef.current);
-        setMinutes(minuteRef.current + 1);
-        setSpent((minuteRef.current + 1) * ratePerMin);
         minuteRef.current += 1;
-        if (!r.continue) {
-          appAlert(t('ai.lowBalance'), t('ai.lowBalanceBody'));
-        }
+        setSpentPaise((p) => p + r.charged_paise);
+        if (!r.continue) appAlert(t('ai.lowBalance'), t('ai.lowBalanceBody'));
       } catch (e) {
         if (e instanceof ApiRequestError && e.code === 'insufficient_balance') {
-          await end(t('ai.outOfCredit'));
+          const name = personaById(active).name;
+          await stopCall();
+          goInsufficient(name, e);
         }
       }
     };
@@ -96,7 +163,7 @@ export default function AISessionScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, sessionId, ratePerMin]);
 
-  const end = async (msg?: string) => {
+  const stopCall = async () => {
     setStatus('ended');
     try {
       await callManager.stop();
@@ -104,12 +171,77 @@ export default function AISessionScreen() {
     } catch {
       /* best-effort */
     }
-    if (msg) appAlert(t('ai.sessionEnded'), msg);
+  };
+
+  const end = async () => {
+    await stopCall();
     router.replace('/(app)/home');
   };
 
-  // Companion chooser: shown before the session starts.
-  if (!persona) {
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    callManager.setMuted(next).catch(() => {});
+  };
+
+  // --- AI unavailable: a calm, themed safe state (never a redbox). ------------
+  if (aiOff) {
+    return (
+      <Screen gradient>
+        <QuickExit />
+        <View style={styles.stateWrap}>
+          <View style={styles.stateBadge}>
+            <Text style={styles.stateEmoji}>🌙</Text>
+          </View>
+          <Txt variant="title" style={styles.stateTitle}>
+            {t('ai.notAvailable')}
+          </Txt>
+          <Txt variant="muted" style={styles.stateBody}>
+            {t('ai.notAvailableBody')}
+          </Txt>
+          <Button
+            label={t('common.back')}
+            variant="ghost"
+            onPress={() => router.back()}
+            style={styles.stateBtn}
+          />
+        </View>
+      </Screen>
+    );
+  }
+
+  // --- Resume with memory (frame 6): pre-call state when deep-linked from -----
+  // People. The client has no memory quote, so we show the generic resume line
+  // rather than fabricating a recalled sentence.
+  if (!active && resumePersona) {
+    const p = personaById(resumePersona);
+    return (
+      <Screen padded gradient={false}>
+        <LinearGradient colors={gradients.card} style={StyleSheet.absoluteFill} />
+        <QuickExit />
+        <View style={styles.callWrap}>
+          <View style={styles.center}>
+            <View style={styles.portraitRing}>
+              <Image source={p.image} style={styles.portrait} />
+            </View>
+            <Txt variant="title" style={styles.callName}>
+              {t('ai.remembers', { name: p.name })}
+            </Txt>
+            <Txt variant="muted" style={styles.resumeLine}>
+              {t('ai.resumeLine')}
+            </Txt>
+          </View>
+          <View style={styles.callActions}>
+            <Button label={t('ai.continueTalking')} onPress={() => setActive(resumePersona)} />
+            <Button label={t('common.back')} variant="ghost" onPress={() => router.back()} />
+          </View>
+        </View>
+      </Screen>
+    );
+  }
+
+  // --- Companion chooser (frame 3): a card per persona. ----------------------
+  if (!active) {
     return (
       <Screen gradient>
         <QuickExit />
@@ -119,126 +251,237 @@ export default function AISessionScreen() {
         <Txt variant="muted" style={styles.chooseSub}>
           {t('ai.meetLead')}
         </Txt>
-        <ScrollView
-          contentContainerStyle={styles.chooser}
-          showsVerticalScrollIndicator={false}
-        >
+        <ScrollView contentContainerStyle={styles.chooser} showsVerticalScrollIndicator={false}>
           {PERSONAS.map((p) => {
             const c = personaCopy(p, lang);
             return (
-            <Pressable key={p.id} style={styles.pcard} onPress={() => setPersona(p.id)}>
-              <Image source={p.image} style={styles.pimg} />
-              <View style={styles.pinfo}>
-                <View style={styles.pnameRow}>
-                  <Txt variant="heading" style={styles.pname}>
-                    {p.name}
+              <View key={p.id} style={styles.pcard}>
+                <Image source={p.image} style={styles.pimg} />
+                <View style={styles.pinfo}>
+                  <View style={styles.pnameRow}>
+                    <Txt variant="heading" style={styles.pname}>
+                      {p.name}
+                    </Txt>
+                    <Txt variant="muted" style={styles.page}>
+                      {p.age}
+                    </Txt>
+                  </View>
+                  <Txt style={styles.ptag}>{c.tagline}</Txt>
+                  <Txt variant="muted" style={styles.pabout}>
+                    {c.about}
                   </Txt>
-                  <Txt variant="muted" style={styles.page}>
-                    {p.age}
-                  </Txt>
+                  <View style={styles.pmeta}>
+                    <Txt style={styles.pmetaLabel}>{t('ai.bestFor')}</Txt>
+                    <Txt variant="muted" style={styles.pmetaVal}>
+                      {c.bestFor}
+                    </Txt>
+                  </View>
+                  <View style={styles.pmeta}>
+                    <Txt style={styles.pmetaLabel}>{t('ai.feelsLike')}</Txt>
+                    <Txt variant="muted" style={styles.pmetaVal}>
+                      {c.vibe}
+                    </Txt>
+                  </View>
+                  <View style={styles.pricePill}>
+                    <Txt style={styles.pricePillText}>{`🎙️  ${t('ai.voicePerMin')}`}</Txt>
+                  </View>
+                  <Button
+                    label={t('ai.startWith', { name: p.name })}
+                    onPress={() => setActive(p.id)}
+                    style={styles.pcta}
+                  />
                 </View>
-                <Txt style={styles.ptag}>{c.tagline}</Txt>
-                <Txt variant="muted" style={styles.pabout}>
-                  {c.about}
-                </Txt>
-                <View style={styles.pmeta}>
-                  <Txt style={styles.pmetaLabel}>{t('ai.bestFor')}</Txt>
-                  <Txt variant="muted" style={styles.pmetaVal}>
-                    {c.bestFor}
-                  </Txt>
-                </View>
-                <View style={styles.pmeta}>
-                  <Txt style={styles.pmetaLabel}>{t('ai.feelsLike')}</Txt>
-                  <Txt variant="muted" style={styles.pmetaVal}>
-                    {c.vibe}
-                  </Txt>
-                </View>
-                <Button label={t('ai.startWith', { name: p.name })} onPress={() => setPersona(p.id)} style={styles.pcta} />
               </View>
-            </Pressable>
             );
           })}
-          <Button label={t('common.back')} variant="ghost" onPress={() => router.back()} style={styles.pback} />
+          <Button
+            label={t('common.back')}
+            variant="ghost"
+            onPress={() => router.back()}
+            style={styles.pback}
+          />
         </ScrollView>
       </Screen>
     );
   }
 
+  // --- Live voice conversation (frame 5), metered. ----------------------------
+  const p = personaById(active);
   return (
-    <Screen gradient>
+    <Screen padded gradient={false}>
+      <LinearGradient colors={gradients.card} style={StyleSheet.absoluteFill} />
       <QuickExit />
+      {/* Persistent AI disclosure, always visible during the call. */}
       <View style={styles.banner}>
-        <Txt style={styles.bannerText}>{t('ai.disclosure')}</Txt>
+        <Txt style={styles.bannerText}>{t('ai.disclosureBanner')}</Txt>
       </View>
 
-      <View style={styles.center}>
-        <BreathingOrb />
-        <Txt variant="heading" style={styles.title}>
-          {status === 'connecting' ? t('ai.connecting') : status === 'live' ? t('ai.title') : t('ai.ended')}
-        </Txt>
-        <Txt variant="muted" style={styles.sub}>
-          {t('ai.sub')}
-        </Txt>
+      <View style={styles.callWrap}>
+        <View style={styles.center}>
+          <View style={styles.portraitRing}>
+            <Image source={p.image} style={styles.portrait} />
+          </View>
+          <Txt variant="title" style={styles.callName}>
+            {p.name}
+          </Txt>
+          <View style={styles.livePill}>
+            <Txt style={styles.livePillText}>
+              {`${status === 'connecting' ? t('ai.connecting') : t('ai.listening')} · ${t('price.companionPerMin')}`}
+            </Txt>
+          </View>
 
-        <View style={styles.meter}>
-          <Txt variant="muted">{t('ai.time')}</Txt>
-          <Txt style={styles.meterValue}>{t('ai.min', { n: minutes })}</Txt>
-          <Txt variant="muted">{t('ai.spent')}</Txt>
-          <Txt style={styles.meterValue}>{rupees(spent)}</Txt>
-          <Txt variant="muted">{rupees(ratePerMin)}/min</Txt>
+          <View style={styles.wave}>
+            <AudioWaveform active={status === 'live' && !muted} />
+          </View>
+
+          {/* Live cost meter: elapsed MM:SS + rupees so far (charged paise / 100). */}
+          <View style={styles.meter}>
+            <Txt style={styles.meterTime}>{mmss(elapsedSec)}</Txt>
+            <Txt variant="muted" style={styles.meterCost}>
+              {`${rupees(spentPaise)} · ${t('ai.spent')}`}
+            </Txt>
+          </View>
         </View>
-      </View>
 
-      <View style={styles.actions}>
-        <Button label={t('ai.findHuman')} variant="secondary" onPress={() => router.replace('/(app)/home')} />
-        <Button label={t('common.end')} variant="danger" onPress={() => end()} />
+        <View style={styles.controls}>
+          <Pressable
+            onPress={toggleMute}
+            style={[styles.ctrl, muted && styles.ctrlOn]}
+            hitSlop={8}
+          >
+            <Text style={styles.ctrlGlyph}>{muted ? '🔈' : '🔇'}</Text>
+          </Pressable>
+          <Pressable onPress={() => void end()} style={[styles.ctrl, styles.ctrlEnd]} hitSlop={8}>
+            <Text style={styles.ctrlEndGlyph}>✕</Text>
+          </Pressable>
+        </View>
       </View>
     </Screen>
   );
 }
 
-const makeStyles = (t: ThemedTokens) => StyleSheet.create({
-  banner: {
-    backgroundColor: t.colors.primarySoft,
-    borderRadius: radius.md,
-    padding: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  bannerText: { color: t.colors.primary, textAlign: 'center', fontSize: font.small, fontWeight: '700' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
-  title: { marginTop: spacing.lg },
-  sub: { textAlign: 'center' },
-  meter: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    marginTop: spacing.lg,
-  },
-  meterValue: { fontWeight: '800', fontSize: font.body },
-  actions: { gap: spacing.sm, paddingBottom: spacing.lg },
-  chooseTitle: { marginTop: spacing.md },
-  chooseSub: { marginTop: spacing.xs, marginBottom: spacing.md },
-  chooser: { gap: spacing.lg, paddingBottom: spacing.xl },
-  pcard: {
-    backgroundColor: t.colors.surface,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: t.colors.border,
-    overflow: 'hidden',
-    ...t.elevation.md,
-  },
-  pimg: { width: '100%', height: 190, resizeMode: 'cover' },
-  pinfo: { padding: spacing.lg, gap: spacing.xs },
-  pnameRow: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
-  pname: {},
-  page: { fontSize: font.body },
-  ptag: { color: t.colors.primary, fontFamily: 'Inter_600SemiBold', marginTop: -2 },
-  pabout: { lineHeight: 21, marginTop: spacing.xs },
-  pmeta: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
-  pmetaLabel: { color: t.colors.text, fontFamily: 'Inter_600SemiBold', width: 74, fontSize: font.small },
-  pmetaVal: { flex: 1, fontSize: font.small, lineHeight: 18 },
-  pcta: { marginTop: spacing.md },
-  pback: { marginTop: spacing.sm },
-});
+const makeStyles = (t: ThemedTokens) =>
+  StyleSheet.create({
+    // Disclosure banner: warm honey wash (matches the mockup's cream/amber note).
+    banner: {
+      backgroundColor: t.colors.honeySoft,
+      borderRadius: radius.md,
+      paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.md,
+      marginTop: spacing.sm,
+    },
+    bannerText: {
+      color: t.colors.honey,
+      textAlign: 'center',
+      fontSize: font.small,
+      fontFamily: fonts.bodySemi,
+    },
+
+    // Shared call/resume layout.
+    callWrap: { flex: 1, justifyContent: 'space-between', paddingVertical: spacing.lg },
+    center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
+    portraitRing: {
+      padding: 8,
+      borderRadius: 40,
+      backgroundColor: t.colors.primarySoft,
+    },
+    portrait: { width: 132, height: 132, borderRadius: 32, resizeMode: 'cover' },
+    callName: { textAlign: 'center' },
+    resumeLine: { textAlign: 'center', lineHeight: 22, maxWidth: 300 },
+
+    // Pills.
+    livePill: {
+      backgroundColor: t.colors.surface,
+      borderRadius: radius.pill,
+      paddingVertical: spacing.xs + 2,
+      paddingHorizontal: spacing.md,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+    },
+    livePillText: { color: t.colors.text, fontSize: font.small, fontFamily: fonts.bodyMedium },
+    pricePill: {
+      alignSelf: 'flex-start',
+      backgroundColor: t.colors.primarySoft,
+      borderRadius: radius.pill,
+      paddingVertical: spacing.xs + 2,
+      paddingHorizontal: spacing.md,
+      marginTop: spacing.sm,
+    },
+    pricePillText: {
+      color: t.colors.primaryDark,
+      fontSize: font.small,
+      fontFamily: fonts.bodySemi,
+    },
+
+    wave: { marginTop: spacing.xs },
+
+    // Live cost meter.
+    meter: { alignItems: 'center', gap: spacing.xs, marginTop: spacing.sm },
+    meterTime: {
+      color: t.colors.text,
+      fontSize: font.title,
+      fontFamily: fonts.serifSemi,
+      letterSpacing: 1,
+    },
+    meterCost: { fontSize: font.small },
+
+    // Round call controls.
+    controls: { flexDirection: 'row', justifyContent: 'center', gap: spacing.xl },
+    ctrl: {
+      width: 62,
+      height: 62,
+      borderRadius: radius.pill,
+      backgroundColor: t.colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      ...t.elevation.sm,
+    },
+    ctrlOn: { backgroundColor: t.colors.primarySoft },
+    ctrlGlyph: { fontSize: 24 },
+    ctrlEnd: { backgroundColor: t.colors.danger, borderColor: t.colors.danger },
+    ctrlEndGlyph: { fontSize: 24, color: '#FFFFFF', fontWeight: '800' },
+
+    callActions: { gap: spacing.sm, paddingBottom: spacing.sm },
+
+    // Graceful "AI unavailable" state.
+    stateWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
+    stateBadge: {
+      width: 84,
+      height: 84,
+      borderRadius: radius.pill,
+      backgroundColor: t.colors.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stateEmoji: { fontSize: 40 },
+    stateTitle: { textAlign: 'center' },
+    stateBody: { textAlign: 'center', lineHeight: 23, maxWidth: 320 },
+    stateBtn: { marginTop: spacing.sm, alignSelf: 'stretch' },
+
+    // Chooser.
+    chooseTitle: { marginTop: spacing.md },
+    chooseSub: { marginTop: spacing.xs, marginBottom: spacing.md },
+    chooser: { gap: spacing.lg, paddingBottom: spacing.xl },
+    pcard: {
+      backgroundColor: t.colors.surface,
+      borderRadius: radius.xl,
+      borderWidth: 1,
+      borderColor: t.colors.border,
+      overflow: 'hidden',
+      ...t.elevation.md,
+    },
+    pimg: { width: '100%', height: 190, resizeMode: 'cover' },
+    pinfo: { padding: spacing.lg, gap: spacing.xs },
+    pnameRow: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
+    pname: {},
+    page: { fontSize: font.body },
+    ptag: { color: t.colors.primary, fontFamily: fonts.bodySemi, marginTop: -2 },
+    pabout: { lineHeight: 21, marginTop: spacing.xs },
+    pmeta: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
+    pmetaLabel: { color: t.colors.text, fontFamily: fonts.bodySemi, width: 74, fontSize: font.small },
+    pmetaVal: { flex: 1, fontSize: font.small, lineHeight: 18 },
+    pcta: { marginTop: spacing.md },
+    pback: { marginTop: spacing.sm },
+  });

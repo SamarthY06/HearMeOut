@@ -17,8 +17,8 @@ export function Txt({ variant = 'body', style, ...rest }: Props) {
 
 const makeStyles = (t: ThemedTokens) =>
   StyleSheet.create({
-    title: { color: t.colors.text, fontSize: font.title, fontFamily: fonts.display },
-    heading: { color: t.colors.text, fontSize: font.heading, fontFamily: fonts.displayBold },
+    title: { color: t.colors.text, fontSize: font.title, fontFamily: fonts.serifSemi, letterSpacing: -0.3 },
+    heading: { color: t.colors.text, fontSize: font.heading, fontFamily: fonts.serifSemi },
     body: { color: t.colors.text, fontSize: font.body, fontFamily: fonts.body },
     muted: { color: t.colors.textMuted, fontSize: font.body, fontFamily: fonts.body },
   });

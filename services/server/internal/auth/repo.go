@@ -25,6 +25,10 @@ type Account struct {
 	IsListener         bool
 	ListenerVerified   bool
 	VerificationStatus *string // account-level identity status; nil = not submitted
+	// Per-role agreement acceptance (derived from the *_agreement_accepted_at
+	// timestamps being non-null). Tells the client whether to show each agreement.
+	SeekerAgreementAccepted   bool
+	ListenerAgreementAccepted bool
 }
 
 // accountSelect is the shared projection for loading an account with its
@@ -34,7 +38,9 @@ const accountSelect = `
 	       COALESCE(p.alias, ''), p.gender, COALESCE(p.onboarded, false),
 	       (l.account_id IS NOT NULL) AS is_listener,
 	       COALESCE(l.verification_status = 'verified', false) AS listener_verified,
-	       a.verification_status::text
+	       a.verification_status::text,
+	       (a.seeker_agreement_accepted_at IS NOT NULL) AS seeker_agreement_accepted,
+	       (a.listener_agreement_accepted_at IS NOT NULL) AS listener_agreement_accepted
 	  FROM accounts a
 	  LEFT JOIN profiles  p ON p.account_id = a.id
 	  LEFT JOIN listeners l ON l.account_id = a.id`
@@ -103,7 +109,7 @@ func (r *Repo) FindOrCreateByProvider(ctx context.Context, provider, sub, provid
 func (r *Repo) getByProvider(ctx context.Context, provider, sub string) (Account, error) {
 	var a Account
 	err := r.pool.QueryRow(ctx, accountSelect+` WHERE a.auth_provider = $1 AND a.provider_sub = $2`, provider, sub).
-		Scan(&a.ID, &a.Role, &a.Status, &a.Alias, &a.Gender, &a.Onboarded, &a.IsListener, &a.ListenerVerified, &a.VerificationStatus)
+		Scan(&a.ID, &a.Role, &a.Status, &a.Alias, &a.Gender, &a.Onboarded, &a.IsListener, &a.ListenerVerified, &a.VerificationStatus, &a.SeekerAgreementAccepted, &a.ListenerAgreementAccepted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Account{}, ErrAccountNotFound
 	}
@@ -125,6 +131,31 @@ func (r *Repo) SetPhone(ctx context.Context, id uuid.UUID, e164 string) error {
 		return ErrAccountNotFound
 	}
 	return nil
+}
+
+// AcceptAgreement records that the caller accepted the guidelines for a role by
+// stamping the matching *_agreement_accepted_at column with now(). Idempotent:
+// re-accepting simply refreshes the timestamp. role must be "seeker" or
+// "listener" (validated by the caller). Returns the account's refreshed flags.
+func (r *Repo) AcceptAgreement(ctx context.Context, id uuid.UUID, role string) (Account, error) {
+	var col string
+	switch role {
+	case "seeker":
+		col = "seeker_agreement_accepted_at"
+	case "listener":
+		col = "listener_agreement_accepted_at"
+	default:
+		return Account{}, ErrInvalidInput
+	}
+	ct, err := r.pool.Exec(ctx,
+		`UPDATE accounts SET `+col+` = now(), updated_at = now() WHERE id = $1`, id)
+	if err != nil {
+		return Account{}, fmt.Errorf("repo: accept agreement: %w", err)
+	}
+	if ct.RowsAffected() == 0 {
+		return Account{}, ErrAccountNotFound
+	}
+	return r.GetByID(ctx, id)
 }
 
 // MarkWelcomed atomically flips welcomed false->true, returning true only if
@@ -189,7 +220,7 @@ func (r *Repo) SoftDelete(ctx context.Context, id uuid.UUID) error {
 func (r *Repo) GetByID(ctx context.Context, id uuid.UUID) (Account, error) {
 	var a Account
 	err := r.pool.QueryRow(ctx, accountSelect+` WHERE a.id = $1`, id).
-		Scan(&a.ID, &a.Role, &a.Status, &a.Alias, &a.Gender, &a.Onboarded, &a.IsListener, &a.ListenerVerified, &a.VerificationStatus)
+		Scan(&a.ID, &a.Role, &a.Status, &a.Alias, &a.Gender, &a.Onboarded, &a.IsListener, &a.ListenerVerified, &a.VerificationStatus, &a.SeekerAgreementAccepted, &a.ListenerAgreementAccepted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Account{}, ErrAccountNotFound
 	}

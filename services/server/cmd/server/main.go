@@ -193,7 +193,9 @@ func main() {
 		authSvc.SetLoginSeeder(seeder)
 		logger.Info("test-email wallet seeding enabled", "emails", len(cfg.TestEmails), "seed_paise", cfg.TestWalletPaise)
 	}
-	payoutHandler := wallet.NewPayoutHandler(walletRepo, authMW)
+	// Payout endpoints are listener-only: gate register/cadence/withdraw with the
+	// same verified-listener capability that gates going available.
+	payoutHandler := wallet.NewPayoutHandler(walletRepo, authMW, profileRepo)
 	go runWeeklyPayoutWorker(ctx, walletRepo, logger)
 	sessionSvc.SetEscrow(walletRepo, int64(cfg.SessionFeePaise))
 	sessionSvc.SetGhostWindow(time.Duration(cfg.GhostWindowSec) * time.Second)
@@ -386,6 +388,7 @@ func main() {
 		Metrics:         metrics,
 		ShutdownTimeout: cfg.ShutdownTimeout,
 		RateLimiter:     httpserver.NewRateLimiter(rdb.Client, cfg.RateLimitPerMin, cfg.RateLimitAuthPerMin, cfg.TrustProxy),
+		MetricsToken:    cfg.MetricsToken,
 		ReadinessChecks: map[string]httpserver.ReadinessCheck{
 			"postgres": pool.HealthCheck,
 			"redis":    rdb.HealthCheck,

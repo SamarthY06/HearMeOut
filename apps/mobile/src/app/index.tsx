@@ -14,7 +14,11 @@ export default function Index() {
       </View>
     );
   }
-  if (!tokens) return <Redirect href="/(auth)/sign-in" />;
-  if (account && !account.onboarded) return <Redirect href="/(onboard)/wizard" />;
+  if (!tokens) return <Redirect href="/(auth)/welcome" />;
+  if (account && !account.onboarded) return <Redirect href="/(onboard)/path" />;
+  // The seeker agreement is the last onboarding gate; enforce it on restart too.
+  if (account && account.onboarded && !account.seeker_agreement_accepted) {
+    return <Redirect href="/(onboard)/agreement" />;
+  }
   return <Redirect href="/(app)/home" />;
 }

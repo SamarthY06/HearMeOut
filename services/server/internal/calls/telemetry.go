@@ -102,7 +102,13 @@ func (t *Telemetry) Record(ctx context.Context, sessionID, userID uuid.UUID, sta
 	// falsely claim the listener showed up, and a no-show listener cannot forge
 	// the seeker's client report. (ice_state remains client-supplied, so it must
 	// never gate settlement from the listener side.)
-	if t.engage != nil && userID == info.Seeker &&
+	//
+	// It must also only apply to a session that is actually a live voice call:
+	// a chat session (no call) or an already-ended session can never legitimately
+	// prove listener participation, so forged telemetry there is rejected. This
+	// mirrors the call-token issuance guard (mode in {call, ai}, status active).
+	isVoice := info.Mode == "call" || info.Mode == "ai"
+	if t.engage != nil && userID == info.Seeker && isVoice && info.Status == "active" &&
 		(stats.IceState == "connected" || stats.IceState == "completed") {
 		t.engage.MarkEngaged(ctx, sessionID, info.Listener)
 	}

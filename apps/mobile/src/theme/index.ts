@@ -1,12 +1,13 @@
-// "Quietly premium" design tokens — calm, warm, safety-first, with depth + motion.
-// (Calm × Apple, not gamified.) Existing keys are preserved so all screens keep working.
+// Cream + Green design tokens. Calm, warm, safety-first, with depth + motion.
+// Serif display (Newsreader) over a warm cream ground, per the redesign-v3 mockups.
 //
 // PALETTES are swappable. Every screen imports the SAME token names (`colors`,
-// `gradients`, `elevation`), which are derived from the ACTIVE palette below, so
-// changing one value re-themes the whole app. Pick the active palette with the
-// EXPO_PUBLIC_PALETTE env var (values: "cream" | "violet") or the DEFAULT_PALETTE
-// constant. Add a new palette by copying an entry in `palettes` and giving it a
-// name — nothing else in the app needs to change.
+// `gradients`, `elevation`), derived from the ACTIVE palette below, so changing
+// one value re-themes the whole app. The 6 palettes mirror the mockup's theme
+// switcher: Cream·Green (default), White·Violet, Ivory·Rose, Mist·Ocean,
+// Sand·Clay, Linen·Plum. Pick the active one at build time with EXPO_PUBLIC_PALETTE
+// (a palette key) or the DEFAULT_PALETTE constant; users switch at runtime via
+// Appearance (see ThemeProvider). Add a palette by adding a `build({...})` entry.
 
 type Gradient = [string, string];
 
@@ -30,8 +31,7 @@ interface PaletteColors {
   borderSoft: string;
   danger: string;
   success: string;
-  // Label colour on a primary (filled) button. Usually white, but dark for the
-  // yellow theme where white text would be illegible.
+  // Label colour on a primary (filled) button. White works on all 6 primaries.
   onPrimary: string;
 }
 
@@ -43,7 +43,7 @@ interface Palette {
     orbSoft: Gradient;
     primary: Gradient;
     call: Gradient;
-    // Soft feature card (e.g. the wallet balance card): a gentle primary->honey wash.
+    // Soft feature card (e.g. the wallet balance card): a gentle green-soft->sand wash.
     card: Gradient;
   };
   // Shadow tints: soft (for sm/md cards) + deep (for lg surfaces). Kept per-palette
@@ -51,308 +51,94 @@ interface Palette {
   shadow: { soft: string; deep: string };
 }
 
-// CREAM — warm daylight. Our own teal on a warm ivory ground with honey + coral.
-const cream: Palette = {
-  colors: {
-    bg: '#FBF7EF',
-    bgElevated: '#FFFFFF',
-    surface: '#FFFFFF',
-    surfaceAlt: '#F4EFE4',
-    surfaceRaised: '#FFFFFF',
-    overlay: 'rgba(23,58,54,0.30)',
-    primary: '#12A093',
-    primaryDark: '#0C766E',
-    primarySoft: 'rgba(18,160,147,0.12)',
-    accent: '#FF7A5C',
-    accentDark: '#F2685B',
-    honey: '#F4A93C',
-    honeySoft: 'rgba(244,169,60,0.16)',
-    text: '#173A36',
-    textMuted: '#6E7E79',
-    border: '#ECE4D6',
-    borderSoft: 'rgba(23,58,54,0.06)',
-    danger: '#E4573D',
-    success: '#3FA576',
-    onPrimary: '#FFFFFF',
-  },
-  gradients: {
-    bg: ['#FBF7EF', '#F3F8F3'],
-    orb: ['#4FD6C6', '#0C766E'],
-    orbSoft: ['rgba(18,160,147,0.30)', 'rgba(12,118,110,0.04)'],
-    primary: ['#1FB6A8', '#0C766E'],
-    call: ['#FFA061', '#FF7A5C'],
-    card: ['#E4F3ED', '#FCEBC8'],
-  },
-  shadow: { soft: '#0C766E', deep: '#173A36' },
+// The mockup expresses every palette with the SAME token names (cream / cream-2 /
+// sand / green / green-d / green-l / green-soft / clay / line / ink-app / muted-app).
+// `--green` is the "primary accent" token, not literally green (it is violet, rose,
+// ocean, clay or plum in the other palettes). We map that token set onto our
+// PaletteColors + gradients shape once, so each palette is just its raw tokens.
+type CreamGreenTokens = {
+  cream: string; // app ground
+  cream2: string; // card / elevated surface
+  sand: string; // alt surface
+  green: string; // primary accent
+  greenD: string; // primary dark
+  greenL: string; // primary light
+  greenSoft: string; // soft primary tint (chips, soft fills)
+  clay: string; // warm accent (secondary / honey)
+  line: string; // hairline / border
+  ink: string; // text
+  muted: string; // muted text
 };
 
-// VIOLET — crisp white + purple. Pure-white ground, rich violet primary, a warm
-// rose for calls and soft amber for money. Cards separate via soft purple shadows
-// and whisper-lavender lines (so a white card still reads on a white ground).
-const violet: Palette = {
-  colors: {
-    bg: '#FFFFFF',
-    bgElevated: '#FFFFFF',
-    surface: '#FFFFFF',
-    surfaceAlt: '#F4F2FF',
-    surfaceRaised: '#FFFFFF',
-    overlay: 'rgba(46,16,101,0.32)',
-    primary: '#7A5AF8',
-    primaryDark: '#5B3FD1',
-    primarySoft: 'rgba(122,90,248,0.12)',
-    accent: '#FB6F92',
-    accentDark: '#E85C80',
-    honey: '#F5A524',
-    honeySoft: 'rgba(245,165,36,0.16)',
-    text: '#241B3A',
-    textMuted: '#6B6480',
-    border: '#EDE9FB',
-    borderSoft: 'rgba(46,16,101,0.06)',
-    danger: '#E4573D',
-    success: '#3FA576',
-    onPrimary: '#FFFFFF',
-  },
-  gradients: {
-    bg: ['#FFFFFF', '#F6F4FF'],
-    orb: ['#A78BFA', '#5B3FD1'],
-    orbSoft: ['rgba(122,90,248,0.30)', 'rgba(91,63,209,0.04)'],
-    primary: ['#8B6FF9', '#5B3FD1'],
-    call: ['#FF9DB5', '#FB6F92'],
-    card: ['#EFEBFF', '#FDEFD6'],
-  },
-  shadow: { soft: '#5B3FD1', deep: '#241B3A' },
-};
+function hexToRgb(hex: string): [number, number, number] {
+  const h = hex.replace('#', '');
+  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+  const n = parseInt(full, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
 
-// ---- Light "happy" palettes (all white / near-white grounds) --------------
-// User-switchable at runtime from Preferences. Each mirrors the cream/violet
-// shape exactly (colors + gradients + shadow), tinted to its own hue.
+function rgba(hex: string, a: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  return `rgba(${r},${g},${b},${a})`;
+}
 
-// AQUA — bright teal on white, with a warm coral accent.
-const aqua: Palette = {
-  colors: {
-    bg: '#FFFFFF',
-    bgElevated: '#FFFFFF',
-    surface: '#FFFFFF',
-    surfaceAlt: '#EAF6F4',
-    surfaceRaised: '#FFFFFF',
-    overlay: 'rgba(18,58,54,0.30)',
-    primary: '#12A093',
-    primaryDark: '#0C766E',
-    primarySoft: 'rgba(18,160,147,0.12)',
-    accent: '#FF7A5C',
-    accentDark: '#F2685B',
-    honey: '#F4A93C',
-    honeySoft: 'rgba(244,169,60,0.16)',
-    text: '#123A36',
-    textMuted: '#5F736F',
-    border: '#E6EFEC',
-    borderSoft: 'rgba(18,58,54,0.06)',
-    danger: '#E4573D',
-    success: '#3FA576',
-    onPrimary: '#FFFFFF',
-  },
-  gradients: {
-    bg: ['#FFFFFF', '#EFFAF7'],
-    orb: ['#4FD6C6', '#0C766E'],
-    orbSoft: ['rgba(18,160,147,0.30)', 'rgba(12,118,110,0.04)'],
-    primary: ['#1FB6A8', '#0C766E'],
-    call: ['#FFA061', '#FF7A5C'],
-    card: ['#E3F4EF', '#FCEBC8'],
-  },
-  shadow: { soft: '#0C766E', deep: '#123A36' },
-};
+function build(t: CreamGreenTokens): Palette {
+  return {
+    colors: {
+      bg: t.cream,
+      bgElevated: t.cream2,
+      surface: t.cream2,
+      surfaceAlt: t.sand,
+      surfaceRaised: '#FFFFFF',
+      overlay: rgba(t.ink, 0.3),
+      primary: t.green,
+      primaryDark: t.greenD,
+      primarySoft: t.greenSoft,
+      accent: t.clay,
+      accentDark: t.clay,
+      honey: t.clay,
+      honeySoft: rgba(t.clay, 0.16),
+      text: t.ink,
+      textMuted: t.muted,
+      border: t.line,
+      borderSoft: rgba(t.ink, 0.06),
+      danger: '#C0553F',
+      success: t.greenL,
+      onPrimary: '#FFFFFF',
+    },
+    gradients: {
+      bg: [t.cream2, t.cream],
+      orb: [t.greenL, t.greenD],
+      orbSoft: [rgba(t.green, 0.3), rgba(t.greenD, 0.04)],
+      primary: [t.green, t.greenD],
+      call: [t.greenL, t.greenD],
+      card: [t.greenSoft, t.sand],
+    },
+    shadow: { soft: t.greenD, deep: t.ink },
+  };
+}
 
-// LAVENDER — soft violet on white, with a warm rose accent.
-const lavender: Palette = {
-  colors: {
-    bg: '#FFFFFF',
-    bgElevated: '#FFFFFF',
-    surface: '#FFFFFF',
-    surfaceAlt: '#F1EEFF',
-    surfaceRaised: '#FFFFFF',
-    overlay: 'rgba(46,16,101,0.30)',
-    primary: '#7A5AF8',
-    primaryDark: '#5B3FD1',
-    primarySoft: 'rgba(122,90,248,0.12)',
-    accent: '#FB6F92',
-    accentDark: '#E85C80',
-    honey: '#F5A524',
-    honeySoft: 'rgba(245,165,36,0.16)',
-    text: '#241B3A',
-    textMuted: '#6B6480',
-    border: '#ECE7FB',
-    borderSoft: 'rgba(46,16,101,0.06)',
-    danger: '#E4573D',
-    success: '#3FA576',
-    onPrimary: '#FFFFFF',
-  },
-  gradients: {
-    bg: ['#FFFFFF', '#F6F4FF'],
-    orb: ['#A78BFA', '#5B3FD1'],
-    orbSoft: ['rgba(122,90,248,0.30)', 'rgba(91,63,209,0.04)'],
-    primary: ['#8B6FF9', '#5B3FD1'],
-    call: ['#FF9DB5', '#FB6F92'],
-    card: ['#EFEBFF', '#FDEFD6'],
-  },
-  shadow: { soft: '#5B3FD1', deep: '#241B3A' },
-};
-
-// BLUSH — warm pink on white, with a soft coral accent.
-const blush: Palette = {
-  colors: {
-    bg: '#FFFFFF',
-    bgElevated: '#FFFFFF',
-    surface: '#FFFFFF',
-    surfaceAlt: '#FDEDF4',
-    surfaceRaised: '#FFFFFF',
-    overlay: 'rgba(58,27,44,0.30)',
-    primary: '#EC5F9E',
-    primaryDark: '#C43F7E',
-    primarySoft: 'rgba(236,95,158,0.12)',
-    accent: '#FF8A5B',
-    accentDark: '#F2685B',
-    honey: '#F5A524',
-    honeySoft: 'rgba(245,165,36,0.16)',
-    text: '#3A1B2C',
-    textMuted: '#7A6470',
-    border: '#FBE4EE',
-    borderSoft: 'rgba(58,27,44,0.06)',
-    danger: '#E4573D',
-    success: '#3FA576',
-    onPrimary: '#FFFFFF',
-  },
-  gradients: {
-    bg: ['#FFFFFF', '#FFF4F9'],
-    orb: ['#F98CBE', '#C43F7E'],
-    orbSoft: ['rgba(236,95,158,0.30)', 'rgba(196,63,126,0.04)'],
-    primary: ['#F573AB', '#C43F7E'],
-    call: ['#FFB08A', '#FF8A5B'],
-    card: ['#FCE3EF', '#FFF0D6'],
-  },
-  shadow: { soft: '#C43F7E', deep: '#3A1B2C' },
-};
-
-// SKY — friendly blue on white, with a warm coral accent.
-const sky: Palette = {
-  colors: {
-    bg: '#FFFFFF',
-    bgElevated: '#FFFFFF',
-    surface: '#FFFFFF',
-    surfaceAlt: '#E8F1FF',
-    surfaceRaised: '#FFFFFF',
-    overlay: 'rgba(23,35,58,0.30)',
-    primary: '#3B82F6',
-    primaryDark: '#2563EB',
-    primarySoft: 'rgba(59,130,246,0.12)',
-    accent: '#FF8A5B',
-    accentDark: '#F2685B',
-    honey: '#F5A524',
-    honeySoft: 'rgba(245,165,36,0.16)',
-    text: '#17233A',
-    textMuted: '#5F6B80',
-    border: '#E0EAFB',
-    borderSoft: 'rgba(23,35,58,0.06)',
-    danger: '#E4573D',
-    success: '#3FA576',
-    onPrimary: '#FFFFFF',
-  },
-  gradients: {
-    bg: ['#FFFFFF', '#F0F6FF'],
-    orb: ['#7FB0FF', '#2563EB'],
-    orbSoft: ['rgba(59,130,246,0.30)', 'rgba(37,99,235,0.04)'],
-    primary: ['#5B96F7', '#2563EB'],
-    call: ['#FFB08A', '#FF8A5B'],
-    card: ['#E4F0FF', '#FFF0D6'],
-  },
-  shadow: { soft: '#2563EB', deep: '#17233A' },
-};
-
-// MEADOW — fresh green on white, with a warm coral accent.
-const meadow: Palette = {
-  colors: {
-    bg: '#FFFFFF',
-    bgElevated: '#FFFFFF',
-    surface: '#FFFFFF',
-    surfaceAlt: '#E6F6EE',
-    surfaceRaised: '#FFFFFF',
-    overlay: 'rgba(20,52,42,0.30)',
-    primary: '#17A97A',
-    primaryDark: '#0E8A62',
-    primarySoft: 'rgba(23,169,122,0.12)',
-    accent: '#FF8A5B',
-    accentDark: '#F2685B',
-    honey: '#F5A524',
-    honeySoft: 'rgba(245,165,36,0.16)',
-    text: '#14342A',
-    textMuted: '#5C7268',
-    border: '#DFF1E7',
-    borderSoft: 'rgba(20,52,42,0.06)',
-    danger: '#E4573D',
-    success: '#3FA576',
-    onPrimary: '#FFFFFF',
-  },
-  gradients: {
-    bg: ['#FFFFFF', '#F0FBF5'],
-    orb: ['#5FD6A2', '#0E8A62'],
-    orbSoft: ['rgba(23,169,122,0.30)', 'rgba(14,138,98,0.04)'],
-    primary: ['#2FBE8A', '#0E8A62'],
-    call: ['#FFB08A', '#FF8A5B'],
-    card: ['#E1F5EB', '#FFF0D6'],
-  },
-  shadow: { soft: '#0E8A62', deep: '#14342A' },
-};
-
-// SUNSHINE — cheerful yellow on white. White text is illegible on yellow, so
-// the primary-button label (onPrimary) is a deep warm brown instead.
-const sunshine: Palette = {
-  colors: {
-    bg: '#FFFFFF',
-    bgElevated: '#FFFFFF',
-    surface: '#FFFFFF',
-    surfaceAlt: '#FFF6DE',
-    surfaceRaised: '#FFFFFF',
-    overlay: 'rgba(58,46,18,0.30)',
-    primary: '#F5B012',
-    primaryDark: '#D9930A',
-    primarySoft: 'rgba(245,176,18,0.14)',
-    accent: '#FF7A5C',
-    accentDark: '#F2685B',
-    honey: '#F5A524',
-    honeySoft: 'rgba(245,165,36,0.16)',
-    text: '#3A2E12',
-    textMuted: '#7A6E52',
-    border: '#F7EBCB',
-    borderSoft: 'rgba(58,46,18,0.06)',
-    danger: '#E4573D',
-    success: '#3FA576',
-    onPrimary: '#3A2A00',
-  },
-  gradients: {
-    bg: ['#FFFFFF', '#FFFBEE'],
-    orb: ['#FFD766', '#D9930A'],
-    orbSoft: ['rgba(245,176,18,0.30)', 'rgba(217,147,10,0.04)'],
-    primary: ['#FFC53D', '#E39B0C'],
-    call: ['#FFA061', '#FF7A5C'],
-    card: ['#FFF2CE', '#FFE1B0'],
-  },
-  shadow: { soft: '#D9930A', deep: '#3A2E12' },
-};
+// --- The 6 mockup palettes (exact hexes from journeys-src.html THEMES) ----------
+const creamgreen = build({ cream: '#F6F1E6', cream2: '#FCF9F2', sand: '#EFE7D6', green: '#2F7D5B', greenD: '#215B41', greenL: '#4FAE83', greenSoft: '#E4EFE7', clay: '#E0A16A', line: '#E7E0D0', ink: '#22302A', muted: '#6E7C72' });
+const whiteviolet = build({ cream: '#F8F6FF', cream2: '#FFFFFF', sand: '#EFEBFF', green: '#7A5AF8', greenD: '#5B3FD1', greenL: '#9B84FF', greenSoft: '#ECE7FF', clay: '#FB6F92', line: '#E8E3F7', ink: '#241B3A', muted: '#6B6480' });
+const ivoryrose = build({ cream: '#FBF4F1', cream2: '#FFFFFF', sand: '#F7E9E4', green: '#DE6C93', greenD: '#C24773', greenL: '#EE93B0', greenSoft: '#FBE7EE', clay: '#E0A16A', line: '#F1E2DC', ink: '#3A2029', muted: '#7A6068' });
+const mistocean = build({ cream: '#EFF5FA', cream2: '#FFFFFF', sand: '#E3EEF6', green: '#2E7CB8', greenD: '#1E5C8E', greenL: '#5CA0D6', greenSoft: '#E1EEF8', clay: '#E0A16A', line: '#DDE8F0', ink: '#17293A', muted: '#5F6F80' });
+const sandclay = build({ cream: '#F7F0E6', cream2: '#FFFDF8', sand: '#EFE4D2', green: '#C8663E', greenD: '#A64E2C', greenL: '#DD8A64', greenSoft: '#F6E5D8', clay: '#C99A4E', line: '#ECE0CE', ink: '#3A2A1E', muted: '#7A6A58' });
+const linenplum = build({ cream: '#F6F3F7', cream2: '#FFFFFF', sand: '#EDE6F0', green: '#7A4E7E', greenD: '#5E3A62', greenL: '#A074A4', greenSoft: '#F0E7F2', clay: '#E0A16A', line: '#E7DEEA', ink: '#2E2033', muted: '#6E6274' });
 
 export const palettes = {
-  aqua,
-  lavender,
-  blush,
-  sky,
-  meadow,
-  sunshine,
-  cream,
-  violet,
+  creamgreen,
+  whiteviolet,
+  ivoryrose,
+  mistocean,
+  sandclay,
+  linenplum,
 } as const;
 export type PaletteName = keyof typeof palettes;
 
 // The active palette. EXPO_PUBLIC_PALETTE wins (set in eas.json / .env), else the
 // DEFAULT_PALETTE constant. Flip either to re-theme the whole app.
-const DEFAULT_PALETTE: PaletteName = 'aqua';
+const DEFAULT_PALETTE: PaletteName = 'creamgreen';
 const envPalette = process.env.EXPO_PUBLIC_PALETTE as PaletteName | undefined;
 export const activePaletteName: PaletteName =
   envPalette && envPalette in palettes ? envPalette : DEFAULT_PALETTE;
@@ -392,10 +178,17 @@ export const font = {
 } as const;
 
 // Loaded font families (see useFonts in the root layout). RN does NOT synthesize
-// weights for custom fonts, so each weight is its own family. Display = Plus
-// Jakarta Sans (warm, characterful headings); body = Inter (clean, legible).
-// These names must match the keys passed to useFonts.
+// weights for custom fonts, so each weight is its own family. These names must
+// match the keys passed to useFonts.
 export const fonts = {
+  // Serif display (Newsreader): headings, hero lines, screen titles. This is the
+  // cream+green identity (mockup uses Iowan Old Style / Georgia); bundled so iOS
+  // and Android render the same serif.
+  serif: 'Newsreader_500Medium',
+  serifSemi: 'Newsreader_600SemiBold',
+  serifBold: 'Newsreader_700Bold',
+  serifItalic: 'Newsreader_500Medium_Italic',
+  // Sans (Plus Jakarta Sans + Inter): body, buttons, chips, labels, the wordmark.
   display: 'PlusJakartaSans_800ExtraBold',
   displayBold: 'PlusJakartaSans_700Bold',
   displaySemi: 'PlusJakartaSans_600SemiBold',
@@ -405,11 +198,11 @@ export const fonts = {
 } as const;
 
 // Richer type ramp (size + line-height + family) for new/redesigned screens.
-// fontFamily encodes the weight, so we no longer set fontWeight alongside it.
+// Display/title/heading are serif (the mockup look); body/caption stay sans.
 export const typography = {
-  display: { fontSize: 34, lineHeight: 40, fontFamily: fonts.display },
-  title: { fontSize: 28, lineHeight: 34, fontFamily: fonts.display },
-  heading: { fontSize: 22, lineHeight: 28, fontFamily: fonts.displayBold },
+  display: { fontSize: 34, lineHeight: 42, fontFamily: fonts.serifSemi, letterSpacing: -0.4 },
+  title: { fontSize: 28, lineHeight: 36, fontFamily: fonts.serifSemi, letterSpacing: -0.3 },
+  heading: { fontSize: 22, lineHeight: 29, fontFamily: fonts.serifSemi },
   body: { fontSize: 16, lineHeight: 24, fontFamily: fonts.body },
   caption: { fontSize: 13, lineHeight: 18, fontFamily: fonts.bodyMedium },
 } as const;
@@ -418,7 +211,7 @@ export const typography = {
 // palette's own hue (a low-opacity tint reads as gentle depth; a neutral grey
 // looks muddy on a coloured/white ground).
 export const elevation = {
-  sm: { shadowColor: active.shadow.soft, shadowOpacity: 0.10, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 3 },
+  sm: { shadowColor: active.shadow.soft, shadowOpacity: 0.1, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 3 },
   md: { shadowColor: active.shadow.soft, shadowOpacity: 0.14, shadowRadius: 22, shadowOffset: { width: 0, height: 10 }, elevation: 8 },
   lg: { shadowColor: active.shadow.deep, shadowOpacity: 0.18, shadowRadius: 34, shadowOffset: { width: 0, height: 16 }, elevation: 16 },
 } as const;

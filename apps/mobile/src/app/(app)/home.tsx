@@ -19,7 +19,6 @@ import { Screen } from "@/components/Screen";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { TextField } from "@/components/TextField";
 import { Txt } from "@/components/Text";
-import { Icon } from "@/components/Icon";
 import { api, ApiRequestError } from "@/lib/api";
 import { TOPICS } from "@/lib/options";
 import { realtime } from "@/lib/realtime";
@@ -34,10 +33,18 @@ import {
 } from "@/lib/types";
 import { useAuth } from "@/store/auth";
 import { useExitConfirm } from "@/lib/useExitConfirm";
-import { font, radius, spacing } from "@/theme";
+import { font, fonts, radius, spacing } from "@/theme";
 import { useTheme, useThemedStyles, type ThemedTokens } from "@/theme/ThemeProvider";
 
-const HERO = require("../../../assets/art/hero.png");
+const HERO = require("../../../assets/art/cream/hero.png");
+
+// Time-of-day greeting for the Home header (matches the mockup's "Good evening").
+function greetingKey(): string {
+  const h = new Date().getHours();
+  if (h < 12) return "home.goodMorning";
+  if (h < 17) return "home.goodAfternoon";
+  return "home.goodEvening";
+}
 
 // Gender preference options for the seeker intake. "Anyone" is the default so
 // matching stays unbiased; picking a specific option becomes a hard filter.
@@ -131,26 +138,16 @@ function Header() {
   const avatar = useAuth((s) => s.avatar);
   const router = useRouter();
   const { t } = useT();
-  const { colors } = useTheme();
   const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.header}>
       <View>
-        <Txt variant="muted">{t("home.you")}</Txt>
+        <Txt variant="muted">{t(greetingKey())}</Txt>
         <Txt variant="heading">{account?.alias ?? t("common.anonymous")}</Txt>
       </View>
-      <View style={styles.headerRight}>
-        <Pressable
-          hitSlop={10}
-          accessibilityLabel={t("home.notifications")}
-          style={styles.bellBtn}
-        >
-          <Icon name="notifications-outline" size={22} color={colors.text} />
-        </Pressable>
-        <Pressable hitSlop={8} onPress={() => router.push("/(app)/profile")}>
-          <Avatar name={account?.alias ?? t("common.you")} size={44} avatar={avatar} />
-        </Pressable>
-      </View>
+      <Pressable hitSlop={8} onPress={() => router.push("/(app)/profile")}>
+        <Avatar name={account?.alias ?? t("common.you")} size={44} avatar={avatar} />
+      </Pressable>
     </View>
   );
 }
@@ -170,25 +167,23 @@ function SeekerPane() {
           <View style={styles.heroBody}>
             <Txt style={styles.heroTitle}>{t("home.feeling")}</Txt>
             <Txt variant="muted" style={styles.heroLead}>
-              {t("home.lead")}
+              {t("home.findKindListener")}
             </Txt>
-            <Button label={t("home.quickChat")} onPress={() => setIntakeMode("chat")} />
+            <Button label={t("home.talkNow")} onPress={() => setIntakeMode("chat")} />
           </View>
         </View>
 
-        <View style={styles.actionRow}>
+        {/* The AI companion is a first-class path from Home, not only a no-match
+            fallback: reachable directly, always available. */}
+        <View style={styles.companionBlock}>
           <Button
-            label={t("home.quickCall")}
-            variant="secondary"
-            onPress={() => setIntakeMode("call")}
-            style={styles.rowBtn}
-          />
-          <Button
-            label={t("home.browse")}
+            label={`✨  ${t("home.orCompanion")}`}
             variant="ghost"
-            onPress={() => router.replace("/(app)/browse")}
-            style={styles.rowBtn}
+            onPress={() => router.push("/(app)/ai-session")}
           />
+          <Txt variant="muted" style={styles.companionNote}>
+            {t("home.companionAvail")}
+          </Txt>
         </View>
       </View>
 
@@ -242,7 +237,15 @@ function IntakeSheet({
       }
       if (e instanceof ApiRequestError && e.code === "insufficient_balance") {
         onClose();
-        router.push("/(app)/wallet");
+        router.push({
+          pathname: "/(app)/insufficient-balance",
+          params: {
+            context: "call",
+            required_paise: String(e.requiredPaise ?? ""),
+            balance_paise: String(e.balancePaise ?? 0),
+            return_to: "home",
+          },
+        });
         return;
       }
       if (e instanceof ApiRequestError && e.code === "no_listeners") {
@@ -292,6 +295,15 @@ function IntakeSheet({
           contentContainerStyle={styles.sheetContent}
           showsVerticalScrollIndicator={false}
         >
+          {/* Chat-first + pricing: chatting is free, a call is 50 for 30 min and
+              only the listener can start it. */}
+          <View style={styles.priceBox}>
+            <Txt style={styles.priceBoxTitle}>{t("intake.beforeConnect")}</Txt>
+            <Txt variant="muted" style={styles.priceBoxBody}>
+              {t("intake.chatFirstNote")}
+            </Txt>
+          </View>
+
           <Txt variant="heading">{t("intake.who")}</Txt>
           <View style={styles.chips}>
             {GENDER_PREFS.map((g) => (
@@ -381,7 +393,9 @@ const MAX_VIDEO_BYTES = 10 * 1024 * 1024;
 
 function ListenerSetup() {
   const { t } = useT();
+  const router = useRouter();
   const styles = useThemedStyles(makeStyles);
+  const account = useAuth((s) => s.account);
   const refreshAccount = useAuth((s) => s.refreshAccount);
   const [bio, setBio] = useState("");
   const [social, setSocial] = useState("");
@@ -446,6 +460,11 @@ function ListenerSetup() {
       );
       return;
     }
+    // The listener responsibilities must be accepted (per role) before verifying.
+    if (!account?.listener_agreement_accepted) {
+      router.push("/(app)/responsibilities");
+      return;
+    }
     setBusy(true);
     try {
       await api.becomeListener(bio.trim());
@@ -473,36 +492,52 @@ function ListenerSetup() {
 
   return (
     <ScrollView
-      contentContainerStyle={styles.body}
+      contentContainerStyle={styles.setupBody}
       showsVerticalScrollIndicator={false}
     >
       <Txt variant="title">{t("listener.become")}</Txt>
       <Txt variant="muted" style={styles.lead}>
         {t("listener.setupLead")}
       </Txt>
-      <TextField
-        label={t("listener.bio")}
-        value={bio}
-        onChangeText={setBio}
-        placeholder={t("listener.bioPlaceholder")}
-        maxLength={160}
-      />
-      <TextField
-        label={t("listener.social")}
-        value={social}
-        onChangeText={setSocial}
-        placeholder={t("listener.socialPlaceholder")}
-        autoCapitalize="none"
-      />
-      <Button
-        label={
-          video
-            ? t("listener.videoRecorded")
-            : t("listener.recordVideo")
-        }
-        variant={video ? "ghost" : "secondary"}
-        onPress={recordVideo}
-      />
+
+      {/* Calm cream card holding the bio + social handle fields (mockup frame 1). */}
+      <View style={styles.setupCard}>
+        <TextField
+          label={t("listener.bio")}
+          value={bio}
+          onChangeText={setBio}
+          placeholder={t("listener.bioPlaceholder")}
+          maxLength={160}
+        />
+        <TextField
+          label={t("listener.social")}
+          value={social}
+          onChangeText={setSocial}
+          placeholder={t("listener.socialPlaceholder")}
+          autoCapitalize="none"
+        />
+      </View>
+
+      {/* Verify step (mockup frame 3): a dashed camera frame around the liveness
+          record action, tinted green when a clip is captured. */}
+      <View style={styles.verifyCard}>
+        <View style={[styles.cameraFrame, video && styles.cameraFrameOn]}>
+          <View style={styles.cameraRing} />
+          <View style={styles.cameraDot}>
+            <Txt style={styles.cameraGlyph}>{video ? "✓" : "📷"}</Txt>
+          </View>
+        </View>
+        <Button
+          label={
+            video
+              ? t("listener.videoRecorded")
+              : t("listener.recordVideo")
+          }
+          variant={video ? "ghost" : "secondary"}
+          onPress={recordVideo}
+        />
+      </View>
+
       <Button
         label={t("listener.apply")}
         onPress={apply}
@@ -677,25 +712,31 @@ function ListenerAvailable() {
   return (
     <>
       <View style={styles.body}>
-        <Txt variant="title">
-          {online ? t("home.available") : t("home.offline")}
-        </Txt>
-        <Txt variant="muted" style={styles.lead}>
-          {online
-            ? t("listener.availStayNearby")
-            : t("listener.availCalmMoment")}
-        </Txt>
+        {/* Go online (mockup frame 6): a calm centered card with the serif
+            status, a soft lead, and the green online toggle row. */}
+        <View style={styles.availCard}>
+          <Txt variant="heading" style={styles.availTitle}>
+            {online ? t("home.available") : t("home.offline")}
+          </Txt>
+          <Txt variant="muted" style={styles.availLead}>
+            {online
+              ? t("listener.availStayNearby")
+              : t("listener.availCalmMoment")}
+          </Txt>
 
-        <View style={[styles.toggleRow, online && styles.toggleRowOn]}>
-          <Txt variant="body">{online ? t("common.online") : t("common.offline")}</Txt>
-          <Switch
-            testID="online-toggle"
-            value={online}
-            onValueChange={toggle}
-            disabled={busy}
-            trackColor={{ true: colors.primary, false: colors.border }}
-            thumbColor={colors.text}
-          />
+          <View style={[styles.toggleRow, online && styles.toggleRowOn]}>
+            <Txt style={styles.toggleLabel}>
+              {online ? t("common.online") : t("common.offline")}
+            </Txt>
+            <Switch
+              testID="online-toggle"
+              value={online}
+              onValueChange={toggle}
+              disabled={busy}
+              trackColor={{ true: colors.primary, false: colors.border }}
+              thumbColor={colors.surfaceRaised}
+            />
+          </View>
         </View>
       </View>
 
@@ -730,9 +771,14 @@ function OfferCard({
     ? offer.topics.join(", ")
     : t("offer.something");
   return (
-    <View style={styles.overlay}>
-      <View style={styles.sheet}>
-        <Txt variant="heading">{t("listener.someoneWantsTalk")}</Txt>
+    <View style={styles.offerOverlay}>
+      <View style={styles.offerCard}>
+        <View style={styles.offerBadge}>
+          <Txt style={styles.offerBadgeGlyph}>💛</Txt>
+        </View>
+        <Txt variant="heading" style={styles.offerTitle}>
+          {t("listener.someoneWantsTalk")}
+        </Txt>
         <Txt variant="muted" style={styles.offerLine}>
           {t("offer.wants", {
             name: offer.seekerAlias,
@@ -745,9 +791,14 @@ function OfferCard({
             <Txt style={styles.offerNoteText}>&ldquo;{offer.intent}&rdquo;</Txt>
           </View>
         )}
-        <View style={styles.sheetActions}>
-          <Button label={t("listener.accept")} onPress={onAccept} />
-          <Button label={t("listener.pass")} variant="ghost" onPress={onPass} />
+        <View style={styles.offerActions}>
+          <Button label={t("listener.accept")} onPress={onAccept} style={styles.offerBtn} />
+          <Button
+            label={t("listener.pass")}
+            variant="ghost"
+            onPress={onPass}
+            style={styles.offerBtn}
+          />
         </View>
       </View>
     </View>
@@ -783,6 +834,69 @@ const makeStyles = (t: ThemedTokens) =>
     body: { flex: 1, justifyContent: "center", gap: spacing.md },
     lead: { lineHeight: 22 },
     actions: { gap: spacing.md, marginTop: spacing.lg },
+    // ---- Listener apply/verify (mockup frames 1 + 3) ----
+    setupBody: { gap: spacing.md, paddingVertical: spacing.md },
+    setupCard: {
+      backgroundColor: t.colors.surface,
+      borderRadius: radius.xl,
+      borderWidth: 1,
+      borderColor: t.colors.borderSoft,
+      padding: spacing.lg,
+      gap: spacing.md,
+      marginTop: spacing.sm,
+      ...t.elevation.sm,
+    },
+    verifyCard: {
+      backgroundColor: t.colors.surface,
+      borderRadius: radius.xl,
+      borderWidth: 1,
+      borderColor: t.colors.borderSoft,
+      padding: spacing.lg,
+      gap: spacing.md,
+      ...t.elevation.sm,
+    },
+    cameraFrame: {
+      height: 132,
+      borderRadius: radius.lg,
+      backgroundColor: t.colors.primarySoft,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    cameraFrameOn: { backgroundColor: t.colors.primarySoft },
+    cameraRing: {
+      position: "absolute",
+      width: 92,
+      height: 92,
+      borderRadius: radius.pill,
+      borderWidth: 2,
+      borderStyle: "dashed",
+      borderColor: t.colors.primary,
+      opacity: 0.5,
+    },
+    cameraDot: {
+      width: 60,
+      height: 60,
+      borderRadius: radius.pill,
+      backgroundColor: t.colors.surfaceRaised,
+      alignItems: "center",
+      justifyContent: "center",
+      ...t.elevation.sm,
+    },
+    cameraGlyph: { fontSize: 26, color: t.colors.primaryDark },
+    // ---- Listener available (mockup frame 6) ----
+    availCard: {
+      backgroundColor: t.colors.surface,
+      borderRadius: radius.xl,
+      borderWidth: 1,
+      borderColor: t.colors.borderSoft,
+      padding: spacing.lg,
+      gap: spacing.sm,
+      alignItems: "center",
+      ...t.elevation.md,
+    },
+    availTitle: { textAlign: "center" },
+    availLead: { textAlign: "center", lineHeight: 21, marginBottom: spacing.xs },
+    toggleLabel: { fontFamily: fonts.bodySemi, color: t.colors.text },
     // Home hero card (matches the redesign frame): cozy illustration on top, the
     // greeting + primary "Quick chat" CTA inside a white rounded card.
     heroCard: {
@@ -796,25 +910,36 @@ const makeStyles = (t: ThemedTokens) =>
     heroImg: { width: "100%", height: 200, resizeMode: "cover" },
     heroBody: { padding: spacing.lg, gap: spacing.sm },
     heroTitle: {
-      fontSize: 24,
-      lineHeight: 30,
-      fontWeight: "800",
+      fontSize: 26,
+      lineHeight: 32,
       color: t.colors.text,
-      fontFamily: "PlusJakartaSans_800ExtraBold",
+      fontFamily: fonts.serifSemi,
+      letterSpacing: -0.3,
     },
     heroLead: { lineHeight: 21, marginBottom: spacing.xs },
-    actionRow: { flexDirection: "row", gap: spacing.md, marginTop: spacing.md },
-    rowBtn: { flex: 1 },
+    companionBlock: { marginTop: spacing.lg, gap: spacing.xs, alignItems: "center" },
+    companionNote: { textAlign: "center", lineHeight: 20 },
+    priceBox: {
+      backgroundColor: t.colors.primarySoft,
+      borderRadius: radius.md,
+      padding: spacing.md,
+      gap: spacing.xs,
+      marginBottom: spacing.sm,
+    },
+    priceBoxTitle: { color: t.colors.primaryDark, fontFamily: fonts.bodySemi, lineHeight: 20 },
+    priceBoxBody: { lineHeight: 19 },
     toggleRow: {
       flexDirection: "row",
       justifyContent: "space-between",
       alignItems: "center",
-      padding: spacing.md,
+      paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.md,
       borderRadius: radius.md,
-      backgroundColor: t.colors.surface,
+      backgroundColor: t.colors.primarySoft,
       borderWidth: 1,
-      borderColor: t.colors.border,
-      marginTop: spacing.lg,
+      borderColor: t.colors.borderSoft,
+      alignSelf: "stretch",
+      marginTop: spacing.sm,
     },
     toggleRowOn: { borderColor: t.colors.primary },
     footerLinks: {
@@ -857,13 +982,55 @@ const makeStyles = (t: ThemedTokens) =>
     chipOn: { borderColor: t.colors.primary, backgroundColor: t.colors.primaryDark },
     chipText: { color: t.colors.textMuted, fontSize: font.body },
     chipTextOn: { color: t.colors.text, fontWeight: "700" },
-    offerLine: { lineHeight: 22 },
+    // ---- Live offer popup (mockup frame 7): centered dimmed overlay + calm card ----
+    offerOverlay: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      backgroundColor: t.colors.overlay,
+      alignItems: "center",
+      justifyContent: "center",
+      padding: spacing.lg,
+    },
+    offerCard: {
+      width: "100%",
+      backgroundColor: t.colors.surface,
+      borderRadius: radius.xl,
+      borderWidth: 1,
+      borderColor: t.colors.borderSoft,
+      padding: spacing.lg,
+      alignItems: "center",
+      gap: spacing.sm,
+      ...t.elevation.lg,
+    },
+    offerBadge: {
+      width: 56,
+      height: 56,
+      borderRadius: radius.pill,
+      backgroundColor: t.colors.primarySoft,
+      alignItems: "center",
+      justifyContent: "center",
+      marginBottom: spacing.xs,
+    },
+    offerBadgeGlyph: { fontSize: 26 },
+    offerTitle: { textAlign: "center" },
+    offerLine: { lineHeight: 22, textAlign: "center" },
     offerNote: {
+      alignSelf: "stretch",
       padding: spacing.md,
       borderRadius: radius.md,
       backgroundColor: t.colors.bg,
       borderWidth: 1,
       borderColor: t.colors.border,
     },
-    offerNoteText: { color: t.colors.text, fontStyle: "italic" },
+    offerNoteText: { color: t.colors.text, fontStyle: "italic", textAlign: "center" },
+    offerActions: {
+      flexDirection: "row",
+      gap: spacing.sm,
+      alignSelf: "stretch",
+      marginTop: spacing.sm,
+    },
+    offerBtn: { flex: 1 },
   });

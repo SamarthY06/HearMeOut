@@ -6,20 +6,21 @@ import { useT } from "@/lib/i18n";
 import { font, fonts, spacing } from "@/theme";
 import { useTheme, useThemedStyles, type ThemedTokens } from "@/theme/ThemeProvider";
 
-type TabKey = "home" | "discover" | "people";
+type TabKey = "home" | "people";
 type IoniconName = keyof typeof Ionicons.glyphMap;
 
-// The three real destinations of the app. We reuse the existing routes (no
-// expo-router (tabs) group) and navigate with router.replace so tabs never
-// stack on top of each other.
+// The two real destinations of the app: Home and People. There is no Discover /
+// Browse tab, matching is automatic and a seeker cannot pick a specific stranger,
+// so a listener marketplace would contradict the product. We reuse the existing
+// routes (no expo-router (tabs) group) and navigate with router.replace so tabs
+// never stack on top of each other.
 const TABS: {
   key: TabKey;
-  route: "/(app)/home" | "/(app)/browse" | "/(app)/connections";
+  route: "/(app)/home" | "/(app)/connections";
   icon: IoniconName;
   labelKey: string;
 }[] = [
   { key: "home", route: "/(app)/home", icon: "home", labelKey: "tabs.home" },
-  { key: "discover", route: "/(app)/browse", icon: "compass", labelKey: "tabs.discover" },
   { key: "people", route: "/(app)/connections", icon: "people", labelKey: "tabs.people" },
 ];
 

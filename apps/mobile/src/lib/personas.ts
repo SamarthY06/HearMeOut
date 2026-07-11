@@ -33,8 +33,8 @@ export const PERSONAS: Persona[] = [
   {
     id: 'ava',
     name: 'Ava',
-    age: 26,
-    image: require('../../assets/personas/ava.png'),
+    age: 23,
+    image: require('../../assets/art/cream/ava.png'),
     copy: {
       en: {
         tagline: 'Bright, warm, quietly wise',
@@ -55,8 +55,8 @@ export const PERSONAS: Persona[] = [
   {
     id: 'arjun',
     name: 'Arjun',
-    age: 28,
-    image: require('../../assets/personas/arjun.png'),
+    age: 24,
+    image: require('../../assets/art/cream/arjun.png'),
     copy: {
       en: {
         tagline: 'Calm, grounded, easy to trust',

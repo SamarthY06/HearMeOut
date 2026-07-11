@@ -10,14 +10,13 @@ interface Props {
   avatar?: string | null;
 }
 
-// Deterministic warm color per pseudonym so the fallback initial feels personal
-// but reveals nothing identifying.
-const PALETTE = ['#12A093', '#0C766E', '#F4A93C', '#FF7A5C', '#3FA576', '#2FA6A0', '#E4573D'];
-
-function colorFor(name: string): string {
+// Deterministic tint per pseudonym so the fallback initial feels personal but
+// reveals nothing identifying. Drawn from the ACTIVE theme (dark-enough tones so
+// the white initial stays legible), so it recolors with the palette.
+function colorFor(name: string, options: string[]): string {
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
-  return PALETTE[h % PALETTE.length];
+  return options[h % options.length];
 }
 
 /** Circular avatar: a chosen illustrated character / uploaded photo, else a
@@ -34,7 +33,7 @@ export function Avatar({ name, size = 48, avatar }: Props) {
     );
   }
   const initial = (name.trim()[0] ?? '?').toUpperCase();
-  const bg = colorFor(name || '?');
+  const bg = colorFor(name || '?', [colors.primary, colors.primaryDark, colors.success]);
   return (
     <View
       style={[

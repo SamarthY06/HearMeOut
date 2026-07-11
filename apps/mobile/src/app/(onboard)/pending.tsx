@@ -83,30 +83,34 @@ export default function VerificationPending() {
   const rejected = status === 'rejected';
 
   return (
-    <Screen>
+    <Screen gradient>
       <View style={styles.body}>
-        <View style={[styles.badge, rejected ? styles.badgeReject : styles.badgePending]}>
-          <Txt variant="title" style={styles.badgeText}>
-            {rejected ? '!' : '...'}
+        {/* Calm "we're reviewing you" card (mockup frame 4): a soft circular
+            badge, serif status, gentle lead, then Check status + resubmit. */}
+        <View style={styles.card}>
+          <View style={[styles.badge, rejected ? styles.badgeReject : styles.badgePending]}>
+            <Txt style={styles.badgeGlyph}>{rejected ? '↻' : '⏳'}</Txt>
+          </View>
+          <Txt variant="title" style={styles.title}>
+            {rejected ? t('pending.needsTry') : t('pending.verifying')}
           </Txt>
-        </View>
-        <Txt variant="title">{rejected ? t('pending.needsTry') : t('pending.verifying')}</Txt>
-        <Txt variant="muted" style={styles.lead}>
-          {rejected ? t('pending.rejectedLead') : t('pending.verifyingLead')}
-        </Txt>
+          <Txt variant="muted" style={styles.lead}>
+            {rejected ? t('pending.rejectedLead') : t('pending.verifyingLead')}
+          </Txt>
 
-        <View style={styles.actions}>
-          <Button
-            label={checking ? t('pending.checking') : t('pending.checkStatus')}
-            onPress={refresh}
-            loading={checking}
-          />
-          <Button
-            label={rejected ? t('pending.retake') : t('pending.resubmit')}
-            variant="ghost"
-            onPress={resubmit}
-            loading={resubmitting}
-          />
+          <View style={styles.actions}>
+            <Button
+              label={checking ? t('pending.checking') : t('pending.checkStatus')}
+              onPress={refresh}
+              loading={checking}
+            />
+            <Button
+              label={rejected ? t('pending.retake') : t('pending.resubmit')}
+              variant="ghost"
+              onPress={resubmit}
+              loading={resubmitting}
+            />
+          </View>
         </View>
       </View>
 
@@ -134,7 +138,18 @@ export default function VerificationPending() {
 }
 
 const makeStyles = (t: ThemedTokens) => StyleSheet.create({
-  body: { flex: 1, justifyContent: 'center', gap: spacing.md, alignItems: 'center' },
+  body: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  card: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    backgroundColor: t.colors.surface,
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: t.colors.borderSoft,
+    padding: spacing.xl,
+    gap: spacing.sm,
+    ...t.elevation.md,
+  },
   badge: {
     width: 84,
     height: 84,
@@ -143,9 +158,10 @@ const makeStyles = (t: ThemedTokens) => StyleSheet.create({
     justifyContent: 'center',
     marginBottom: spacing.sm,
   },
-  badgePending: { backgroundColor: t.colors.surfaceAlt },
-  badgeReject: { backgroundColor: t.colors.danger },
-  badgeText: { color: t.colors.text },
+  badgePending: { backgroundColor: t.colors.primarySoft },
+  badgeReject: { backgroundColor: t.colors.honeySoft },
+  badgeGlyph: { fontSize: 34, color: t.colors.primaryDark },
+  title: { textAlign: 'center' },
   lead: { lineHeight: 22, textAlign: 'center' },
   actions: { gap: spacing.md, alignSelf: 'stretch', marginTop: spacing.lg },
   footer: { alignItems: 'center', paddingVertical: spacing.md },

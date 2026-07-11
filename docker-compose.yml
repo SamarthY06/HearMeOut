@@ -63,6 +63,10 @@ services:
     environment:
       ENV: dev
       DEV_ENDPOINTS_ENABLED: "true"
+      # Email-only dev login for local QA (mirrors prod's QA backdoor). The mobile
+      # dev build calls POST /v1/auth/dev; these test emails are seeded a wallet.
+      DEV_LOGIN_ENABLED: "true"
+      TEST_EMAILS: "test1@hearmeout.me,test2@hearmeout.me,test3@hearmeout.me,test4@hearmeout.me,test5@hearmeout.me"
       SESSION_FEE_PAISE: "5000"
       # Waitlist gating is off by default; the dedicated waitlist e2e flips it on
       # via the host env (WAITLIST_ENABLED=true docker compose up -d server).

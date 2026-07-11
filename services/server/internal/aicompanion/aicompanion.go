@@ -25,6 +25,17 @@ var (
 	ErrNotActive    = errors.New("aicompanion: session not active")
 )
 
+// InsufficientError enriches ErrInsufficient with the amounts the client needs
+// to render its top-up screen ("you need ₹X, you have ₹Y"). It unwraps to
+// ErrInsufficient so existing errors.Is checks keep working.
+type InsufficientError struct {
+	RequiredPaise int64 // the per-minute rate that couldn't be covered
+	BalancePaise  int64 // the seeker's current wallet balance
+}
+
+func (e *InsufficientError) Error() string { return ErrInsufficient.Error() }
+func (e *InsufficientError) Unwrap() error { return ErrInsufficient }
+
 // Wallet is the metered-billing dependency (implemented by *wallet.Repo).
 type Wallet interface {
 	Balance(ctx context.Context, accountID uuid.UUID) (int64, error)
@@ -85,7 +96,7 @@ func (s *Service) Start(ctx context.Context, seekerID uuid.UUID, persona, langua
 		return uuid.Nil, err
 	}
 	if bal < s.ratePerMin {
-		return uuid.Nil, ErrInsufficient
+		return uuid.Nil, &InsufficientError{RequiredPaise: s.ratePerMin, BalancePaise: bal}
 	}
 	// Persist the chosen companion + language (best-effort; a missing/invalid value
 	// keeps the prior choice). The agent reads them back via the internal context

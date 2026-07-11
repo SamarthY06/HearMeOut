@@ -38,6 +38,7 @@ type Config struct {
 	RateLimitPerMin     int
 	RateLimitAuthPerMin int
 	TrustProxy          bool
+	MetricsToken        string
 	AIEnabled           bool
 	AIRatePaisePerMin   int
 	AIModel             string
@@ -129,6 +130,7 @@ func Load() (*Config, error) {
 		RateLimitPerMin:     getInt("RATE_LIMIT_PER_MIN", 120),
 		RateLimitAuthPerMin: getInt("RATE_LIMIT_AUTH_PER_MIN", 20),
 		TrustProxy:          getEnv("TRUST_PROXY", "false") == "true",
+		MetricsToken:        getEnv("METRICS_TOKEN", ""),
 		AIEnabled:           getEnv("AI_ENABLED", "false") == "true",
 		AIRatePaisePerMin:   getInt("AI_RATE_PAISE_PER_MIN", 1000),
 		AIModel:             getEnv("AI_MODEL", "gpt-realtime-mini"),

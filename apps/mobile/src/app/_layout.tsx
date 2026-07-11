@@ -14,6 +14,12 @@ import {
   PlusJakartaSans_800ExtraBold,
 } from '@expo-google-fonts/plus-jakarta-sans';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold } from '@expo-google-fonts/inter';
+import {
+  Newsreader_500Medium,
+  Newsreader_600SemiBold,
+  Newsreader_700Bold,
+  Newsreader_500Medium_Italic,
+} from '@expo-google-fonts/newsreader';
 import { AppAlertHost } from '@/components/AppAlert';
 import { hydrateLang } from '@/lib/i18n';
 import { useAuth } from '@/store/auth';
@@ -30,6 +36,10 @@ export default function RootLayout() {
     Inter_400Regular,
     Inter_500Medium,
     Inter_600SemiBold,
+    Newsreader_500Medium,
+    Newsreader_600SemiBold,
+    Newsreader_700Bold,
+    Newsreader_500Medium_Italic,
   });
 
   useEffect(() => {

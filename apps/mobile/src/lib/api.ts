@@ -31,11 +31,22 @@ export interface ListenerFilters {
 export class ApiRequestError extends Error {
   code: string;
   status: number;
-  constructor(status: number, code: string, message: string) {
+  // Present on an insufficient_balance (402): the price that could not be covered
+  // and the current wallet balance, so the top-up screen can show "need X, have Y".
+  requiredPaise?: number;
+  balancePaise?: number;
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    extra?: { requiredPaise?: number; balancePaise?: number },
+  ) {
     super(message);
     this.name = 'ApiRequestError';
     this.code = code;
     this.status = status;
+    this.requiredPaise = extra?.requiredPaise;
+    this.balancePaise = extra?.balancePaise;
   }
 }
 
@@ -86,7 +97,10 @@ async function request<T>(path: string, opts: RequestOpts = {}): Promise<T> {
   if (!res.ok) {
     const code = data?.error?.code ?? 'error';
     const message = data?.error?.message ?? `request failed (${res.status})`;
-    throw new ApiRequestError(res.status, code, message);
+    throw new ApiRequestError(res.status, code, message, {
+      requiredPaise: typeof data?.required_paise === 'number' ? data.required_paise : undefined,
+      balancePaise: typeof data?.balance_paise === 'number' ? data.balance_paise : undefined,
+    });
   }
   return data as T;
 }
@@ -201,6 +215,13 @@ export const api = {
     request<Profile>('/v1/me/profile', { method: 'PATCH', body: p }),
   becomeListener: (bio: string) =>
     request<Profile>('/v1/me/listener', { method: 'POST', body: { bio } }),
+  // Record that the user accepted a role's guidelines (seeker agreement at
+  // onboarding, listener responsibilities at verification). Idempotent server-side.
+  acceptAgreement: (role: 'seeker' | 'listener') =>
+    request<{ seeker_agreement_accepted: boolean; listener_agreement_accepted: boolean }>(
+      '/v1/me/agreements',
+      { method: 'POST', body: { role } },
+    ),
 
   // --- verification ---
   getVerification: () => request<{ status: VerificationStatus | '' }>('/v1/me/verification'),
