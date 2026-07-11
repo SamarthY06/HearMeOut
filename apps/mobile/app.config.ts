@@ -25,7 +25,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     package: 'com.hearmeout.app',
     // versionCode is managed locally (eas.json appVersionSource=local). Bump on
     // every Play upload; 6 was the social-auth AAB, so this redesign build is 7.
-    versionCode: 7,
+    versionCode: 8,
     // On EAS builds this resolves to the GOOGLE_SERVICES_JSON file secret (kept out
     // of git); locally it falls back to the on-disk file for dev.
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
@@ -51,7 +51,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     bundleIdentifier: 'me.hearmeout.app',
     // Increment on each iOS upload (TestFlight rejects duplicates). Build 3 was
     // the social-auth upload; this redesign build is 4.
-    buildNumber: '4',
+    buildNumber: '5',
     supportsTablet: false,
     infoPlist: {
       // Uses only standard/exempt encryption (HTTPS); auto-answers App Store
