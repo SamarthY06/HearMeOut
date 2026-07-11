@@ -141,6 +141,15 @@ const en: Dict = {
     "Thanks! Our team verifies listeners to keep people safe. You'll be able to go online once you're approved.",
   "listener.couldNotSubmit": "Could not submit",
   "listener.underReview": "Verification under review",
+  "listener.pendingTitle": "Verification in review",
+  "listener.pendingBody":
+    "We're reviewing your video to keep people safe. You can't go online yet, we'll verify you soon. Recorded the wrong clip? You can send a new one.",
+  "listener.rejectedTitle": "Not approved yet",
+  "listener.rejectedBody":
+    "Your last verification wasn't approved. Record a new video and we'll take another look.",
+  "listener.resubmit": "Record a new video",
+  "listener.resubmitTitle": "Resubmit verification",
+  "listener.resubmitLead": "Record a fresh liveness video and confirm your handle.",
   "listener.verifyToGoOnline": "Verify to go online",
   "listener.couldNotUpdate": "Could not update",
   "listener.availStayNearby": "Stay nearby, we'll send you someone who needs to talk.",
@@ -564,7 +573,7 @@ const en: Dict = {
     "The name you pick is not your real name, and that is on purpose.",
   "guide.seeker3Title": "Understand the costs.",
   "guide.seeker3Body":
-    "Chatting is free. A voice call is 50 rupees for 30 minutes. A companion is 10 rupees a minute.",
+    "You need at least 50 rupees in your wallet to connect with someone. Chatting is free, a voice call is 50 rupees for 30 minutes, and a companion is 10 rupees a minute.",
   "guide.seeker4Title": "No abuse or pressure.",
   "guide.seeker4Body":
     "Harassment, threats, or sexual content end the conversation.",
@@ -616,14 +625,14 @@ const en: Dict = {
   // ---- intake chat-first note ----
   "intake.beforeConnect": "Before we connect you",
   "intake.chatFirstNote":
-    "You start with a chat, and chatting is free. Your listener may move you to a voice call, that is 50 rupees for 30 minutes, and only they can start it.",
+    "You need at least 50 rupees in your wallet to connect with someone. Chatting itself is free, your listener may move you to a voice call, that is 50 rupees for 30 minutes, and only they can start it.",
 
   // ---- insufficient balance / top up ----
   "topup.title": "Add a little to begin",
   "topup.body":
-    "A voice conversation with {name} is 10 rupees a minute, and your balance is {balance}. Top up to start, or wait for a human and just chat, which is always free.",
+    "You need at least 50 rupees in your wallet to reach someone. Chatting is free, a voice call is 50 rupees, and {name} is 10 rupees a minute. Your balance is {balance}.",
   "topup.add": "+{amount}",
-  "topup.waitHuman": "Just wait for a human",
+  "topup.waitHuman": "Maybe later",
 
   // ---- AI companion (redesign) ----
   "ai.noneFree": "No one is free right now",
@@ -631,7 +640,7 @@ const en: Dict = {
     "Everyone is in a conversation. You do not have to wait alone, would a companion help?",
   "ai.talkNow": "Talk to Ava or Arjun now",
   "ai.companionPriceNote":
-    "Companion is 10 rupees a minute, or wait for a human (free chat)",
+    "Companion is 10 rupees a minute. A human chat is free, but you need 50 rupees in your wallet to connect.",
   "ai.voicePerMin": "Voice, 10 rupees a minute",
   "ai.disclosureBanner": "You are talking to an AI companion, not a human.",
   "ai.listening": "listening",
@@ -659,7 +668,7 @@ const en: Dict = {
 
   // ---- wallet (redesign) ----
   "wallet.availableToSpend": "Available balance (to spend)",
-  "wallet.priceLine": "Chat free. Call 50 for 30 min. Companion 10/min",
+  "wallet.priceLine": "50 to connect. Chat free. Call 50 for 30 min. Companion 10/min",
 
   // ---- appearance + language screens ----
   "appearance.lead": "Choose the two colours that feel like you.",
@@ -813,6 +822,15 @@ const hi: Dict = {
     "धन्यवाद! हमारी टीम लोगों को सुरक्षित रखने के लिए श्रोताओं को सत्यापित करती है। मंज़ूरी मिलते ही आप ऑनलाइन आ सकेंगे।",
   "listener.couldNotSubmit": "भेजा नहीं जा सका",
   "listener.underReview": "सत्यापन समीक्षा में है",
+  "listener.pendingTitle": "सत्यापन समीक्षा में",
+  "listener.pendingBody":
+    "लोगों को सुरक्षित रखने के लिए हम आपका वीडियो देख रहे हैं। आप अभी ऑनलाइन नहीं जा सकते, हम आपको जल्द सत्यापित करेंगे। गलत क्लिप भेज दी? आप नई भेज सकते हैं।",
+  "listener.rejectedTitle": "अभी स्वीकृत नहीं",
+  "listener.rejectedBody":
+    "आपका पिछला सत्यापन स्वीकृत नहीं हुआ। एक नया वीडियो रिकॉर्ड करें और हम फिर से देखेंगे।",
+  "listener.resubmit": "नया वीडियो रिकॉर्ड करें",
+  "listener.resubmitTitle": "सत्यापन फिर से भेजें",
+  "listener.resubmitLead": "एक नया लाइवनेस वीडियो रिकॉर्ड करें और अपना हैंडल पुष्टि करें।",
   "listener.verifyToGoOnline": "ऑनलाइन जाने के लिए सत्यापित करें",
   "listener.couldNotUpdate": "अपडेट नहीं हो सका",
   "listener.availStayNearby": "पास ही रहें, हम आपके पास किसी को भेजेंगे जिसे बात करनी है।",
@@ -1235,7 +1253,7 @@ const hi: Dict = {
     "आप जो नाम चुनते हैं वह आपका असली नाम नहीं है, और यह जानबूझकर है।",
   "guide.seeker3Title": "खर्च समझें।",
   "guide.seeker3Body":
-    "चैट करना मुफ़्त है। एक वॉइस कॉल 30 मिनट के लिए 50 रुपये है। एक साथी 10 रुपये प्रति मिनट है।",
+    "किसी से जुड़ने के लिए आपके वॉलेट में कम से कम 50 रुपये होने चाहिए। चैट मुफ़्त है, एक वॉइस कॉल 30 मिनट के लिए 50 रुपये है, और एक साथी 10 रुपये प्रति मिनट है।",
   "guide.seeker4Title": "कोई दुर्व्यवहार या दबाव नहीं।",
   "guide.seeker4Body":
     "उत्पीड़न, धमकी या यौन सामग्री बातचीत समाप्त कर देती है।",
@@ -1287,14 +1305,14 @@ const hi: Dict = {
   // ---- intake chat-first note ----
   "intake.beforeConnect": "आपको जोड़ने से पहले",
   "intake.chatFirstNote":
-    "आप एक चैट से शुरू करते हैं, और चैट करना मुफ़्त है। आपका श्रोता आपको वॉइस कॉल पर ले जा सकता है, जो 30 मिनट के लिए 50 रुपये है, और इसे केवल वही शुरू कर सकते हैं।",
+    "किसी से जुड़ने के लिए आपके वॉलेट में कम से कम 50 रुपये होने चाहिए। चैट करना खुद मुफ़्त है, आपका श्रोता आपको वॉइस कॉल पर ले जा सकता है, जो 30 मिनट के लिए 50 रुपये है, और इसे केवल वही शुरू कर सकते हैं।",
 
   // ---- insufficient balance / top up ----
   "topup.title": "शुरू करने के लिए थोड़ा जोड़ें",
   "topup.body":
-    "{name} के साथ एक वॉइस बातचीत 10 रुपये प्रति मिनट है, और आपका बैलेंस {balance} है। शुरू करने के लिए टॉप अप करें, या किसी इंसान का इंतज़ार करें और बस चैट करें, जो हमेशा मुफ़्त है।",
+    "किसी तक पहुँचने के लिए आपके वॉलेट में कम से कम 50 रुपये होने चाहिए। चैट मुफ़्त है, वॉइस कॉल 50 रुपये है, और {name} 10 रुपये प्रति मिनट है। आपका बैलेंस {balance} है।",
   "topup.add": "+{amount}",
-  "topup.waitHuman": "बस किसी इंसान का इंतज़ार करें",
+  "topup.waitHuman": "शायद बाद में",
 
   // ---- AI companion (redesign) ----
   "ai.noneFree": "अभी कोई उपलब्ध नहीं है",
@@ -1302,7 +1320,7 @@ const hi: Dict = {
     "सभी किसी बातचीत में हैं। आपको अकेले इंतज़ार नहीं करना है, क्या एक साथी मदद करेगा?",
   "ai.talkNow": "अभी Ava या Arjun से बात करें",
   "ai.companionPriceNote":
-    "साथी 10 रुपये प्रति मिनट है, या किसी इंसान का इंतज़ार करें (मुफ़्त चैट)",
+    "साथी 10 रुपये प्रति मिनट है। किसी इंसान से चैट मुफ़्त है, पर जुड़ने के लिए वॉलेट में 50 रुपये चाहिए।",
   "ai.voicePerMin": "वॉइस, 10 रुपये प्रति मिनट",
   "ai.disclosureBanner": "आप एक AI साथी से बात कर रहे हैं, किसी इंसान से नहीं।",
   "ai.listening": "सुन रहे हैं",
@@ -1330,7 +1348,7 @@ const hi: Dict = {
 
   // ---- wallet (redesign) ----
   "wallet.availableToSpend": "उपलब्ध बैलेंस (खर्च के लिए)",
-  "wallet.priceLine": "चैट मुफ़्त। कॉल 50 में 30 मिनट। साथी 10/मिनट",
+  "wallet.priceLine": "जुड़ने के लिए 50। चैट मुफ़्त। कॉल 50 में 30 मिनट। साथी 10/मिनट",
 
   // ---- appearance + language screens ----
   "appearance.lead": "वे दो रंग चुनें जो आपको अपने लगें।",

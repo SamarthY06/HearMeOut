@@ -231,7 +231,7 @@ func main() {
 
 	// AI companion: speech-to-speech fallback (metered per-minute from the wallet).
 	// The LiveKit agent (services/agent) joins the room as the AI participant.
-	aiSvc := aicompanion.NewService(walletRepo, sessionRepo, cfg.AIEnabled, int64(cfg.AIRatePaisePerMin))
+	aiSvc := aicompanion.NewService(walletRepo, sessionRepo, cfg.AIEnabled, int64(cfg.AIRatePaisePerMin), int64(cfg.AIMinStartPaise))
 	aiMemory := aicompanion.NewMemoryRepo(pool.Pool)
 	aiSvc.SetMemory(aiMemory)
 	aiHandler := aicompanion.NewHandler(aiSvc, authMW)

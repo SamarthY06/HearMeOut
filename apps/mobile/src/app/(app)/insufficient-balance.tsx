@@ -13,10 +13,11 @@ import { useT } from '@/lib/i18n';
 import { radius, spacing } from '@/theme';
 import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
-// The paywall shown before a paid action (an AI companion minute or a call) when
-// the wallet can't cover it, wired to the backend's 402 pre-check. Journey 3,
-// frame 4. Top up and we return to where the user was headed. Chatting with a
-// human is always free, so "Just wait for a human" is the calm way out.
+// The paywall shown before reaching anyone (a human session or an AI minute)
+// when the wallet is under the 50-rupee minimum, wired to the backend's 402
+// pre-check. Journey 3, frame 4. A seeker needs >= 50 rupees to connect with
+// ANYONE (chat is free once connected, but the minimum still applies), so there
+// is no free "just wait" path any more; the ghost button is a plain "maybe later".
 const AMOUNTS = [5000, 10000, 20000]; // paise -> +50 / +100 / +200
 
 export default function InsufficientBalance() {

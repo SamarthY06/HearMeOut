@@ -29,7 +29,7 @@ var (
 // to render its top-up screen ("you need ₹X, you have ₹Y"). It unwraps to
 // ErrInsufficient so existing errors.Is checks keep working.
 type InsufficientError struct {
-	RequiredPaise int64 // the per-minute rate that couldn't be covered
+	RequiredPaise int64 // the amount that couldn't be covered (start floor or per-minute rate)
 	BalancePaise  int64 // the seeker's current wallet balance
 }
 
@@ -67,12 +67,18 @@ type Service struct {
 	sessions   Sessions
 	enabled    bool
 	ratePerMin int64 // paise charged per minute (price, includes margin)
+	minStart   int64 // wallet floor (paise) required to START a session
 	memory     *MemoryRepo
 }
 
-// NewService wires the AI companion service.
-func NewService(w Wallet, s Sessions, enabled bool, ratePaisePerMin int64) *Service {
-	return &Service{wallet: w, sessions: s, enabled: enabled, ratePerMin: ratePaisePerMin}
+// NewService wires the AI companion service. minStartPaise is the wallet floor a
+// seeker must clear to begin a session (>= the per-minute rate); a value <= 0
+// falls back to one minute of balance.
+func NewService(w Wallet, s Sessions, enabled bool, ratePaisePerMin, minStartPaise int64) *Service {
+	if minStartPaise < ratePaisePerMin {
+		minStartPaise = ratePaisePerMin
+	}
+	return &Service{wallet: w, sessions: s, enabled: enabled, ratePerMin: ratePaisePerMin, minStart: minStartPaise}
 }
 
 // SetMemory attaches the memory/persona store (persona persistence on Start).
@@ -84,8 +90,9 @@ func (s *Service) Enabled() bool { return s.enabled && s.ratePerMin > 0 }
 // RatePerMin exposes the per-minute price (for the client's cost meter).
 func (s *Service) RatePerMin() int64 { return s.ratePerMin }
 
-// Start opens an AI session for a seeker. It requires at least one minute of
-// balance up front (so we never start a call the user can't afford a moment of).
+// Start opens an AI session for a seeker. It requires the seeker to clear the
+// start floor (minStart) up front, so we never start a session for a wallet that
+// can't sustain a meaningful call.
 // Crisis routing is the caller's responsibility — never call Start for a crisis.
 func (s *Service) Start(ctx context.Context, seekerID uuid.UUID, persona, language string) (uuid.UUID, error) {
 	if !s.Enabled() {
@@ -95,8 +102,8 @@ func (s *Service) Start(ctx context.Context, seekerID uuid.UUID, persona, langua
 	if err != nil {
 		return uuid.Nil, err
 	}
-	if bal < s.ratePerMin {
-		return uuid.Nil, &InsufficientError{RequiredPaise: s.ratePerMin, BalancePaise: bal}
+	if bal < s.minStart {
+		return uuid.Nil, &InsufficientError{RequiredPaise: s.minStart, BalancePaise: bal}
 	}
 	// Persist the chosen companion + language (best-effort; a missing/invalid value
 	// keeps the prior choice). The agent reads them back via the internal context

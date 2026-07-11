@@ -1,7 +1,6 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { BackHandler, Image, Platform, Pressable, StyleSheet, View } from 'react-native';
-import * as ImagePicker from 'expo-image-picker';
 import { appAlert } from '@/components/AppAlert';
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Button';
@@ -41,25 +40,6 @@ export default function OnboardWizard() {
   const refreshAccount = useAuth((s) => s.refreshAccount);
   const avatar = useAuth((s) => s.avatar);
   const setAvatar = useAuth((s) => s.setAvatar);
-
-  const uploadAvatar = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      appAlert(t('ob.photosNeeded'), t('ob.photosNeededBody'));
-      return;
-    }
-    try {
-      const res = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.7,
-      });
-      if (!res.canceled && res.assets[0]) setAvatar(res.assets[0].uri);
-    } catch {
-      /* picker failed to open: keep the wizard stable, user can retry */
-    }
-  };
 
   const [step, setStep] = useState(0);
   const [name, setName] = useState(account?.alias ?? '');
@@ -188,12 +168,6 @@ export default function OnboardWizard() {
                   <Image source={a.image} style={styles.avatarCellImg} />
                 </Pressable>
               ))}
-              <Pressable onPress={uploadAvatar} style={[styles.avatarCell, styles.avatarUpload]}>
-                <Txt style={styles.avatarUploadPlus}>＋</Txt>
-                <Txt variant="muted" style={styles.avatarUploadTxt}>
-                  {t('common.upload')}
-                </Txt>
-              </Pressable>
             </View>
             <TextField label={t('ob.displayName')} value={name} onChangeText={setName} maxLength={40} />
           </View>
@@ -343,13 +317,6 @@ const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   },
   avatarCellSel: { borderColor: t.colors.primary },
   avatarCellImg: { width: '100%', height: '100%' },
-  avatarUpload: {
-    backgroundColor: t.colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarUploadPlus: { color: t.colors.primary, fontSize: 22, fontWeight: '800', lineHeight: 24 },
-  avatarUploadTxt: { fontSize: 10 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   themeGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: spacing.md },
   themeCell: { width: '48%' },

@@ -41,6 +41,7 @@ type Config struct {
 	MetricsToken        string
 	AIEnabled           bool
 	AIRatePaisePerMin   int
+	AIMinStartPaise     int // wallet floor required to START an AI session (Rs 50 default)
 	AIModel             string
 	AgentInternalToken  string // shared bearer for the AI agent's context/memory calls
 	WaitlistEnabled     bool
@@ -137,6 +138,7 @@ func Load() (*Config, error) {
 		MetricsToken:        getEnv("METRICS_TOKEN", ""),
 		AIEnabled:           getEnv("AI_ENABLED", "false") == "true",
 		AIRatePaisePerMin:   getInt("AI_RATE_PAISE_PER_MIN", 1000),
+		AIMinStartPaise:     getInt("AI_MIN_START_PAISE", 5000),
 		AIModel:             getEnv("AI_MODEL", "gpt-realtime-mini"),
 		AgentInternalToken:  getEnv("AGENT_INTERNAL_TOKEN", ""),
 		WaitlistEnabled:     getEnv("WAITLIST_ENABLED", "false") == "true",

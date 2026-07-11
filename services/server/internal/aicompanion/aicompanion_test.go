@@ -48,23 +48,55 @@ func (f *fakeSessions) AISessionOwner(_ context.Context, _ uuid.UUID) (uuid.UUID
 	return f.owner, nil
 }
 
-func TestStart_RequiresOneMinuteBalance(t *testing.T) {
+func TestStart_RequiresStartFloor(t *testing.T) {
 	ctx := context.Background()
 	seeker := uuid.New()
-	// Rate 1500 paise/min; balance 1000 < rate -> can't start.
-	svc := NewService(newWallet(1000), &fakeSessions{}, true, 1500)
+	// Start floor == rate 1500; balance 1000 < floor -> can't start.
+	svc := NewService(newWallet(1000), &fakeSessions{}, true, 1500, 1500)
 	if _, err := svc.Start(ctx, seeker, "", ""); !errors.Is(err, ErrInsufficient) {
-		t.Errorf("start with < 1 min balance = %v, want ErrInsufficient", err)
+		t.Errorf("start below floor = %v, want ErrInsufficient", err)
 	}
-	// Exactly one minute -> starts.
-	svc2 := NewService(newWallet(1500), &fakeSessions{}, true, 1500)
+	// Exactly the floor -> starts.
+	svc2 := NewService(newWallet(1500), &fakeSessions{}, true, 1500, 1500)
 	if _, err := svc2.Start(ctx, seeker, "", ""); err != nil {
-		t.Errorf("start with 1 min balance: %v", err)
+		t.Errorf("start at floor: %v", err)
+	}
+}
+
+// The Rs 50 start floor (5000) is independent of the Rs 10/min rate (1000): a
+// balance that covers several minutes but not the floor cannot start.
+func TestStart_FloorAboveRate(t *testing.T) {
+	ctx := context.Background()
+	seeker := uuid.New()
+	// (d) rate 1000, floor 5000. Balances in [1000, 4999] used to start; now rejected.
+	for _, bal := range []int64{1000, 4999} {
+		svc := NewService(newWallet(bal), &fakeSessions{}, true, 1000, 5000)
+		_, err := svc.Start(ctx, seeker, "", "")
+		var insuff *InsufficientError
+		if !errors.As(err, &insuff) {
+			t.Fatalf("start with bal %d = %v, want InsufficientError", bal, err)
+		}
+		if insuff.RequiredPaise != 5000 || insuff.BalancePaise != bal {
+			t.Errorf("bal %d: required=%d balance=%d, want required 5000 balance %d",
+				bal, insuff.RequiredPaise, insuff.BalancePaise, bal)
+		}
+	}
+	// (e) balance >= floor -> starts, and still charges the 1000/min rate.
+	w := newWallet(5000)
+	sess := &fakeSessions{}
+	svc := NewService(w, sess, true, 1000, 5000)
+	sid, err := svc.Start(ctx, seeker, "", "")
+	if err != nil {
+		t.Fatalf("start at floor 5000: %v", err)
+	}
+	r0, err := svc.Tick(ctx, seeker, sid, 0)
+	if err != nil || r0.ChargedPaise != 1000 || r0.BalancePaise != 4000 {
+		t.Fatalf("tick0 = %+v err=%v, want charged 1000 bal 4000", r0, err)
 	}
 }
 
 func TestStart_Disabled(t *testing.T) {
-	svc := NewService(newWallet(100000), &fakeSessions{}, false, 1500)
+	svc := NewService(newWallet(100000), &fakeSessions{}, false, 1500, 5000)
 	if _, err := svc.Start(context.Background(), uuid.New(), "", ""); err != ErrDisabled {
 		t.Errorf("disabled start = %v, want ErrDisabled", err)
 	}
@@ -75,7 +107,7 @@ func TestTick_MetersAndWindsDown(t *testing.T) {
 	seeker := uuid.New()
 	w := newWallet(3500) // enough for 2 full minutes, partial 3rd
 	sess := &fakeSessions{}
-	svc := NewService(w, sess, true, 1500)
+	svc := NewService(w, sess, true, 1500, 1500)
 
 	sid, err := svc.Start(ctx, seeker, "", "")
 	if err != nil {

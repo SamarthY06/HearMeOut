@@ -385,14 +385,48 @@ function Chip({
 
 function ListenerPane() {
   const account = useAuth((s) => s.account);
+  // Not applied yet -> the become-a-listener setup.
   if (!account?.is_listener) return <ListenerSetup />;
-  return <ListenerAvailable />;
+  // Applied: only a VERIFIED listener ever sees the go-online UI. Anyone still
+  // pending review or rejected gets a status screen (with a resubmit path) and
+  // never the availability toggle, so they aren't misled into thinking they can
+  // go live before we've actually verified them.
+  if (account.verification_status === "verified") return <ListenerAvailable />;
+  return <ListenerReview rejected={account.verification_status === "rejected"} />;
+}
+
+// Shown to an applied-but-not-yet-verified listener: a calm status card (in
+// review, or not approved) plus a resubmit path. The go-online toggle stays
+// hidden until verification actually passes.
+function ListenerReview({ rejected }: { rejected: boolean }) {
+  const { t } = useT();
+  const styles = useThemedStyles(makeStyles);
+  const [resubmitting, setResubmitting] = useState(false);
+  if (resubmitting) return <ListenerSetup resubmit />;
+  return (
+    <View style={styles.body}>
+      <View style={styles.availCard}>
+        <Txt variant="heading" style={styles.availTitle}>
+          {rejected ? t("listener.rejectedTitle") : t("listener.pendingTitle")}
+        </Txt>
+        <Txt variant="muted" style={styles.availLead}>
+          {rejected ? t("listener.rejectedBody") : t("listener.pendingBody")}
+        </Txt>
+        <Button
+          label={t("listener.resubmit")}
+          variant={rejected ? "primary" : "secondary"}
+          onPress={() => setResubmitting(true)}
+          style={styles.actions}
+        />
+      </View>
+    </View>
+  );
 }
 
 // Max liveness video size accepted client-side (server caps at 12MB too).
 const MAX_VIDEO_BYTES = 10 * 1024 * 1024;
 
-function ListenerSetup() {
+function ListenerSetup({ resubmit = false }: { resubmit?: boolean }) {
   const { t } = useT();
   const router = useRouter();
   const styles = useThemedStyles(makeStyles);
@@ -468,7 +502,9 @@ function ListenerSetup() {
     }
     setBusy(true);
     try {
-      await api.becomeListener(bio.trim());
+      // On a resubmit the listener row + bio already exist; only send a fresh
+      // liveness video (avoids overwriting the saved bio with an empty field).
+      if (!resubmit) await api.becomeListener(bio.trim());
       const { status } = await api.submitLiveness(
         video.uri,
         video.mime,
@@ -496,20 +532,23 @@ function ListenerSetup() {
       contentContainerStyle={styles.setupBody}
       showsVerticalScrollIndicator={false}
     >
-      <Txt variant="title">{t("listener.become")}</Txt>
+      <Txt variant="title">{resubmit ? t("listener.resubmitTitle") : t("listener.become")}</Txt>
       <Txt variant="muted" style={styles.lead}>
-        {t("listener.setupLead")}
+        {resubmit ? t("listener.resubmitLead") : t("listener.setupLead")}
       </Txt>
 
-      {/* Calm cream card holding the bio + social handle fields (mockup frame 1). */}
+      {/* Calm cream card holding the bio + social handle fields (mockup frame 1).
+          On a resubmit the bio is already saved, so only the handle is shown. */}
       <View style={styles.setupCard}>
-        <TextField
-          label={t("listener.bio")}
-          value={bio}
-          onChangeText={setBio}
-          placeholder={t("listener.bioPlaceholder")}
-          maxLength={160}
-        />
+        {!resubmit && (
+          <TextField
+            label={t("listener.bio")}
+            value={bio}
+            onChangeText={setBio}
+            placeholder={t("listener.bioPlaceholder")}
+            maxLength={160}
+          />
+        )}
         <TextField
           label={t("listener.social")}
           value={social}
@@ -742,15 +781,8 @@ function ListenerAvailable() {
         </View>
       </View>
 
-      <View style={styles.footerLinks}>
-        <Pressable onPress={() => router.push("/(app)/earnings")}>
-          <Txt variant="muted">{t("home.earnings")}</Txt>
-        </Pressable>
-        <Pressable onPress={() => router.push("/(app)/preferences")}>
-          <Txt variant="muted">{t("home.preferences")}</Txt>
-        </Pressable>
-      </View>
-
+      {/* Earnings + preferences now live only in the Profile hub (top-right),
+          so we don't duplicate them here. */}
       {offer && <OfferCard offer={offer} onAccept={accept} onPass={pass} />}
     </>
   );

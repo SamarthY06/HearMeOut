@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/hearmeout/hearmeout/services/server/internal/profile"
@@ -12,6 +13,13 @@ import (
 // These exercise the escrow wiring through the real matching flow. Skipped
 // unless HMO_TEST_DATABASE_URL + HMO_TEST_REDIS_ADDR are set AND the 0011_wallet
 // migration is applied.
+//
+// Money model under test:
+//   - CHAT is free: it is balance-gated at the Rs 50 fee (a seeker must be able to
+//     afford a call) but nothing is ever held/settled for a chat.
+//   - CALL is Rs 50 flat: held at request, settled to the listener on end, released
+//     on ghost / no-listener / cancel.
+//   - A chat escalated to a call holds the Rs 50 at escalation (StartCall).
 
 func escrowSvc(t *testing.T) (*Service, *wallet.Repo, *pgxpool.Pool) {
 	t.Helper()
@@ -22,7 +30,8 @@ func escrowSvc(t *testing.T) (*Service, *wallet.Repo, *pgxpool.Pool) {
 	return svc, w, pool
 }
 
-func TestEscrow_HoldThenSettle(t *testing.T) {
+// (c) A CALL holds Rs 50 at request and settles it to the listener on end.
+func TestEscrow_CallHoldThenSettle(t *testing.T) {
 	svc, w, pool := escrowSvc(t)
 	ctx := context.Background()
 	seeker := makeAccount(t, pool, "seeker", "Seek Er 1")
@@ -34,7 +43,7 @@ func TestEscrow_HoldThenSettle(t *testing.T) {
 		t.Fatalf("availability: %v", err)
 	}
 
-	rr, err := svc.Request(ctx, seeker, "chat", "", nil, nil, nil)
+	rr, err := svc.Request(ctx, seeker, "call", "", nil, nil, nil)
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
@@ -58,8 +67,116 @@ func TestEscrow_HoldThenSettle(t *testing.T) {
 	}
 }
 
-// A listener who accepts but never engages (ghost) must NOT be paid: the fee is
-// released to the seeker and the listener takes a ghost mark.
+// (a) CHAT is free: with >= Rs 50 balance the request succeeds and holds/settles
+// NOTHING — the seeker's balance is unchanged after the session ends, and the
+// listener earns nothing from a chat.
+func TestEscrow_ChatIsFree(t *testing.T) {
+	svc, w, pool := escrowSvc(t)
+	ctx := context.Background()
+	seeker := makeAccount(t, pool, "seeker", "Seek Er Chat")
+	listener := makeAccount(t, pool, "listener", "List Ener Chat")
+	if _, err := w.Topup(ctx, seeker, 5000, "pay_chat"); err != nil {
+		t.Fatalf("topup: %v", err)
+	}
+	if err := svc.SetAvailability(ctx, listener, true); err != nil {
+		t.Fatalf("availability: %v", err)
+	}
+
+	rr, err := svc.Request(ctx, seeker, "chat", "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	// Nothing held: chat is free.
+	if bal, _ := w.Balance(ctx, seeker); bal != 5000 {
+		t.Errorf("seeker balance after chat request = %d, want 5000 (nothing held)", bal)
+	}
+	res, err := svc.Accept(ctx, listener, rr.RequestID)
+	if err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	svc.MarkEngaged(ctx, res.Session.ID, listener)
+	if _, err := svc.End(ctx, seeker, res.Session.ID); err != nil {
+		t.Fatalf("end: %v", err)
+	}
+	if bal, _ := w.Balance(ctx, seeker); bal != 5000 {
+		t.Errorf("seeker balance after chat ended = %d, want 5000 (nothing charged)", bal)
+	}
+	if bal, _ := w.Balance(ctx, listener); bal != 0 {
+		t.Errorf("listener balance after chat = %d, want 0 (chat pays nothing)", bal)
+	}
+}
+
+// A chat escalated to a call via StartCall holds the Rs 50 at escalation and
+// settles it to the listener on end.
+func TestEscrow_ChatEscalatedToCallSettles(t *testing.T) {
+	svc, w, pool := escrowSvc(t)
+	ctx := context.Background()
+	seeker := makeAccount(t, pool, "seeker", "Seek Er Esc")
+	listener := makeAccount(t, pool, "listener", "List Ener Esc")
+	_, _ = w.Topup(ctx, seeker, 5000, "pay_esc")
+	_ = svc.SetAvailability(ctx, listener, true)
+
+	rr, err := svc.Request(ctx, seeker, "chat", "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	res, err := svc.Accept(ctx, listener, rr.RequestID)
+	if err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	svc.MarkEngaged(ctx, res.Session.ID, listener)
+	// Free chat so far.
+	if bal, _ := w.Balance(ctx, seeker); bal != 5000 {
+		t.Fatalf("seeker balance during chat = %d, want 5000", bal)
+	}
+	// Escalate to a call: the Rs 50 is held now.
+	if err := svc.StartCall(ctx, seeker, res.Session.ID); err != nil {
+		t.Fatalf("startcall: %v", err)
+	}
+	if bal, _ := w.Balance(ctx, seeker); bal != 0 {
+		t.Errorf("seeker balance after escalation hold = %d, want 0", bal)
+	}
+	if _, err := svc.End(ctx, seeker, res.Session.ID); err != nil {
+		t.Fatalf("end: %v", err)
+	}
+	if bal, _ := w.Balance(ctx, listener); bal != 5000 {
+		t.Errorf("listener balance after escalated-call settle = %d, want 5000", bal)
+	}
+}
+
+// If the seeker's balance drops below the fee before escalation, StartCall is
+// gated and returns insufficient_balance (the chat stays free, no hold).
+func TestEscrow_ChatEscalationInsufficient(t *testing.T) {
+	svc, w, pool := escrowSvc(t)
+	ctx := context.Background()
+	seeker := makeAccount(t, pool, "seeker", "Seek Er EscLow")
+	listener := makeAccount(t, pool, "listener", "List Ener EscLow")
+	_, _ = w.Topup(ctx, seeker, 5000, "pay_esclow")
+	_ = svc.SetAvailability(ctx, listener, true)
+
+	rr, err := svc.Request(ctx, seeker, "chat", "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	res, err := svc.Accept(ctx, listener, rr.RequestID)
+	if err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	svc.MarkEngaged(ctx, res.Session.ID, listener)
+	// Drain the wallet below the fee (e.g. spent on AI meanwhile).
+	if _, err := w.Charge(ctx, seeker, 200, "test", "drain", "drain:esc"); err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	if err := svc.StartCall(ctx, seeker, res.Session.ID); !errors.Is(err, ErrInsufficientBalance) {
+		t.Fatalf("startcall = %v, want ErrInsufficientBalance", err)
+	}
+	if bal, _ := w.Balance(ctx, seeker); bal != 4800 {
+		t.Errorf("seeker balance after gated escalation = %d, want 4800 (no hold)", bal)
+	}
+}
+
+// A listener who accepts but never engages (ghost) on a CALL must NOT be paid:
+// the fee is released to the seeker and the listener takes a ghost mark.
 func TestEscrow_GhostReleasesAndPenalizes(t *testing.T) {
 	svc, w, pool := escrowSvc(t)
 	ctx := context.Background()
@@ -68,7 +185,7 @@ func TestEscrow_GhostReleasesAndPenalizes(t *testing.T) {
 	_, _ = w.Topup(ctx, seeker, 5000, "pay_ghost")
 	_ = svc.SetAvailability(ctx, listener, true)
 
-	rr, err := svc.Request(ctx, seeker, "chat", "", nil, nil, nil)
+	rr, err := svc.Request(ctx, seeker, "call", "", nil, nil, nil)
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
@@ -103,7 +220,7 @@ func TestEscrow_NoListenerReleases(t *testing.T) {
 	seeker := makeAccount(t, pool, "seeker", "Seek Er 2")
 	_, _ = w.Topup(ctx, seeker, 5000, "pay2")
 
-	if _, err := svc.Request(ctx, seeker, "chat", "", nil, nil, nil); err != ErrNoListeners {
+	if _, err := svc.Request(ctx, seeker, "call", "", nil, nil, nil); err != ErrNoListeners {
 		t.Fatalf("request = %v, want ErrNoListeners", err)
 	}
 	if bal, _ := w.Balance(ctx, seeker); bal != 5000 {
@@ -111,19 +228,21 @@ func TestEscrow_NoListenerReleases(t *testing.T) {
 	}
 }
 
-func TestEscrow_Insufficient(t *testing.T) {
+// (b) A CHAT request still requires >= Rs 50 balance: below the fee it returns
+// insufficient_balance even though the chat itself would be free.
+func TestEscrow_ChatInsufficient(t *testing.T) {
 	svc, w, pool := escrowSvc(t)
 	ctx := context.Background()
 	seeker := makeAccount(t, pool, "seeker", "Seek Er 3")
 	listener := makeAccount(t, pool, "listener", "List Ener 3")
-	_, _ = w.Topup(ctx, seeker, 3000, "pay3") // ₹30 < ₹50 fee
+	_, _ = w.Topup(ctx, seeker, 3000, "pay3") // ₹30 < ₹50 floor
 	_ = svc.SetAvailability(ctx, listener, true)
 
 	if _, err := svc.Request(ctx, seeker, "chat", "", nil, nil, nil); err != ErrInsufficientBalance {
-		t.Fatalf("request = %v, want ErrInsufficientBalance", err)
+		t.Fatalf("chat request = %v, want ErrInsufficientBalance", err)
 	}
 	if bal, _ := w.Balance(ctx, seeker); bal != 3000 {
-		t.Errorf("seeker balance after failed hold = %d, want 3000 (unchanged)", bal)
+		t.Errorf("seeker balance after gated chat = %d, want 3000 (unchanged)", bal)
 	}
 }
 
@@ -135,7 +254,7 @@ func TestEscrow_CancelReleases(t *testing.T) {
 	_, _ = w.Topup(ctx, seeker, 5000, "pay4")
 	_ = svc.SetAvailability(ctx, listener, true)
 
-	rr, err := svc.Request(ctx, seeker, "chat", "", nil, nil, nil)
+	rr, err := svc.Request(ctx, seeker, "call", "", nil, nil, nil)
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}

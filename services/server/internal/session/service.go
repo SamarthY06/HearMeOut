@@ -247,8 +247,11 @@ func (s *Service) Request(ctx context.Context, seekerID uuid.UUID, mode, genderP
 		req.Intent = *intent
 	}
 
-	// Hold the session fee up front (skipped when no escrow is configured).
-	if s.escrow != nil && s.fee > 0 {
+	// Hold the session fee up front — but ONLY for calls. Chat is free: it is
+	// balance-gated at the same fee above (a seeker must be able to afford a call)
+	// yet nothing is charged/held/settled for a chat. If the chat is later
+	// escalated to a call, the hold happens at that point (see StartCall).
+	if s.escrow != nil && s.fee > 0 && mode == "call" {
 		if err := s.escrow.Hold(ctx, seekerID, s.fee, "request", req.ID); err != nil {
 			if errors.Is(err, wallet.ErrInsufficient) {
 				// Lost the fail-fast race (balance dropped between the check and the
@@ -261,8 +264,9 @@ func (s *Service) Request(ctx context.Context, seekerID uuid.UUID, mode, genderP
 	}
 
 	if err := s.offerNext(ctx, req); err != nil {
-		// No listener could be reached — return the held fee to the seeker's wallet.
-		if s.escrow != nil && s.fee > 0 {
+		// No listener could be reached — return any held fee to the seeker's wallet
+		// (a no-op for chat, which never held).
+		if s.escrow != nil && s.fee > 0 && mode == "call" {
 			_ = s.escrow.Release(ctx, "request", req.ID)
 		}
 		return RequestResult{}, err
@@ -739,7 +743,32 @@ func (s *Service) StartCall(ctx context.Context, accountID, sessionID uuid.UUID)
 		return ErrSessionNotFound
 	}
 	if sess.Mode != "call" {
+		// Escalating a free chat to a paid call: the Rs 50 fee was skipped at
+		// chat-request time, so hold it now, keyed on the live session so End
+		// settles it to the listener (and a ghost releases it) just like a native
+		// call. Gate on balance first so the call only starts if the seeker can pay.
+		// Idempotent per session ref, so a duplicate escalation never double-holds.
+		if s.escrow != nil && s.fee > 0 {
+			bal, err := s.escrow.Balance(ctx, sess.SeekerID)
+			if err != nil {
+				return err
+			}
+			if bal < s.fee {
+				return &InsufficientBalanceError{RequiredPaise: s.fee, BalancePaise: bal}
+			}
+			if err := s.escrow.Hold(ctx, sess.SeekerID, s.fee, "session", sessionID.String()); err != nil {
+				if errors.Is(err, wallet.ErrInsufficient) {
+					bal, _ := s.escrow.Balance(ctx, sess.SeekerID)
+					return &InsufficientBalanceError{RequiredPaise: s.fee, BalancePaise: bal}
+				}
+				return err
+			}
+		}
 		if err := s.repo.SetMode(ctx, sessionID, "call"); err != nil {
+			// Roll back the just-made hold so a failed escalation costs nothing.
+			if s.escrow != nil && s.fee > 0 {
+				_ = s.escrow.Release(ctx, "session", sessionID.String())
+			}
 			return err
 		}
 	}
