@@ -67,7 +67,7 @@
       "env": {
         "EXPO_PUBLIC_API_URL": "https://api.hearmeout.me",
         "EXPO_PUBLIC_CENTRIFUGO_URL": "wss://api.hearmeout.me/connection/websocket",
-        "EXPO_PUBLIC_ALLOW_DEV_LOGIN": "true",
+        "EXPO_PUBLIC_ALLOW_DEV_LOGIN": "false",
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "412142095514-32k5r12s779auhsd07dg2h5u1id1j3mq.apps.googleusercontent.com",
         "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID": "412142095514-p3n3krmqkng16gmfas4lsptgnts86j1v.apps.googleusercontent.com",
         "EXPO_PUBLIC_GOOGLE_IOS_URL_SCHEME": "com.googleusercontent.apps.412142095514-p3n3krmqkng16gmfas4lsptgnts86j1v"
