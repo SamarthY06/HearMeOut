@@ -165,11 +165,7 @@ services:
       LIVEKIT_URL: ${LIVEKIT_URL}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
-      # Real call transcription: set STT_ENGINE=openai (whisper-1, needs OPENAI_API_KEY)
-      # to transcribe human calls into transcript_segments (viewable in admin).
-      # 'mock' = scripted stub. Cost ~$0.006/min of audio.
-      STT_ENGINE: ${STT_ENGINE:-mock}
-      STT_MODEL: ${STT_MODEL:-whisper-1}
+      STT_ENGINE: ${STT_ENGINE:-mock}   # only 'mock' is wired (no real STT yet)
       # 'mock' by default — text moderation runs in the SERVER (SAFETY_PROVIDER).
       # Set MODERATION_ENGINE=openai (+ OPENAI_API_KEY) to run real cloud
       # moderation here too (used when SAFETY_PROVIDER=local).
