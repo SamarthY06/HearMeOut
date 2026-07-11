@@ -71,6 +71,16 @@ export default function SignInScreen() {
     setBusy('google');
     try {
       await GoogleSignin.hasPlayServices();
+      // Clear any cached Google session first so the account chooser ALWAYS
+      // appears. Without this the SDK silently reuses the last-used account (no
+      // picker): a user with several Google accounts can't switch, and signing
+      // in again after logout or account deletion silently reuses the same
+      // identity. signOut() only clears the local session, it does not revoke.
+      try {
+        await GoogleSignin.signOut();
+      } catch {
+        /* no prior Google session to clear */
+      }
       const res = await GoogleSignin.signIn();
       const idToken = res.data?.idToken ?? null;
       if (!idToken) throw new Error('No Google token returned');
