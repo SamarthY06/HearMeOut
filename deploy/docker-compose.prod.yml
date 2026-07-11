@@ -104,6 +104,9 @@ services:
 
       # Social sign-in (identity) + phone validation + welcome email.
       GOOGLE_WEB_CLIENT_ID: ${GOOGLE_WEB_CLIENT_ID:-}
+      # Operator console Google sign-in allowlist (comma-separated emails).
+      # Empty closes the Google admin path entirely (never fails open).
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       APPLE_BUNDLE_ID: ${APPLE_BUNDLE_ID:-me.hearmeout.app}
       PHONE_REGION: ${PHONE_REGION:-IN}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
