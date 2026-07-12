@@ -26,8 +26,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // versionCode is managed locally (eas.json appVersionSource=local). Bump on
     // every Play upload; 14 added scroll fix + pending-poll, 15 makes the seeker
     // agreement on-demand (prompted on first "Talk", not forced at onboarding) +
-    // the 403 agreement-required routing. versionName stays 1.0.0.
-    versionCode: 15,
+    // the 403 agreement-required routing, 16 ships the chat keyboard-controller
+    // fix (composer no longer hidden + auto-scroll on send/keyboard) + intake sheet
+    // scroll. versionName stays 1.0.0.
+    versionCode: 16,
     // On EAS builds this resolves to the GOOGLE_SERVICES_JSON file secret (kept out
     // of git); locally it falls back to the on-disk file for dev.
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
