@@ -3,7 +3,9 @@ import * as FileSystem from "expo-file-system/legacy";
 import { useCallback, useEffect, useState } from "react";
 import {
   AppState,
+  BackHandler,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -22,6 +24,7 @@ import { Txt } from "@/components/Text";
 import { api, ApiRequestError } from "@/lib/api";
 import { TOPICS } from "@/lib/options";
 import { realtime } from "@/lib/realtime";
+import * as storage from "@/lib/storage";
 import { useT, tTopic } from "@/lib/i18n";
 import {
   isScheduleConnect,
@@ -55,10 +58,26 @@ const GENDER_PREFS: { value: GenderPref; labelKey: string }[] = [
   { value: "nonbinary", labelKey: "intake.nonbinary" },
 ];
 
+// Persisted onboarding path choice (set in (onboard)/path.tsx). "listener" means
+// the user chose "I want to be there for someone", so Home should open on the
+// listener side instead of the seeker default.
+const START_SIDE_KEY = "hmo.startSide";
+
 export default function HomeScreen() {
   const [mode, setMode] = useState<Role>("seeker");
   const { t } = useT();
   const styles = useThemedStyles(makeStyles);
+  // Open on the side the user picked during onboarding. Read once on mount; after
+  // that the SegmentedControl is fully user-driven (we don't fight their choice).
+  useEffect(() => {
+    let active = true;
+    void storage.getItem(START_SIDE_KEY).then((side) => {
+      if (active && side === "listener") setMode("listener");
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   useScheduleConnect();
   useExitConfirm();
   return (
@@ -212,6 +231,18 @@ function IntakeSheet({
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  // While the sheet is open, Android hardware BACK should just close it, not fall
+  // through to Home's exit-confirm ("Leave HearMeOut?"). The sheet mounts after
+  // Home, so this listener runs first and consumes the event by returning true.
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [onClose]);
+
   const toggleTopic = (topic: string) =>
     setTopics((cur) =>
       cur.includes(topic) ? cur.filter((x) => x !== topic) : [...cur, topic],
@@ -295,6 +326,7 @@ function IntakeSheet({
         <ScrollView
           contentContainerStyle={styles.sheetContent}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
         >
           {/* Chat-first + pricing: chatting is free, a call is 50 for 30 min and
               only the listener can start it. */}
