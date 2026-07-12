@@ -28,8 +28,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // agreement on-demand (prompted on first "Talk", not forced at onboarding) +
     // the 403 agreement-required routing, 16 ships the chat keyboard-controller
     // fix (composer no longer hidden + auto-scroll on send/keyboard) + intake sheet
-    // scroll. versionName stays 1.0.0.
-    versionCode: 16,
+    // scroll; 17 makes conversations persistent threads (ending a call drops back
+    // into the chat instead of closing the session — text anytime + call again).
+    // versionName stays 1.0.0.
+    versionCode: 17,
     // On EAS builds this resolves to the GOOGLE_SERVICES_JSON file secret (kept out
     // of git); locally it falls back to the on-disk file for dev.
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
@@ -56,10 +58,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // Increment on each iOS upload (TestFlight rejects duplicates). Build 5 was
     // the pre-redesign upload; 6 is the full redesign batch (matches Android v12);
     // 7 ships the chat keyboard/auto-scroll + find-a-listener intake sheet scroll
-    // fixes (matches Android versionCode 16).
+    // fixes (matches Android versionCode 16); 8 makes conversations persistent
+    // threads (matches Android versionCode 17).
     // CFBundleShortVersionString (version '1.0.0') is what users see; buildNumber
     // is the internal, invisible counter.
-    buildNumber: '7',
+    buildNumber: '8',
     supportsTablet: false,
     infoPlist: {
       // Uses only standard/exempt encryption (HTTPS); auto-answers App Store

@@ -95,3 +95,42 @@ func (s *reqStore) unmarkActive(ctx context.Context, id string) {
 func (s *reqStore) activeIDs(ctx context.Context) ([]string, error) {
 	return s.rdb.SMembers(ctx, activeReqsKey).Result()
 }
+
+// activeCall records the escrow ref + start time of the call currently in
+// progress on a persistent session thread. A thread can host many sequential
+// calls over its life (seeker and listener text between calls and "jump on a
+// call" again), and each call is a separate paid unit with its OWN escrow, so we
+// track which escrow the in-progress call settles on end here rather than keying
+// it to the (reused) session id.
+type activeCall struct {
+	RefType   string `json:"rt"`
+	RefID     string `json:"ri"`
+	StartUnix int64  `json:"s"`
+}
+
+const activeCallPrefix = "active_call:"
+
+func (s *reqStore) setActiveCall(ctx context.Context, sessionID string, ac activeCall) {
+	raw, err := json.Marshal(ac)
+	if err != nil {
+		return
+	}
+	// TTL well past any real call so a crashed EndCall can't strand the key.
+	_ = s.rdb.Set(ctx, activeCallPrefix+sessionID, raw, 6*time.Hour).Err()
+}
+
+func (s *reqStore) getActiveCall(ctx context.Context, sessionID string) (activeCall, bool) {
+	raw, err := s.rdb.Get(ctx, activeCallPrefix+sessionID).Bytes()
+	if err != nil {
+		return activeCall{}, false
+	}
+	var ac activeCall
+	if err := json.Unmarshal(raw, &ac); err != nil {
+		return activeCall{}, false
+	}
+	return ac, true
+}
+
+func (s *reqStore) clearActiveCall(ctx context.Context, sessionID string) {
+	_ = s.rdb.Del(ctx, activeCallPrefix+sessionID).Err()
+}

@@ -31,6 +31,7 @@ import { callManager } from "@/lib/call";
 import { realtime } from "@/lib/realtime";
 import {
   isCallStarted,
+  isCallEnded,
   isSafetyNotice,
   isSessionTerminated,
   isSessionGhosted,
@@ -103,6 +104,11 @@ export default function SessionScreen() {
   // TODO: wire to a grant-call-permission API once one exists.
   const [allowSeekerCall, setAllowSeekerCall] = useState(false);
   const seenIds = useRef<Set<string>>(new Set());
+  // Set true right before an intentional call teardown (endCall/leave) so the
+  // room's onDisconnected callback knows this was a deliberate hang-up (fall back
+  // into the chat thread) rather than an unexpected drop that must settle the
+  // call server-side.
+  const endingCallRef = useRef(false);
   // Chat thread ref: used to keep the newest message in view when a message
   // arrives (onContentSizeChange) and when the keyboard opens (the list shrinks).
   const listRef = useRef<FlatList<ChatMessage>>(null);
@@ -178,6 +184,15 @@ export default function SessionScreen() {
             }
             return;
           }
+          if (isCallEnded(data)) {
+            // The call ended but the conversation lives on: both parties drop back
+            // into the persistent chat thread (no "call ended" dead-end / reconnect).
+            void callManager.stop();
+            setIncomingCall(false);
+            setCallState("idle");
+            setMode("chat");
+            return;
+          }
           addMessage(data as ChatMessage);
         });
         if (userChannel) {
@@ -228,7 +243,19 @@ export default function SessionScreen() {
           onConnected: () => setCallState("connected"),
           onReconnecting: () => setCallState("reconnecting"),
           onReconnected: () => setCallState("connected"),
-          onDisconnected: () => setCallState("ended"),
+          onDisconnected: () => {
+            // The call ended: return to the persistent chat thread (never a dead
+            // end). An intentional hang-up already settled the call server-side;
+            // an unexpected drop settles it here so the thread isn't left stuck in
+            // "call" mode.
+            if (endingCallRef.current) {
+              endingCallRef.current = false;
+            } else {
+              void api.endCall(sessionId).catch(() => {});
+            }
+            setCallState("idle");
+            setMode("chat");
+          },
           onRemoteJoined: () => setPeerOnCall(true),
           onRemoteLeft: () => setPeerOnCall(false),
           // Mic couldn't start (denied / no hardware): stay on the call so the
@@ -341,28 +368,34 @@ export default function SessionScreen() {
     }
   };
 
-  // End the voice call: drop the room + close the session, then surface the calm
-  // "call ended" screen (Done from there opens feedback).
+  // End the voice call ONLY: the conversation thread stays alive. Drop the room,
+  // settle this call on the server, and fall back into the chat thread (no "call
+  // ended" dead-end) so either party can text and start another call later.
   const endCall = async () => {
+    endingCallRef.current = true;
     try {
       await callManager.stop();
-      await api.endSession(sessionId);
+      await api.endCall(sessionId);
     } catch {
       /* best-effort */
     }
-    setCallState("ended");
+    setCallState("idle");
+    setMode("chat");
   };
 
   const leave = useCallback(async () => {
+    endingCallRef.current = true;
     try {
+      // Leave the room and settle any in-progress call, but DON'T end the thread:
+      // it persists so the seeker can return and text anytime. endCall is a no-op
+      // server-side when not on a call.
       await callManager.stop();
-      await api.endSession(sessionId);
+      await api.endCall(sessionId);
     } catch {
       /* best-effort */
     }
-    // Ask for a quick rating before returning home (feeds the matcher).
-    setFeedbackOpen(true);
-  }, [sessionId]);
+    router.replace("/(app)/home");
+  }, [sessionId, router]);
 
   // Android hardware back must run the same graceful teardown as the on-screen
   // back/End controls: stop the call (kills the mic) and end the session so the

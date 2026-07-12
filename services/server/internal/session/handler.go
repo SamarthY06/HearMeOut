@@ -57,6 +57,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /v1/sessions/{id}", h.authMW(http.HandlerFunc(h.get)))
 	mux.Handle("POST /v1/sessions/{id}/end", h.authMW(http.HandlerFunc(h.end)))
 	mux.Handle("POST /v1/sessions/{id}/call/start", h.authMW(http.HandlerFunc(h.startCall)))
+	mux.Handle("POST /v1/sessions/{id}/call/end", h.authMW(http.HandlerFunc(h.endCall)))
 	mux.Handle("POST /v1/sessions/{id}/feedback", h.authMW(http.HandlerFunc(h.feedback)))
 	mux.Handle("GET /v1/connections", h.authMW(http.HandlerFunc(h.connections)))
 }
@@ -291,6 +292,23 @@ func (h *Handler) startCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// endCall ends the voice call but keeps the session thread alive (persistent
+// thread): the parties drop back into their chat and can call again later.
+func (h *Handler) endCall(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid session id")
+		return
+	}
+	sess, err := h.svc.EndCall(r.Context(), p.AccountID, id)
+	if err != nil {
+		writeSvcErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"session": sess})
 }
 
 func (h *Handler) connections(w http.ResponseWriter, r *http.Request) {

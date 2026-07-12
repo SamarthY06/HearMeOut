@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -458,6 +459,13 @@ func (s *Service) Accept(ctx context.Context, listenerID uuid.UUID, requestID st
 		_ = s.escrow.Rekey(ctx, "request", req.ID, "session", sess.ID.String())
 	}
 
+	// A native call session opens already on a call: record it as the in-progress
+	// call (escrow ref = the just-rekeyed session hold) so EndCall settles the
+	// right escrow. Chat sessions record their first call later, in StartCall.
+	if req.Mode == "call" {
+		s.reqs.setActiveCall(ctx, sess.ID.String(), activeCall{RefType: "session", RefID: sess.ID.String(), StartUnix: s.now().Unix()})
+	}
+
 	s.publishMatched(ctx, seekerID, sess, listenerAlias)
 
 	// The listener's view of the counterpart is the seeker.
@@ -868,11 +876,13 @@ func (s *Service) StartCall(ctx context.Context, accountID, sessionID uuid.UUID)
 		return ErrSessionNotFound
 	}
 	if sess.Mode != "call" {
-		// Escalating a free chat to a paid call: the Rs 50 fee was skipped at
-		// chat-request time, so hold it now, keyed on the live session so End
-		// settles it to the listener (and a ghost releases it) just like a native
-		// call. Gate on balance first so the call only starts if the seeker can pay.
-		// Idempotent per session ref, so a duplicate escalation never double-holds.
+		// Starting a paid call on a (free) chat thread: hold the fee now. Each call
+		// on a persistent thread is its own paid unit, so it gets its OWN escrow ref
+		// (call:<session>:<nano>) rather than the reused session id — that way a
+		// second/third call on the same thread holds + settles independently (no
+		// free repeat calls, no collision with an already-settled prior call). Gate
+		// on balance first so a call only starts if the seeker can pay.
+		callRef := sessionID.String() + ":" + strconv.FormatInt(s.now().UnixNano(), 10)
 		if s.escrow != nil && s.fee > 0 {
 			bal, err := s.escrow.Balance(ctx, sess.SeekerID)
 			if err != nil {
@@ -881,7 +891,7 @@ func (s *Service) StartCall(ctx context.Context, accountID, sessionID uuid.UUID)
 			if bal < s.fee {
 				return &InsufficientBalanceError{RequiredPaise: s.fee, BalancePaise: bal}
 			}
-			if err := s.escrow.Hold(ctx, sess.SeekerID, s.fee, "session", sessionID.String()); err != nil {
+			if err := s.escrow.Hold(ctx, sess.SeekerID, s.fee, "call", callRef); err != nil {
 				if errors.Is(err, wallet.ErrInsufficient) {
 					bal, _ := s.escrow.Balance(ctx, sess.SeekerID)
 					return &InsufficientBalanceError{RequiredPaise: s.fee, BalancePaise: bal}
@@ -892,10 +902,12 @@ func (s *Service) StartCall(ctx context.Context, accountID, sessionID uuid.UUID)
 		if err := s.repo.SetMode(ctx, sessionID, "call"); err != nil {
 			// Roll back the just-made hold so a failed escalation costs nothing.
 			if s.escrow != nil && s.fee > 0 {
-				_ = s.escrow.Release(ctx, "session", sessionID.String())
+				_ = s.escrow.Release(ctx, "call", callRef)
 			}
 			return err
 		}
+		// Record the in-progress call so EndCall settles this exact escrow.
+		s.reqs.setActiveCall(ctx, sessionID.String(), activeCall{RefType: "call", RefID: callRef, StartUnix: s.now().Unix()})
 		// A chat just escalated to a voice call: post a "Call started" chip into
 		// the thread. Best-effort + idempotent (once per session escalation).
 		if s.callEvents != nil {
@@ -911,6 +923,69 @@ func (s *Service) StartCall(ctx context.Context, accountID, sessionID uuid.UUID)
 		_ = s.notifier.Publish(ctx, "session:"+sessionID.String(), payload)
 	}
 	return nil
+}
+
+// EndCall ends only the VOICE CALL, not the conversation. The session thread
+// stays active so both parties keep their chat and can text anytime and start
+// another call later (the persistent-thread model — no "reconnect" dead-end).
+// It settles this call's fee to the listener (or refunds it if the listener
+// never engaged), returns the listener to the available pool so they can take
+// other seekers between calls, reverts the thread to chat mode, posts a
+// "call ended" chip, and signals both clients to drop back into the chat.
+// Idempotent: a no-op when the session isn't currently on a call.
+func (s *Service) EndCall(ctx context.Context, accountID, sessionID uuid.UUID) (Session, error) {
+	sess, err := s.repo.Get(ctx, sessionID)
+	if err != nil {
+		return Session{}, err
+	}
+	if accountID != sess.SeekerID && accountID != sess.ListenerID {
+		return Session{}, ErrForbidden
+	}
+	if sess.Status != "active" || sess.Mode != "call" {
+		// Not on a live call (already ended, or a chat thread): nothing to tear down.
+		return sess, nil
+	}
+
+	dur := 0
+	ac, hasCall := s.reqs.getActiveCall(ctx, sessionID.String())
+	if hasCall && ac.StartUnix > 0 {
+		if d := s.now().Unix() - ac.StartUnix; d > 0 {
+			dur = int(d)
+		}
+	}
+	// Settle this call's escrow: pay the listener if they engaged (showed up),
+	// otherwise refund the seeker. Best-effort; a wallet hiccup never blocks the
+	// call teardown.
+	if s.escrow != nil && s.fee > 0 && hasCall {
+		if sess.EngagedAt != nil {
+			_ = s.escrow.Settle(ctx, ac.RefType, ac.RefID, sess.ListenerID)
+			_ = s.repo.IncrementSessionCount(ctx, sess.ListenerID)
+		} else {
+			_ = s.escrow.Release(ctx, ac.RefType, ac.RefID)
+		}
+	}
+	s.reqs.clearActiveCall(ctx, sessionID.String())
+
+	// Revert to chat so the thread persists and messaging continues.
+	_ = s.repo.SetMode(ctx, sessionID, "chat")
+	// The listener is free again between calls, so put them back in the pool.
+	_ = s.SetAvailability(ctx, sess.ListenerID, true)
+	// Drop a "Call ended" chip into the thread (best-effort + idempotent).
+	if s.callEvents != nil {
+		_ = s.callEvents.EmitCallEvent(ctx, sessionID, "call_ended", dur)
+	}
+	// Tell both clients to leave the call UI and return to the chat thread.
+	if s.notifier != nil {
+		payload, _ := json.Marshal(map[string]any{
+			"type":        "call.ended",
+			"sessionId":   sessionID.String(),
+			"mode":        "chat",
+			"durationSec": dur,
+		})
+		_ = s.notifier.Publish(ctx, "session:"+sessionID.String(), payload)
+	}
+	sess.Mode = "chat"
+	return sess, nil
 }
 
 // Get returns a session for a participant, with the counterpart's alias - used

@@ -254,6 +254,19 @@ export function isCallStarted(e: unknown): e is CallStartedEvent {
   return (e as { type?: string })?.type === 'call.started';
 }
 
+// Published on the session channel when a call ends but the thread lives on: both
+// parties drop back into the persistent chat and can call again later.
+export interface CallEndedEvent {
+  type: 'call.ended';
+  sessionId: string;
+  mode: 'chat';
+  durationSec?: number;
+}
+
+export function isCallEnded(e: unknown): e is CallEndedEvent {
+  return (e as { type?: string })?.type === 'call.ended';
+}
+
 export function isSessionOffered(e: unknown): e is SessionOfferedEvent {
   return (e as { type?: string })?.type === 'session.offered';
 }

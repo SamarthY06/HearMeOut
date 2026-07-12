@@ -289,6 +289,12 @@ export const api = {
   // Escalate an active chat to a voice call; both parties get call.started.
   startCall: (id: string) =>
     request<void>(`/v1/sessions/${id}/call/start`, { method: 'POST' }),
+  // End only the voice call; the chat thread stays alive (persistent thread).
+  // Both parties get call.ended and drop back into the chat.
+  endCall: (id: string) =>
+    request<{ session: SessionResult['session'] }>(`/v1/sessions/${id}/call/end`, {
+      method: 'POST',
+    }),
   submitFeedback: (
     sessionId: string,
     body: { sentiment: 'up' | 'down'; would_reconnect: boolean; tags?: string[] },
