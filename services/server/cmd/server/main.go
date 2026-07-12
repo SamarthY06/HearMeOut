@@ -412,6 +412,10 @@ func main() {
 	}
 	adminHandler := admin.NewHandler(adminRepo, admin.NewTokenIssuer(cfg.AdminJWTKey), adminSys)
 	adminHandler.SetSettings(settingsRepo)
+	// Tell a user (via device push) when an operator approves or rejects their
+	// listener verification. Reuses the same FCM/APNs pusher as incoming calls;
+	// best-effort, so a push failure never fails the admin decision.
+	adminHandler.SetNotifier(pusher)
 	// Google operator sign-in: reuse the shared Google ID-token verifier (audience
 	// = GOOGLE_WEB_CLIENT_ID). Gated by the ADMIN_EMAILS allowlist; empty = closed.
 	if googleVerifier != nil && len(cfg.AdminEmails) > 0 {

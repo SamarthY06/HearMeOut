@@ -12,9 +12,17 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/hearmeout/hearmeout/services/server/internal/auth/social"
+	"github.com/hearmeout/hearmeout/services/server/internal/push"
 	"github.com/hearmeout/hearmeout/services/server/internal/settings"
 	"github.com/jackc/pgx/v5"
 )
+
+// Notifier fans a visible tray notification out to every device an account owns.
+// Implemented by *push.Pusher. Optional on the Handler; nil disables the
+// verification-decision notifications (the admin action still succeeds).
+type Notifier interface {
+	NotifyAccount(ctx context.Context, accountID uuid.UUID, n push.Notification)
+}
 
 type ctxKey int
 
@@ -44,6 +52,11 @@ type Handler struct {
 	// as the call-transcription switch). Optional; nil disables the settings
 	// routes' backing store (they return a 500 if called).
 	settings *settings.Repo
+
+	// notifier pushes a visible message to a user's devices after a verification
+	// decision. Optional; nil disables decision notifications (best-effort either
+	// way — a push failure never fails the admin action).
+	notifier Notifier
 }
 
 // NewHandler builds the admin handler.
@@ -69,6 +82,10 @@ func (h *Handler) SetGoogleAuth(verifier social.Verifier, adminEmails []string, 
 
 // SetSettings wires the global app-settings store used by the settings routes.
 func (h *Handler) SetSettings(repo *settings.Repo) { h.settings = repo }
+
+// SetNotifier wires the device push fan-out used to tell a user their listener
+// verification was approved or rejected. Optional; nil leaves decisions silent.
+func (h *Handler) SetNotifier(n Notifier) { h.notifier = n }
 
 // RegisterRoutes mounts admin routes. Login is public (rate-limited); everything
 // else requires a valid admin token. All responses carry hardening headers.
@@ -382,7 +399,32 @@ func (h *Handler) listenerDecision(w http.ResponseWriter, r *http.Request, fn fu
 	}
 	p := principal(r.Context())
 	h.repo.Audit(r.Context(), p.ID, action, id.String(), clientIP(r))
+	h.notifyDecision(id, status)
 	writeJSON(w, http.StatusOK, map[string]any{"status": status})
+}
+
+// notifyDecision tells the user their verification was approved or rejected.
+// Best-effort and non-blocking: it runs in a detached goroutine with its own
+// context, and any error is swallowed + logged inside the pusher, so a push
+// failure never fails or slows the admin action.
+func (h *Handler) notifyDecision(accountID uuid.UUID, status string) {
+	if h.notifier == nil {
+		return
+	}
+	var n push.Notification
+	switch status {
+	case "verified":
+		n = push.Notification{Title: "You're verified", Body: "You can go online now and start listening."}
+	case "rejected":
+		n = push.Notification{Title: "Verification update", Body: "Your verification needs another look. You can record a new video and resubmit."}
+	default:
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		h.notifier.NotifyAccount(ctx, accountID, n)
+	}()
 }
 
 func (h *Handler) suspendAccount(w http.ResponseWriter, r *http.Request) {

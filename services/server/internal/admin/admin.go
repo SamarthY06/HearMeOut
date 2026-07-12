@@ -574,13 +574,19 @@ func (r *Repo) UnsuspendAccount(ctx context.Context, accountID uuid.UUID) error 
 	return nil
 }
 
-// VerificationRow is an account awaiting identity (selfie) review.
+// VerificationRow is an account awaiting identity (selfie) review. It carries the
+// FULL submitted info the operator needs to decide: alias, gender, phone, email,
+// languages, topics, about, bio, social handle, plus the pre-signed selfie/video.
 type VerificationRow struct {
 	AccountID  string    `json:"account_id"`
 	Alias      string    `json:"alias"`
 	Gender     *string   `json:"gender,omitempty"`
 	About      *string   `json:"about,omitempty"`
 	Bio        *string   `json:"bio,omitempty"`
+	Phone      *string   `json:"phone,omitempty"`
+	Email      *string   `json:"email,omitempty"`
+	Languages  []string  `json:"languages"`
+	Topics     []string  `json:"topics"`
 	IsListener bool      `json:"is_listener"`
 	Status     string    `json:"status"`
 	SelfieURL  string    `json:"selfie_url,omitempty"`
@@ -598,6 +604,7 @@ func (r *Repo) PendingVerifications(ctx context.Context, limit int) ([]Verificat
 	rows, err := r.pool.Query(ctx,
 		`SELECT DISTINCT ON (v.account_id)
 		        v.account_id, COALESCE(p.alias,''), p.gender, p.about, l.bio,
+		        a.phone_e164, a.email, COALESCE(p.languages, '{}'), COALESCE(p.topics, '{}'),
 		        (l.account_id IS NOT NULL) AS is_listener, v.doc_ref, v.doc_type, v.social_handle, v.created_at
 		   FROM verifications v
 		   JOIN accounts a  ON a.id = v.account_id AND a.verification_status = 'pending'
@@ -619,8 +626,16 @@ func (r *Repo) PendingVerifications(ctx context.Context, limit int) ([]Verificat
 		var v VerificationRow
 		var id uuid.UUID
 		var docRef string
-		if err := rows.Scan(&id, &v.Alias, &v.Gender, &v.About, &v.Bio, &v.IsListener, &docRef, &v.DocType, &v.Social, &v.CreatedAt); err != nil {
+		if err := rows.Scan(&id, &v.Alias, &v.Gender, &v.About, &v.Bio,
+			&v.Phone, &v.Email, &v.Languages, &v.Topics,
+			&v.IsListener, &docRef, &v.DocType, &v.Social, &v.CreatedAt); err != nil {
 			return nil, fmt.Errorf("admin: scan verification: %w", err)
+		}
+		if v.Languages == nil {
+			v.Languages = []string{}
+		}
+		if v.Topics == nil {
+			v.Topics = []string{}
 		}
 		v.AccountID = id.String()
 		v.Status = "pending"

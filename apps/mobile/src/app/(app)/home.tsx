@@ -324,6 +324,7 @@ function IntakeSheet({
     <View style={styles.overlay}>
       <View style={styles.sheet}>
         <ScrollView
+          style={styles.sheetScroll}
           contentContainerStyle={styles.sheetContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -433,7 +434,24 @@ function ListenerPane() {
 function ListenerReview({ rejected }: { rejected: boolean }) {
   const { t } = useT();
   const styles = useThemedStyles(makeStyles);
+  const refreshAccount = useAuth((s) => s.refreshAccount);
   const [resubmitting, setResubmitting] = useState(false);
+
+  // While this status screen is showing, poll /me so an admin's verify/reject
+  // decision reflects without a relaunch: refreshAccount updates the store, and
+  // the reactive ListenerPane re-renders (into ListenerAvailable once verified,
+  // or updates the copy on rejection). Only runs while we're in the review
+  // state (not on the resubmit form), and the interval is cleared on unmount.
+  useEffect(() => {
+    if (resubmitting) return;
+    // Immediate refresh so a just-verified listener sees it without waiting.
+    void refreshAccount();
+    const id = setInterval(() => {
+      void refreshAccount();
+    }, 10000);
+    return () => clearInterval(id);
+  }, [resubmitting, refreshAccount]);
+
   if (resubmitting) return <ListenerSetup resubmit />;
   return (
     <View style={styles.body}>
@@ -1028,6 +1046,10 @@ const makeStyles = (t: ThemedTokens) =>
       maxHeight: "88%",
       gap: spacing.sm,
     },
+    // flexShrink lets the ScrollView bound its own frame inside the maxHeight
+    // sheet (with the pinned action buttons below), so long intake content
+    // actually scrolls instead of being clipped.
+    sheetScroll: { flexShrink: 1 },
     sheetContent: { gap: spacing.sm, paddingBottom: spacing.md },
     sheetSection: { marginTop: spacing.md },
     sheetActions: { gap: spacing.sm, marginTop: spacing.md },

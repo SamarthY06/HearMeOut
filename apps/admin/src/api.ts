@@ -160,6 +160,10 @@ export interface Verification {
   account_id: string;
   alias: string;
   gender?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  languages?: string[];
+  topics?: string[];
   about?: string | null;
   bio?: string | null;
   is_listener?: boolean;

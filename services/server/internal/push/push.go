@@ -81,6 +81,29 @@ func (p *Pusher) Wake(ctx context.Context, calleeID, sessionID uuid.UUID, caller
 	}
 }
 
+// NotifyAccount delivers a visible tray notification to every device an account
+// has registered. Best-effort: individual failures are logged, not propagated.
+// No-op if the underlying sender cannot emit visible notifications (a silent
+// call-only sender), so callers never need to know the provider shape.
+func (p *Pusher) NotifyAccount(ctx context.Context, accountID uuid.UUID, n Notification) {
+	notifier, ok := p.sender.(Notifier)
+	if !ok {
+		return
+	}
+	devs, err := p.lister.ListByAccount(ctx, accountID)
+	if err != nil {
+		if p.logger != nil {
+			p.logger.Warn("push: list devices failed", "err", err, "account", accountID)
+		}
+		return
+	}
+	for _, d := range devs {
+		if err := notifier.Notify(ctx, d, n); err != nil && p.logger != nil {
+			p.logger.Warn("push: notify failed", "err", err, "platform", d.Platform)
+		}
+	}
+}
+
 // MockSender logs pushes and records them for assertions. Dev/test only.
 type MockSender struct {
 	logger *slog.Logger
