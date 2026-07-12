@@ -78,9 +78,14 @@ func (s *Store) ClaimSlot(ctx context.Context, day time.Time, slot int, message 
 }
 
 // PushableDevices returns every registered device (all accounts) for a broadcast.
+// DISTINCT collapses rows that share the same platform + token, so a single
+// physical device that is (or was) registered under several accounts is pushed to
+// ONCE per broadcast instead of once per account row — no duplicate notifications.
+// (Upsert also reassigns a token to its current account, so new duplicates don't
+// accumulate; this dedupe still guards any pre-existing rows in the table.)
 func (s *Store) PushableDevices(ctx context.Context) ([]devices.Device, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT platform, COALESCE(fcm_token,''), COALESCE(voip_token,'')
+		`SELECT DISTINCT platform, COALESCE(fcm_token,''), COALESCE(voip_token,'')
 		   FROM device_tokens WHERE fcm_token IS NOT NULL OR voip_token IS NOT NULL`)
 	if err != nil {
 		return nil, fmt.Errorf("notify: list devices: %w", err)

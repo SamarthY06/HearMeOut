@@ -28,15 +28,47 @@ type Repo struct{ pool *pgxpool.Pool }
 func NewRepo(pool *pgxpool.Pool) *Repo { return &Repo{pool: pool} }
 
 // Upsert registers or updates the device for an (account, platform).
+//
+// A push token is bound to ONE physical device, but the table's uniqueness is
+// (account_id, platform), not the token. So if this device was previously
+// registered under a different account (e.g. the user signed into another account
+// on the same phone), that stale row still carries this token — and a broadcast
+// (or any fan-out) would then deliver the SAME push to the device once per stale
+// account (the "4 identical notifications" bug), while an event push aimed at the
+// old account would even reach the new user's phone. So before writing, reassign
+// the token to the current account by clearing it from every other account. Done
+// in one transaction so a token belongs to exactly one account at all times.
 func (r *Repo) Upsert(ctx context.Context, accountID uuid.UUID, d Device) error {
-	_, err := r.pool.Exec(ctx,
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("devices: begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if d.FCMToken != "" {
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM device_tokens WHERE fcm_token=$1 AND account_id<>$2`,
+			d.FCMToken, accountID); err != nil {
+			return fmt.Errorf("devices: reassign fcm token: %w", err)
+		}
+	}
+	if d.VoIPToken != "" {
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM device_tokens WHERE voip_token=$1 AND account_id<>$2`,
+			d.VoIPToken, accountID); err != nil {
+			return fmt.Errorf("devices: reassign voip token: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx,
 		`INSERT INTO device_tokens (account_id, platform, fcm_token, voip_token)
 		 VALUES ($1,$2,$3,$4)
 		 ON CONFLICT (account_id, platform)
 		 DO UPDATE SET fcm_token=EXCLUDED.fcm_token, voip_token=EXCLUDED.voip_token, updated_at=now()`,
-		accountID, d.Platform, nullable(d.FCMToken), nullable(d.VoIPToken))
-	if err != nil {
+		accountID, d.Platform, nullable(d.FCMToken), nullable(d.VoIPToken)); err != nil {
 		return fmt.Errorf("devices: upsert: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("devices: commit: %w", err)
 	}
 	return nil
 }
