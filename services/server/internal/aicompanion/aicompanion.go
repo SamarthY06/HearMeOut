@@ -23,6 +23,9 @@ var (
 	ErrInsufficient = errors.New("aicompanion: insufficient balance")
 	ErrNotOwner     = errors.New("aicompanion: not the session owner")
 	ErrNotActive    = errors.New("aicompanion: session not active")
+	// ErrSeekerAgreementRequired means the seeker has not accepted the seeker
+	// agreement yet (server-side consent gate; -> 403 seeker_agreement_required).
+	ErrSeekerAgreementRequired = errors.New("aicompanion: seeker agreement not accepted")
 )
 
 // InsufficientError enriches ErrInsufficient with the amounts the client needs
@@ -60,6 +63,13 @@ type Sessions interface {
 	PauseAISession(ctx context.Context, sessionID uuid.UUID) (uuid.UUID, error)
 }
 
+// AgreementGate reports whether a seeker has accepted the seeker agreement
+// (implemented by *auth.Repo). Optional; nil disables server-side consent
+// enforcement. A single indexed accounts lookup.
+type AgreementGate interface {
+	SeekerAgreementAccepted(ctx context.Context, accountID uuid.UUID) (bool, error)
+}
+
 // StartResult is what Start reports back: the new room/session, its stable
 // conversation identity, and whether this start resumed an existing conversation.
 type StartResult struct {
@@ -90,6 +100,7 @@ type Service struct {
 	ratePerMin int64 // paise charged per minute (price, includes margin)
 	minStart   int64 // wallet floor (paise) required to START a session
 	memory     *MemoryRepo
+	agreements AgreementGate
 }
 
 // NewService wires the AI companion service. minStartPaise is the wallet floor a
@@ -104,6 +115,9 @@ func NewService(w Wallet, s Sessions, enabled bool, ratePaisePerMin, minStartPai
 
 // SetMemory attaches the memory/persona store (persona persistence on Start).
 func (s *Service) SetMemory(m *MemoryRepo) { s.memory = m }
+
+// SetAgreementGate attaches seeker-agreement enforcement to Start. nil = disabled.
+func (s *Service) SetAgreementGate(g AgreementGate) { s.agreements = g }
 
 // Enabled reports whether the AI companion is available.
 func (s *Service) Enabled() bool { return s.enabled && s.ratePerMin > 0 }
@@ -124,6 +138,17 @@ func (s *Service) RatePerMin() int64 { return s.ratePerMin }
 func (s *Service) Start(ctx context.Context, seekerID uuid.UUID, persona, language string, conversationID uuid.UUID) (StartResult, error) {
 	if !s.Enabled() {
 		return StartResult{}, ErrDisabled
+	}
+	// Consent gate (server-side belt-and-suspenders over the client redirect): a
+	// seeker must have accepted the seeker agreement before starting an AI session.
+	if s.agreements != nil {
+		ok, err := s.agreements.SeekerAgreementAccepted(ctx, seekerID)
+		if err != nil {
+			return StartResult{}, err
+		}
+		if !ok {
+			return StartResult{}, ErrSeekerAgreementRequired
+		}
 	}
 	bal, err := s.wallet.Balance(ctx, seekerID)
 	if err != nil {

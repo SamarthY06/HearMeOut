@@ -102,6 +102,20 @@ func (h *Handler) setAvailability(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
+	// Consent gate (server-side belt-and-suspenders over the client redirect): a
+	// listener must have accepted the listener agreement before going online.
+	// Only enforced on go-online; going offline is never blocked.
+	if body.Available {
+		ok, err := h.svc.ListenerAgreementAccepted(r.Context(), p.AccountID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal", "could not check listener agreement")
+			return
+		}
+		if !ok {
+			writeErr(w, http.StatusForbidden, "listener_agreement_required", "Please accept the listener responsibilities to go online.")
+			return
+		}
+	}
 	if err := h.svc.SetAvailability(r.Context(), p.AccountID, body.Available); err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "could not update availability")
 		return
@@ -350,6 +364,10 @@ func writeSvcErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusPaymentRequired, "insufficient_balance", "add money to your wallet to continue")
 	case errors.Is(err, ErrWaitlisted):
 		writeErr(w, http.StatusForbidden, "waitlisted", "you're on the waitlist — we'll let you in soon")
+	case errors.Is(err, ErrSeekerAgreementRequired):
+		writeErr(w, http.StatusForbidden, "seeker_agreement_required", "Please accept the seeker agreement to continue.")
+	case errors.Is(err, ErrListenerAgreementRequired):
+		writeErr(w, http.StatusForbidden, "listener_agreement_required", "Please accept the listener responsibilities to go online.")
 	case errors.Is(err, ErrForbidden):
 		writeErr(w, http.StatusForbidden, "forbidden", "you are not part of this session")
 	case errors.Is(err, ErrSessionNotFound):

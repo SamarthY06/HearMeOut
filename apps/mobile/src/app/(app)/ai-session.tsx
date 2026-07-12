@@ -166,6 +166,11 @@ export default function AISessionScreen() {
         if (!alive) return;
         // A failed start clears the guard so re-picking a persona can start again.
         startedRef.current = false;
+        if (e instanceof ApiRequestError && e.code === 'seeker_agreement_required') {
+          setActive(null);
+          router.push('/(onboard)/agreement');
+          return;
+        }
         if (e instanceof ApiRequestError && e.code === 'insufficient_balance') {
           setActive(null);
           goInsufficient(personaById(active).name, e);

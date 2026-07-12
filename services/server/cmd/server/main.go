@@ -114,6 +114,8 @@ func main() {
 
 	ev := events.New(cfg.CentrifugoAPIURL, cfg.CentrifugoAPIKey)
 	profileRepo := profile.NewRepo(pool.Pool)
+	// Shared account repo for per-role agreement consent lookups (accounts table).
+	accountRepo := auth.NewRepo(pool.Pool)
 
 	// Object storage for identity-verification selfies (optional in dev).
 	var selfieStore *objectstore.Store
@@ -200,6 +202,9 @@ func main() {
 	go runWeeklyPayoutWorker(ctx, walletRepo, logger)
 	sessionSvc.SetEscrow(walletRepo, int64(cfg.SessionFeePaise))
 	sessionSvc.SetGhostWindow(time.Duration(cfg.GhostWindowSec) * time.Second)
+	// Server-side consent enforcement: seek requires the seeker agreement,
+	// go-online requires the listener agreement (belt-and-suspenders over client).
+	sessionSvc.SetAgreementGate(accountRepo)
 
 	// Waitlist: gates the seek action (listening is never gated). Inert unless
 	// WAITLIST_ENABLED. The admission worker promotes the queue to maintain capacity.
@@ -235,6 +240,7 @@ func main() {
 	aiSvc := aicompanion.NewService(walletRepo, sessionRepo, cfg.AIEnabled, int64(cfg.AIRatePaisePerMin), int64(cfg.AIMinStartPaise))
 	aiMemory := aicompanion.NewMemoryRepo(pool.Pool)
 	aiSvc.SetMemory(aiMemory)
+	aiSvc.SetAgreementGate(accountRepo)
 	aiHandler := aicompanion.NewHandler(aiSvc, authMW)
 	aiInternalHandler := aicompanion.NewInternalHandler(aiMemory, cfg.AgentInternalToken)
 

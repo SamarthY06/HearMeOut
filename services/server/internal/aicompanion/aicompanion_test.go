@@ -70,6 +70,32 @@ func (f *fakeSessions) PauseAISession(_ context.Context, _ uuid.UUID) (uuid.UUID
 	return f.convID, nil
 }
 
+// fakeAgreement is a stub seeker-agreement gate.
+type fakeAgreement struct{ accepted bool }
+
+func (f fakeAgreement) SeekerAgreementAccepted(_ context.Context, _ uuid.UUID) (bool, error) {
+	return f.accepted, nil
+}
+
+// A seeker who hasn't accepted the seeker agreement can't start an AI session,
+// even with a funded wallet. Accepting clears the gate.
+func TestStart_SeekerAgreementGate(t *testing.T) {
+	ctx := context.Background()
+	seeker := uuid.New()
+
+	blocked := NewService(newWallet(100000), &fakeSessions{}, true, 1500, 1500)
+	blocked.SetAgreementGate(fakeAgreement{accepted: false})
+	if _, err := blocked.Start(ctx, seeker, "", "", uuid.Nil); !errors.Is(err, ErrSeekerAgreementRequired) {
+		t.Errorf("start without agreement = %v, want ErrSeekerAgreementRequired", err)
+	}
+
+	ok := NewService(newWallet(100000), &fakeSessions{}, true, 1500, 1500)
+	ok.SetAgreementGate(fakeAgreement{accepted: true})
+	if _, err := ok.Start(ctx, seeker, "", "", uuid.Nil); err != nil {
+		t.Errorf("start with accepted agreement: %v", err)
+	}
+}
+
 func TestStart_RequiresStartFloor(t *testing.T) {
 	ctx := context.Background()
 	seeker := uuid.New()

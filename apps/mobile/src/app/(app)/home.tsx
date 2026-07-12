@@ -262,6 +262,11 @@ function IntakeSheet({
         params: { requestId: res.request_id, mode },
       });
     } catch (e) {
+      if (e instanceof ApiRequestError && e.code === "seeker_agreement_required") {
+        onClose();
+        router.push("/(onboard)/agreement");
+        return;
+      }
       if (e instanceof ApiRequestError && e.code === "waitlisted") {
         onClose();
         router.push("/(app)/waitlist");
@@ -743,7 +748,12 @@ function ListenerAvailable() {
     } catch (e) {
       // Verification gate: show a friendly, status-specific title instead of the
       // generic "Could not update" so a listener awaiting review isn't confused.
-      if (e instanceof ApiRequestError && e.code === "verification_pending") {
+      if (
+        e instanceof ApiRequestError &&
+        e.code === "listener_agreement_required"
+      ) {
+        router.push("/(app)/responsibilities");
+      } else if (e instanceof ApiRequestError && e.code === "verification_pending") {
         appAlert(t("listener.underReview"), e.message);
       } else if (
         e instanceof ApiRequestError &&

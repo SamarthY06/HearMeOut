@@ -20,6 +20,12 @@ var (
 	ErrForbidden           = errors.New("session: not a participant")
 	ErrInsufficientBalance = errors.New("session: insufficient wallet balance")
 	ErrWaitlisted          = errors.New("session: seeker is waitlisted")
+	// ErrSeekerAgreementRequired means the seeker has not accepted the seeker
+	// agreement yet (server-side consent gate; -> 403 seeker_agreement_required).
+	ErrSeekerAgreementRequired = errors.New("session: seeker agreement not accepted")
+	// ErrListenerAgreementRequired means the listener has not accepted the
+	// listener agreement (server-side consent gate; -> 403 listener_agreement_required).
+	ErrListenerAgreementRequired = errors.New("session: listener agreement not accepted")
 )
 
 // InsufficientBalanceError enriches ErrInsufficientBalance with the amounts the
@@ -39,6 +45,14 @@ func (e *InsufficientBalanceError) Unwrap() error { return ErrInsufficientBalanc
 type Admission interface {
 	RequireAdmitted(ctx context.Context, accountID uuid.UUID) error
 	Admit(ctx context.Context, accountID uuid.UUID) error
+}
+
+// AgreementGate reports per-role agreement acceptance (implemented by
+// *auth.Repo). Optional; nil disables server-side consent enforcement (e.g. in
+// tests). A single indexed accounts lookup, cheap enough for the hot paths.
+type AgreementGate interface {
+	SeekerAgreementAccepted(ctx context.Context, accountID uuid.UUID) (bool, error)
+	ListenerAgreementAccepted(ctx context.Context, accountID uuid.UUID) (bool, error)
 }
 
 // Escrow holds/settles/releases a seeker's session fee (implemented by
@@ -98,6 +112,7 @@ type Service struct {
 	blocks      BlockLookup
 	ghostWindow time.Duration
 	callEvents  CallEventEmitter
+	agreements  AgreementGate
 	now         func() time.Time
 }
 
@@ -123,6 +138,20 @@ func (s *Service) SetEscrow(e Escrow, feePaise int64) {
 
 // SetAdmission attaches waitlist gating for the seek action. nil = no gating.
 func (s *Service) SetAdmission(a Admission) { s.admission = a }
+
+// SetAgreementGate attaches per-role agreement enforcement (seek requires the
+// seeker agreement; go-online requires the listener agreement). nil = disabled.
+func (s *Service) SetAgreementGate(g AgreementGate) { s.agreements = g }
+
+// ListenerAgreementAccepted reports whether a listener has accepted the listener
+// agreement. Used by the go-online handler as a server-side consent gate. With
+// no gate configured it reports true (enforcement disabled, e.g. in tests).
+func (s *Service) ListenerAgreementAccepted(ctx context.Context, id uuid.UUID) (bool, error) {
+	if s.agreements == nil {
+		return true, nil
+	}
+	return s.agreements.ListenerAgreementAccepted(ctx, id)
+}
 
 // SetCallEvents attaches the emitter that posts call-start/end chips into the
 // chat thread. nil = no chips.
@@ -170,6 +199,18 @@ func (s *Service) Heartbeat(ctx context.Context, listenerID uuid.UUID) (bool, er
 func (s *Service) Request(ctx context.Context, seekerID uuid.UUID, mode, genderPref string, topics []string, intent *string, preferred *uuid.UUID) (RequestResult, error) {
 	if mode != "chat" && mode != "call" {
 		return RequestResult{}, ErrInvalidMode
+	}
+
+	// Consent gate (server-side belt-and-suspenders over the client redirect): a
+	// seeker must have accepted the seeker agreement before they can search.
+	if s.agreements != nil {
+		ok, err := s.agreements.SeekerAgreementAccepted(ctx, seekerID)
+		if err != nil {
+			return RequestResult{}, err
+		}
+		if !ok {
+			return RequestResult{}, ErrSeekerAgreementRequired
+		}
 	}
 
 	// Waitlist gate (seek-only; listening is never gated).

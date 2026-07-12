@@ -127,6 +127,8 @@ func mapErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusPaymentRequired, "insufficient_balance", "please top up to keep talking")
 	case errors.Is(err, ErrNotOwner):
 		writeErr(w, http.StatusForbidden, "forbidden", "not your session")
+	case errors.Is(err, ErrSeekerAgreementRequired):
+		writeErr(w, http.StatusForbidden, "seeker_agreement_required", "Please accept the seeker agreement to continue.")
 	default:
 		writeErr(w, http.StatusInternalServerError, "internal", "AI companion error")
 	}

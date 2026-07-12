@@ -234,6 +234,36 @@ func (r *Repo) GetByID(ctx context.Context, id uuid.UUID) (Account, error) {
 	return a, nil
 }
 
+// SeekerAgreementAccepted reports whether the account has accepted the seeker
+// agreement (seeker_agreement_accepted_at IS NOT NULL). A single indexed
+// primary-key lookup; used for server-side consent enforcement on the seek /
+// AI-start paths (belt-and-suspenders over the client redirect).
+func (r *Repo) SeekerAgreementAccepted(ctx context.Context, id uuid.UUID) (bool, error) {
+	return r.agreementAccepted(ctx, id, "seeker_agreement_accepted_at")
+}
+
+// ListenerAgreementAccepted reports whether the account has accepted the
+// listener agreement (listener_agreement_accepted_at IS NOT NULL). Used to gate
+// going online (belt-and-suspenders over the client redirect).
+func (r *Repo) ListenerAgreementAccepted(ctx context.Context, id uuid.UUID) (bool, error) {
+	return r.agreementAccepted(ctx, id, "listener_agreement_accepted_at")
+}
+
+// agreementAccepted reads whether a per-role agreement timestamp is set. col is
+// a fixed internal constant (never user input), so string-building the column is
+// safe here.
+func (r *Repo) agreementAccepted(ctx context.Context, id uuid.UUID, col string) (bool, error) {
+	var ok bool
+	err := r.pool.QueryRow(ctx, `SELECT `+col+` IS NOT NULL FROM accounts WHERE id = $1`, id).Scan(&ok)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrAccountNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("repo: agreement accepted: %w", err)
+	}
+	return ok, nil
+}
+
 // ErrNoDB signals the repo has no database configured (only happens in unit
 // tests that stub auth with a nil pool). Callers treat it as "cannot verify" and
 // skip the check; production always has a real pool.
