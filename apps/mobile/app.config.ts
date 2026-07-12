@@ -54,10 +54,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ios: {
     bundleIdentifier: 'me.hearmeout.app',
     // Increment on each iOS upload (TestFlight rejects duplicates). Build 5 was
-    // the pre-redesign upload; 6 is the full redesign batch (matches Android v12).
+    // the pre-redesign upload; 6 is the full redesign batch (matches Android v12);
+    // 7 ships the chat keyboard/auto-scroll + find-a-listener intake sheet scroll
+    // fixes (matches Android versionCode 16).
     // CFBundleShortVersionString (version '1.0.0') is what users see; buildNumber
     // is the internal, invisible counter.
-    buildNumber: '6',
+    buildNumber: '7',
     supportsTablet: false,
     infoPlist: {
       // Uses only standard/exempt encryption (HTTPS); auto-answers App Store
