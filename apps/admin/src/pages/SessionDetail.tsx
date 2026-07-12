@@ -29,6 +29,12 @@ export function SessionDetail() {
   };
 
   const d: Detail | null = data;
+  // AI sessions (and any with no content) return these as null, not []. Guard so
+  // .length / .map never crash the whole page.
+  const messages = d?.messages ?? [];
+  const transcripts = d?.transcripts ?? [];
+  const verdicts = d?.verdicts ?? [];
+  const flags = d?.flags ?? [];
 
   return (
     <div className="page">
@@ -63,7 +69,7 @@ export function SessionDetail() {
               </div>
             </section>
 
-            {d.messages.length > 0 ? (
+            {messages.length > 0 ? (
               <section className="card">
                 <div className="card-head">
                   <h2>Chat</h2>
@@ -72,7 +78,7 @@ export function SessionDetail() {
                   </span>
                 </div>
                 <div className="chat">
-                  {d.messages.map((m) => (
+                  {messages.map((m) => (
                     <div className={`bubble ${m.sender_id === d.session.seeker_id ? 'left' : 'right'}`} key={m.id}>
                       <div className="bubble-meta">
                         {m.sender_alias} · {new Date(m.sent_at).toLocaleTimeString()}
@@ -84,14 +90,14 @@ export function SessionDetail() {
               </section>
             ) : null}
 
-            {d.transcripts.length > 0 ? (
+            {transcripts.length > 0 ? (
               <section className="card">
                 <div className="card-head">
                   <h2>Call transcript</h2>
                   <span className="lock">🔒 decrypted · audited</span>
                 </div>
                 <div className="chat">
-                  {d.transcripts.map((s) => (
+                  {transcripts.map((s) => (
                     <div className={`bubble ${s.speaker_role === 'listener' ? 'right' : 'left'}`} key={s.id}>
                       <div className="bubble-meta">
                         {s.speaker_alias || s.speaker_role} · {s.speaker_role}
@@ -104,7 +110,7 @@ export function SessionDetail() {
               </section>
             ) : null}
 
-            {d.messages.length === 0 && d.transcripts.length === 0 ? (
+            {messages.length === 0 && transcripts.length === 0 ? (
               <section className="card">
                 <Empty>No conversation content yet (call not started or transcription off).</Empty>
               </section>
@@ -139,17 +145,17 @@ export function SessionDetail() {
               <div className="card-head">
                 <h2>AI safety timeline</h2>
               </div>
-              {d.verdicts.length === 0 ? (
+              {verdicts.length === 0 ? (
                 <Empty>No safety verdicts recorded.</Empty>
               ) : (
                 <ul className="timeline">
-                  {d.verdicts.map((v) => (
+                  {verdicts.map((v) => (
                     <li key={v.id} className={`tl sev${Math.min(v.severity, 3)}`}>
                       <div className="tl-top">
                         <SeverityTag severity={v.severity} label={ACTION_LABEL[v.action] ?? v.action} />
                         <span className="muted small">{v.source}</span>
                       </div>
-                      <div className="tl-cats">{v.categories.length ? v.categories.join(', ') : 'no categories'}</div>
+                      <div className="tl-cats">{(v.categories ?? []).length ? (v.categories ?? []).join(', ') : 'no categories'}</div>
                       {v.rationale ? <div className="muted small">{v.rationale}</div> : null}
                       <div className="muted xsmall">
                         {v.model} · {new Date(v.created_at).toLocaleString()}
@@ -160,13 +166,13 @@ export function SessionDetail() {
               )}
             </section>
 
-            {d.flags.length > 0 ? (
+            {flags.length > 0 ? (
               <section className="card">
                 <div className="card-head">
                   <h2>Flags</h2>
                 </div>
                 <div className="flag-list">
-                  {d.flags.map((f) => (
+                  {flags.map((f) => (
                     <div className="flag-row" key={f.id}>
                       <span className={`tag sev${Math.min(f.severity, 3)}`}>{f.category}</span>
                       <span className="muted small">
