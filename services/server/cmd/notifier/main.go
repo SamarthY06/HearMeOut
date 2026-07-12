@@ -38,7 +38,7 @@ func main() {
 
 	// Push sender: FCM in prod, mock otherwise (so a mis-config never crashes it).
 	var notifier push.Notifier = push.NewMockSender(logger)
-	if creds := fcmCreds(); creds != nil {
+	if creds := fcmCreds(logger); creds != nil {
 		if s, err := push.NewFCMSender(ctx, creds, os.Getenv("FCM_PROJECT_ID")); err == nil {
 			notifier = s
 			logger.Info("notifier using FCM", "project", os.Getenv("FCM_PROJECT_ID"))
@@ -96,15 +96,24 @@ func run(ctx context.Context, logger *slog.Logger, bc *notify.Broadcaster, perDa
 	}
 }
 
-func fcmCreds() []byte {
+// fcmCreds loads the FCM service-account JSON from a file path or an inline env
+// var. It is intentionally non-fatal (a missing key must not crash the container)
+// but LOUD: a set-but-unreadable file, or no creds at all, is logged at error
+// level making the silent fall-back to the MOCK sender (which delivers NO real
+// pushes) obvious in the logs instead of a mystery.
+func fcmCreds(logger *slog.Logger) []byte {
 	if p := os.Getenv("FCM_CREDENTIALS_FILE"); p != "" {
-		if b, err := os.ReadFile(p); err == nil {
-			return b
+		b, err := os.ReadFile(p)
+		if err != nil {
+			logger.Error("FCM credentials file unreadable - FALLING BACK TO MOCK sender (no real pushes will be delivered)", "path", p, "err", err)
+			return nil
 		}
+		return b
 	}
 	if j := os.Getenv("FCM_CREDENTIALS_JSON"); j != "" {
 		return []byte(j)
 	}
+	logger.Error("no FCM credentials configured (FCM_CREDENTIALS_FILE / FCM_CREDENTIALS_JSON both unset) - FALLING BACK TO MOCK sender (no real pushes will be delivered)")
 	return nil
 }
 

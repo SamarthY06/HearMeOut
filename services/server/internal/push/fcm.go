@@ -103,14 +103,21 @@ func (f *FCMSender) Notify(ctx context.Context, device devices.Device, n Notific
 	return nil
 }
 
-// buildFCMMessage assembles a high-priority data-only message. Data values must
-// be strings; the client turns them into the native incoming-call UI.
+// buildFCMMessage assembles a high-priority incoming-call message. It carries
+// BOTH a notification block (title + body) so Android's system tray renders the
+// call even when the app is backgrounded or killed, AND the data payload the
+// client turns into the native incoming-call UI / ring routing when it is alive.
+// Data values must be strings.
 func buildFCMMessage(token string, p CallPush) map[string]any {
 	return map[string]any{
 		"message": map[string]any{
 			"token": token,
 			"android": map[string]any{
 				"priority": "high",
+			},
+			"notification": map[string]string{
+				"title": "Incoming call",
+				"body":  fmt.Sprintf("%s wants to talk", p.CallerAlias),
 			},
 			"data": map[string]string{
 				"type":         p.Type,

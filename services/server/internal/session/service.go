@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -90,6 +91,15 @@ type Publisher interface {
 	Publish(ctx context.Context, channel string, data json.RawMessage) error
 }
 
+// Notifier fans a visible tray push out to every device an account owns (wakes a
+// backgrounded/killed app), so a seeker/listener learns of a match even when
+// their in-app realtime channel isn't connected. Implemented by *push.Pusher via
+// a thin main.go adapter (keeps this package free of the push import). Optional;
+// nil disables match pushes (the realtime event still fires either way).
+type Notifier interface {
+	NotifyAccount(ctx context.Context, accountID uuid.UUID, title, body string, data map[string]string) error
+}
+
 // CallEventEmitter posts a WhatsApp-style system call-event chip into a
 // session's chat thread (durable + live). Implemented by realtime.Service.
 // Optional; nil disables call-event chips. event is "call_started" or
@@ -106,6 +116,7 @@ type Service struct {
 	reqs        *reqStore
 	prefs       PreferenceLookup
 	notifier    Publisher
+	pusher      Notifier
 	escrow      Escrow
 	fee         int64
 	admission   Admission
@@ -138,6 +149,27 @@ func (s *Service) SetEscrow(e Escrow, feePaise int64) {
 
 // SetAdmission attaches waitlist gating for the seek action. nil = no gating.
 func (s *Service) SetAdmission(a Admission) { s.admission = a }
+
+// SetNotifier attaches the device push fan-out used to tell a listener a seeker
+// wants them, and a seeker they've been connected. Optional; nil leaves those
+// pushes off (the in-app realtime events are unaffected). Best-effort either way.
+func (s *Service) SetNotifier(n Notifier) { s.pusher = n }
+
+// pushNotify delivers a best-effort visible tray push to one account. It runs in
+// a detached goroutine with its own timeout so a slow FCM/APNs round-trip never
+// blocks or fails the match dispatch. A failure is logged, never propagated.
+func (s *Service) pushNotify(accountID uuid.UUID, title, body string, data map[string]string) {
+	if s.pusher == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := s.pusher.NotifyAccount(ctx, accountID, title, body, data); err != nil {
+			slog.Warn("session: match push failed", "err", err, "account", accountID)
+		}
+	}()
+}
 
 // SetAgreementGate attaches per-role agreement enforcement (seek requires the
 // seeker agreement; go-online requires the listener agreement). nil = disabled.
@@ -684,9 +716,25 @@ func (s *Service) publishOffer(ctx context.Context, req *matchReq, listenerID uu
 		"expiresInSec": offerTTLSec,
 	})
 	_ = s.notifier.Publish(ctx, "user:"+listenerID.String(), payload)
+
+	// Wake the listener's phone too (their app may be backgrounded/killed), so an
+	// incoming offer isn't missed just because their realtime channel is asleep.
+	s.pushNotify(listenerID, "Someone wants to talk",
+		"A seeker is looking for a listener right now.",
+		map[string]string{"type": "session.offered", "requestId": req.ID, "mode": req.Mode})
 }
 
 func (s *Service) publishMatched(ctx context.Context, seekerID uuid.UUID, sess Session, listenerAlias string) {
+	// Push first so the seeker learns they're connected even if their app has
+	// backgrounded during the search (the realtime event below only reaches a live
+	// channel). The listener alias is already shown in-app, so it's safe in the body.
+	body := "Your listener is ready to talk."
+	if listenerAlias != "" {
+		body = listenerAlias + " is ready to talk."
+	}
+	s.pushNotify(seekerID, "You're connected", body,
+		map[string]string{"type": "session.matched", "sessionId": sess.ID.String(), "mode": sess.Mode})
+
 	if s.notifier == nil {
 		return
 	}

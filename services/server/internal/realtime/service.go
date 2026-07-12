@@ -108,6 +108,7 @@ type Service struct {
 	terminator Terminator
 	engage     Engager
 	tier2      *AsyncModerator
+	pusher     Notifier
 	log        SafetyLogger
 	now        func() time.Time
 }
@@ -116,6 +117,16 @@ type Service struct {
 // gate settlement: a listener who chats has "shown up".
 type Engager interface {
 	MarkEngaged(ctx context.Context, sessionID, accountID uuid.UUID)
+}
+
+// Notifier fans a visible tray push out to every device an account owns, so the
+// message recipient is alerted even when their app is backgrounded/killed and
+// their realtime channel is asleep. Implemented by *push.Pusher via a thin
+// main.go adapter (keeps this package free of the push import). Optional; nil
+// disables new-message pushes (live delivery via the session channel is
+// unaffected).
+type Notifier interface {
+	NotifyAccount(ctx context.Context, accountID uuid.UUID, title, body string, data map[string]string) error
 }
 
 // NewService wires the realtime service.
@@ -128,6 +139,10 @@ func (s *Service) SetPersister(p Persister) { s.persist = p }
 
 // SetEngagement attaches the engagement recorder (best-effort per message).
 func (s *Service) SetEngagement(e Engager) { s.engage = e }
+
+// SetNotifier attaches the device push fan-out used to alert a message recipient
+// when their app is backgrounded. Optional; nil disables new-message pushes.
+func (s *Service) SetNotifier(n Notifier) { s.pusher = n }
 
 // SetAsyncModeration enables two-tier moderation: Tier-1 PII redaction stays
 // synchronous, while the (slow) semantic scan moves off the hot path into the
@@ -278,6 +293,9 @@ func (s *Service) SendMessage(ctx context.Context, sessionID, senderID uuid.UUID
 		if err := s.pub.Publish(ctx, "session:"+sessionID.String(), raw); err != nil && s.log != nil {
 			s.log.Warn("realtime: live publish failed (message stored, delivered via history)", "session", sessionID.String(), "err", err)
 		}
+		// Wake the RECIPIENT's phone (never the sender) so a backgrounded/killed app
+		// still surfaces the message. Best-effort, off the hot path.
+		s.notifyRecipient(ctx, sessionID, senderID)
 	}
 
 	// Durably persist (encrypted) + record the verdict. Best-effort: a hiccup in
@@ -339,6 +357,40 @@ func (s *Service) notifySender(ctx context.Context, senderID uuid.UUID, v safety
 		return
 	}
 	_ = s.pub.Publish(ctx, "user:"+senderID.String(), raw)
+}
+
+// notifyRecipient wakes the OTHER session participant's devices with a generic
+// new-message push. It is best-effort and privacy-conscious: the body carries no
+// message content (this app's conversations are sensitive, so nothing is surfaced
+// on a lock screen), only that a message arrived. The sender is never notified,
+// and the AI/system listener bot is skipped (it has no device to push to). Runs
+// in a detached goroutine so a slow FCM/APNs round-trip never touches the send
+// hot path. Called only from SendMessage, whose messages are always kind "text"
+// (system call-event chips go through EmitCallEvent and are never pushed here).
+func (s *Service) notifyRecipient(ctx context.Context, sessionID, senderID uuid.UUID) {
+	if s.pusher == nil {
+		return
+	}
+	seeker, listener, err := s.member.Participants(ctx, sessionID)
+	if err != nil {
+		return
+	}
+	recipient := listener
+	if senderID == listener {
+		recipient = seeker
+	}
+	// Don't push to the sender themselves, or to the AI/system listener bot.
+	if recipient == senderID || recipient == systemSenderID {
+		return
+	}
+	go func() {
+		nctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := s.pusher.NotifyAccount(nctx, recipient, "New message", "You have a new message.",
+			map[string]string{"type": "message", "sessionId": sessionID.String()}); err != nil && s.log != nil {
+			s.log.Warn("realtime: new-message push failed", "session", sessionID.String(), "err", err)
+		}
+	}()
 }
 
 // History returns recent messages for a member of the session.

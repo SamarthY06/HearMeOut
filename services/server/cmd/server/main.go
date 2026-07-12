@@ -350,6 +350,13 @@ func main() {
 		}
 	}
 	pusher := push.NewPusher(devicesRepo, pushSender, logger)
+	// Wake a user's phone (backgrounded/killed app) on the match + new-message
+	// events, reusing the same FCM/APNs pusher as incoming calls. The session and
+	// realtime packages define their own tiny Notifier seam (no push import); this
+	// adapter bridges them to *push.Pusher. All such pushes are best-effort.
+	matchNotifier := pushNotifier{pusher}
+	sessionSvc.SetNotifier(matchNotifier)
+	realtimeSvc.SetNotifier(matchNotifier)
 
 	callsSvc := calls.NewService(
 		calls.NewLiveKitMinter(cfg.LiveKitAPIKey, cfg.LiveKitAPISecret),
@@ -470,6 +477,18 @@ func main() {
 		os.Exit(1)
 	}
 	logger.Info("server stopped cleanly")
+}
+
+// pushNotifier adapts *push.Pusher to the (accountID, title, body, data) Notifier
+// seam that the session and realtime packages define, so those packages never
+// import push (no import cycle). The pusher renders the title + body to every
+// device an account owns; data is reserved for future tap-through routing. The
+// call is best-effort inside the pusher, so this adapter never returns an error.
+type pushNotifier struct{ p *push.Pusher }
+
+func (n pushNotifier) NotifyAccount(ctx context.Context, accountID uuid.UUID, title, body string, _ map[string]string) error {
+	n.p.NotifyAccount(ctx, accountID, push.Notification{Title: title, Body: body})
+	return nil
 }
 
 // runAdmissionWorker periodically promotes the waitlist to keep the active-seeker
