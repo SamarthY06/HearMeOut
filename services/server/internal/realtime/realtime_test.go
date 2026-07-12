@@ -3,6 +3,7 @@ package realtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -178,6 +179,42 @@ func TestService_SendAndHistory(t *testing.T) {
 	// non-member cannot read history
 	if _, err := svc.History(ctx, sid, stranger, 50); err != ErrNotMember {
 		t.Errorf("stranger history err = %v, want ErrNotMember", err)
+	}
+}
+
+// failPublisher always errors, standing in for an unreachable/misconfigured
+// Centrifugo.
+type failPublisher struct{}
+
+func (failPublisher) Publish(_ context.Context, _ string, _ json.RawMessage) error {
+	return errors.New("centrifugo unreachable: connection refused")
+}
+
+// A live fan-out failure must NOT fail the send: the message is already stored
+// in Redis history (and durably persisted), so the peer reconciles via history.
+// Regression for the prod bug where a Centrifugo outage 500'd every send even
+// though the message was saved.
+func TestService_SendSucceedsWhenPublishFails(t *testing.T) {
+	rdb := testRedis(t)
+	seeker, listener := uuid.New(), uuid.New()
+	svc := NewService(NewTokenMinter("s"), NewChatStore(rdb), failPublisher{}, memberOf(seeker, listener))
+	ctx := context.Background()
+	sid := uuid.New()
+
+	msg, err := svc.SendMessage(ctx, sid, seeker, "Calm River", "hello there", "c1")
+	if err != nil {
+		t.Fatalf("send must not fail on publish error, got: %v", err)
+	}
+	if msg.ID == "" || msg.Body != "hello there" {
+		t.Fatalf("unexpected message: %+v", msg)
+	}
+	// Message is in history despite the publish failure, so the peer still sees it.
+	hist, err := svc.History(ctx, sid, listener, 50)
+	if err != nil {
+		t.Fatalf("history: %v", err)
+	}
+	if len(hist) != 1 || hist[0].Body != "hello there" {
+		t.Fatalf("history = %+v, want one 'hello there'", hist)
 	}
 }
 

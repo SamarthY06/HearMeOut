@@ -265,11 +265,18 @@ func (s *Service) SendMessage(ctx context.Context, sessionID, senderID uuid.UUID
 	// Deliver the (possibly redacted) message unless we're terminating - a
 	// terminate-grade message is never relayed to the other party.
 	if !terminate {
+		// Redis history is the delivery source of truth: GET /messages reads it, so
+		// the peer sees the message on its next fetch / reconnect. This must succeed.
 		if err := s.store.Append(ctx, sessionID, raw); err != nil {
 			return Message{}, err
 		}
-		if err := s.pub.Publish(ctx, "session:"+sessionID.String(), raw); err != nil {
-			return Message{}, err
+		// Live fan-out is best-effort: a Centrifugo hiccup (or outage) must not fail
+		// a send whose message is already durably stored (Redis history + the
+		// Postgres audit below). The client reconciles missed live events via
+		// history on reconnect, so we log and carry on rather than 500 the sender
+		// and make them think a stored message was lost.
+		if err := s.pub.Publish(ctx, "session:"+sessionID.String(), raw); err != nil && s.log != nil {
+			s.log.Warn("realtime: live publish failed (message stored, delivered via history)", "session", sessionID.String(), "err", err)
 		}
 	}
 

@@ -264,6 +264,15 @@ services:
       CENTRIFUGO_TOKEN_HMAC_SECRET_KEY: ${CENTRIFUGO_TOKEN_HMAC}
       CENTRIFUGO_ALLOWED_ORIGINS: "*"
       CENTRIFUGO_HEALTH: "true"
+      # Channel namespaces. WITHOUT these, every "session:" / "user:" subscribe and
+      # publish is rejected with "unknown channel" (code 102) - which silently broke
+      # ALL live delivery on prod: chat messages, incoming-call invites, and match
+      # notifications. Mirrors infra/centrifugo/config.json (the file is not mounted
+      # in prod, which runs env-only), supplied here as a JSON array env var.
+      CENTRIFUGO_NAMESPACES: >-
+        [{"name":"user","presence":false,"history_size":0,"history_ttl":"0s"},
+        {"name":"session","presence":true,"history_size":50,"history_ttl":"600s","join_leave":true},
+        {"name":"presence","presence":false,"history_size":0,"history_ttl":"0s"}]
 
   minio:
     image: minio/minio:latest
