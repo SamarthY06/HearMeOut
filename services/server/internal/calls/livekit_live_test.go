@@ -25,7 +25,7 @@ func TestLiveKit_AcceptsOurSigning(t *testing.T) {
 	secret := envOr("HMO_TEST_LIVEKIT_API_SECRET", "devsecret0000000000000000000000000000")
 
 	m := NewLiveKitMinter(key, secret)
-	adminTok, err := m.mint("server", "", videoGrant{RoomList: true}, time.Minute)
+	adminTok, err := m.mint("server", "", videoGrant{RoomList: true}, nil, time.Minute)
 	if err != nil {
 		t.Fatalf("mint admin token: %v", err)
 	}

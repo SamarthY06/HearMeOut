@@ -16,11 +16,28 @@ type videoGrant struct {
 	CanSubscribe bool   `json:"canSubscribe,omitempty"`
 }
 
+// roomAgentDispatch mirrors LiveKit's RoomAgentDispatch: it names an agent to
+// explicitly dispatch into the room. Field names are the protojson (camelCase)
+// form the LiveKit server parses out of the token's roomConfig claim.
+type roomAgentDispatch struct {
+	AgentName string `json:"agentName"`
+}
+
+// roomConfiguration mirrors the parts of LiveKit's RoomConfiguration we use: the
+// list of agents to dispatch when the room is first created. Embedded in the join
+// token's "roomConfig" claim. We deliberately omit RoomAgentDispatch.metadata to
+// stay compatible across server versions (some reject the field); the agent reads
+// everything it needs from /internal/v1/ai/context keyed by the room = session id.
+type roomConfiguration struct {
+	Agents []roomAgentDispatch `json:"agents,omitempty"`
+}
+
 // lkClaims is a LiveKit access token. LiveKit verifies HS256 JWTs whose issuer
 // is the API key and signature is the API secret.
 type lkClaims struct {
-	Name  string     `json:"name,omitempty"`
-	Video videoGrant `json:"video"`
+	Name       string             `json:"name,omitempty"`
+	Video      videoGrant         `json:"video"`
+	RoomConfig *roomConfiguration `json:"roomConfig,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -38,21 +55,38 @@ func NewLiveKitMinter(apiKey, apiSecret string) *LiveKitMinter {
 }
 
 // RoomToken mints a join token for a participant: audio publish + subscribe in
-// the given room (= session id), identity is the UUID only (no PII).
+// the given room (= session id), identity is the UUID only (no PII). No agent is
+// dispatched, so human call rooms never get the AI companion.
 func (m *LiveKitMinter) RoomToken(identity, name, room string, ttl time.Duration) (string, error) {
-	return m.mint(identity, name, videoGrant{
+	return m.mint(identity, name, callGrant(room), nil, ttl)
+}
+
+// RoomTokenWithAgent is RoomToken plus an EXPLICIT dispatch of the named LiveKit
+// agent into the room when it is first created. Used only for AI-companion rooms:
+// the companion worker registers under this name (so LiveKit no longer auto-joins
+// every room), and the seeker's token is what creates the AI room, so the agent
+// is dispatched exactly once, and only ever to AI sessions.
+func (m *LiveKitMinter) RoomTokenWithAgent(identity, name, room, agentName string, ttl time.Duration) (string, error) {
+	rc := &roomConfiguration{Agents: []roomAgentDispatch{{AgentName: agentName}}}
+	return m.mint(identity, name, callGrant(room), rc, ttl)
+}
+
+// callGrant is the standard audio publish+subscribe grant for a call room.
+func callGrant(room string) videoGrant {
+	return videoGrant{
 		Room:         room,
 		RoomJoin:     true,
 		CanPublish:   true,
 		CanSubscribe: true,
-	}, ttl)
+	}
 }
 
-func (m *LiveKitMinter) mint(identity, name string, grant videoGrant, ttl time.Duration) (string, error) {
+func (m *LiveKitMinter) mint(identity, name string, grant videoGrant, rc *roomConfiguration, ttl time.Duration) (string, error) {
 	now := m.now()
 	claims := lkClaims{
-		Name:  name,
-		Video: grant,
+		Name:       name,
+		Video:      grant,
+		RoomConfig: rc,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    m.apiKey,
 			Subject:   identity,

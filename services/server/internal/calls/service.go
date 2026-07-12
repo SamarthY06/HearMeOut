@@ -22,6 +22,12 @@ const (
 	callTokenTTL = 2 * time.Hour
 	turnCredTTL  = 2 * time.Hour
 	ringTTLSec   = 20
+	// aiCompanionAgentName is the registered name of the LiveKit AI-companion
+	// worker (services/agent/companion.py). It MUST match that worker's
+	// WorkerOptions(agent_name=...) so LiveKit routes the explicit dispatch. Only
+	// AI (mode="ai") rooms embed it in the join token; human call rooms never do,
+	// so the AI agent can only ever join AI sessions, never a human call.
+	aiCompanionAgentName = "companion"
 )
 
 // SessionInfo is the minimal session data needed to authorize a call.
@@ -109,7 +115,14 @@ func (s *Service) GetCallToken(ctx context.Context, sessionID, userID uuid.UUID,
 		return CallToken{}, ErrNotActive
 	}
 
-	token, err := s.lk.RoomToken(userID.String(), alias, sessionID.String(), callTokenTTL)
+	// An AI session dispatches the companion agent into the room via the token;
+	// a human call gets a plain token so no agent is ever dispatched into it.
+	var token string
+	if info.Mode == "ai" {
+		token, err = s.lk.RoomTokenWithAgent(userID.String(), alias, sessionID.String(), aiCompanionAgentName, callTokenTTL)
+	} else {
+		token, err = s.lk.RoomToken(userID.String(), alias, sessionID.String(), callTokenTTL)
+	}
 	if err != nil {
 		return CallToken{}, fmt.Errorf("calls: mint room token: %w", err)
 	}

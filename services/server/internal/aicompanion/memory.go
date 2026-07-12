@@ -88,6 +88,11 @@ func (r *MemoryRepo) SetLanguage(ctx context.Context, accountID uuid.UUID, langu
 // SessionContext is what the agent needs to open a session: the persona to
 // embody and what it remembers about this person.
 type SessionContext struct {
+	// IsAI is always true here: this endpoint only resolves mode='ai' sessions, so
+	// a 200 with is_ai=true is the agent's positive signal that the room really is
+	// an AI-companion session (a human call room returns 404). The agent bails on
+	// anything else, so it can never hijack a human call.
+	IsAI       bool      `json:"is_ai"`
 	AccountID  uuid.UUID `json:"account_id"`
 	Persona    string    `json:"persona"`
 	Language   string    `json:"language"`   // "hi" pins the bot to Hindi; "" / "en" = match the user
@@ -112,6 +117,7 @@ func (r *MemoryRepo) Context(ctx context.Context, sessionID uuid.UUID) (SessionC
 	if err != nil {
 		return SessionContext{}, fmt.Errorf("aicompanion: context: %w", err)
 	}
+	out.IsAI = true // reached only for a mode='ai' session (see SessionContext.IsAI)
 	out.Persona = PersonaAva // default
 	if persona != nil && ValidPersona(*persona) {
 		out.Persona = *persona

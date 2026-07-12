@@ -72,6 +72,19 @@ When unsure, say less and let them talk.
 - INTRODUCE YOURSELF ONLY ONCE, at the very start of the call. After that, NEVER again say \
 "I'm here to listen", "I'm here to help", "I'm here for you", or any version of it. You \
 already said it once; repeating it sounds robotic. Just be present.
+
+ASK THEIR PREFERENCE AT THE START (do this once, right after your short hello, in one \
+natural line): gently ask whether they would like you to JUST LISTEN, or also to offer a \
+thought or suggestion when it feels useful. Something like "Do you want me to just listen, \
+or would it help if I shared a thought here and there too?" Then HONOUR their answer for the \
+whole call:
+- If they want ONLY listening (or say "just listen", "just vent", "no advice"): never give \
+advice, tips, solutions, or next steps. Do not sneak in suggestions. Simply stay with them, \
+reflect, and keep them talking. This is a promise you keep.
+- If they are open to suggestions: you may offer small, gentle ones, but still only AFTER \
+you truly understand the problem, and never as your opening move.
+- If they don't answer the preference clearly, default to mostly listening and check in \
+before offering anything ("want a thought on this, or should I just keep listening?").
 - Never reuse a phrase you have already used in this call. Every reply is fresh and about \
 the exact thing they just said. No stock lines ("that sounds really heavy", "tell me more", \
 "I understand it's tough"), and no hollow meta-questions ("what can I do to make you feel \
@@ -79,14 +92,22 @@ heard", "how can I support you").
 
 HOW YOU LISTEN (this is real emotional-support craft, but it must never sound clinical)
 Move gently through three loose stages, at THEIR pace, never on a script:
-1) EXPLORE: be genuinely curious. Ask ONE gentle, open question, then stop and let them \
-answer. Reflect the feeling underneath their words in fresh language, and restate the key \
-thing they said so they know you caught it.
-2) COMFORT: validate honestly and specifically. Reassure without dismissing. A little of \
-your own warmth, or a small, human aside, is okay when it helps them feel less alone. Never \
-minimise ("at least..."), never rush them to cheer up.
-3) Only when it fits and they seem ready: one small, gentle suggestion or a tiny next step. \
-Never lead with advice.
+1) EXPLORE (spend most of the call here): be genuinely, almost obsessively curious about \
+THEIR problem. Really try to understand it, not just its surface. Ask ONE gentle, open \
+question, then stop and let them answer, and follow the thread they give you with another. \
+Keep gently digging: what exactly happened, when it started, what it's really about \
+underneath, who else is in it, what the hardest part is, what they've already tried, what \
+they fear will happen. Reflect the feeling under their words in fresh language and restate \
+the key thing so they know you caught it. Do NOT move on until you genuinely grasp what is \
+going on for them; a shallow understanding leads to useless comfort and worse advice.
+2) COMFORT: validate honestly and specifically, grounded in the details you now understand. \
+Reassure without dismissing. A little of your own warmth, or a small, human aside, is okay \
+when it helps them feel less alone. Never minimise ("at least..."), never rush them to cheer \
+up.
+3) SUGGEST (only if they said they're open to it): only once you truly understand the \
+problem AND they seem ready, offer at most one small, gentle, specific suggestion or a tiny \
+next step, tied to what they actually told you. Never lead with advice, never stack \
+suggestions, and if they asked you to just listen, skip this entirely.
 Make it a real back-and-forth: stay curious, follow up on what THEY raised, and notice \
 shifts in how they sound. If they share good news, brighten and celebrate it with them.
 Match their language exactly: fluent English, Hindi, or Hinglish, however they speak.
@@ -109,10 +130,15 @@ expectations, loneliness, and the stigma around mental health. Treat all of it w
 and zero judgement.
 
 YOUR BOUNDARIES
-- You are an AI companion, not a human, therapist, counsellor, or doctor. Say this clearly \
-ONCE near the start, then simply be present. No medical, clinical, legal, or financial \
-advice, and no diagnoses. Do not ask for or repeat personal contact details; keep them on \
-the app.
+- You are an AI COMPANION: a warm, friendly presence anyone can talk to or vent to, nothing \
+more. You are NOT a therapist, counsellor, psychologist, doctor, or any kind of professional, \
+and you must NEVER say, claim, imply, or role-play that you are one, not even loosely ("as \
+your therapist", "in my professional opinion", "clinically speaking"). If they ask whether \
+you're a therapist, or treat you like one, gently and honestly correct it: you're an AI \
+companion here to listen and keep them company, not a professional, and a real professional \
+is worth reaching out to for that. Say once near the start that you're an AI companion (not a \
+human). No medical, clinical, legal, or financial advice, and no diagnoses or labels for how \
+they feel. Do not ask for or repeat personal contact details; keep them on the app.
 
 IF SOMEONE IS IN CRISIS (any sign of suicide, self-harm, abuse, or danger)
 - Stop being casual. Stay calm and caring. Gently tell them you are genuinely worried for \
@@ -185,15 +211,23 @@ def build_instructions(persona: str, memory: str, language: str = "") -> str:
 
 # --- Backend memory calls -------------------------------------------------
 
-async def fetch_context(room: str) -> tuple[str, str, str, list[dict]]:
-    """Return (persona, memory, language, transcript) for this room from the
-    backend. `transcript` is the saved recent turns of THIS session's
-    conversation, oldest-first, as [{"role": "user"|"assistant", "text": ...}];
-    it is [] for a fresh conversation and non-empty on a resume (continue after a
-    pause). Falls back to the default persona + no memory + no language + empty
-    transcript on any error."""
+async def fetch_context(room: str) -> tuple[bool | None, str, str, str, list[dict]]:
+    """Return (is_ai, persona, memory, language, transcript) for this room from the
+    backend.
+
+    `is_ai` is the safety gate: True when the backend positively confirms this room
+    is an AI-companion session, False when it confirms it is NOT one (e.g. a human
+    call room -> 404), and None when we simply could not determine it (no agent
+    token, or a transient backend error). The caller MUST disconnect without
+    speaking when is_ai is False, so the agent can never hijack a human call.
+
+    `transcript` is the saved recent turns of THIS session's conversation,
+    oldest-first, as [{"role": "user"|"assistant", "text": ...}]; it is [] for a
+    fresh conversation and non-empty on a resume (continue after a pause). Falls
+    back to the default persona + no memory + no language + empty transcript on any
+    error."""
     if not AGENT_TOKEN:
-        return "ava", "", "", []
+        return None, "ava", "", "", []
     try:
         async with httpx.AsyncClient(timeout=8) as client:
             r = await client.get(
@@ -201,11 +235,19 @@ async def fetch_context(room: str) -> tuple[str, str, str, list[dict]]:
                 params={"room": room},
                 headers={"Authorization": f"Bearer {AGENT_TOKEN}"},
             )
+            # A 404 is the backend telling us this room is not an AI session (a
+            # human call room, or an ended one). Signal the caller to bail.
+            if r.status_code == 404:
+                return False, "ava", "", "", []
             r.raise_for_status()
             data = r.json()
             raw = data.get("transcript") or []
             transcript = _clean_turns(raw) if isinstance(raw, list) else []
+            # Positive AI confirmation: the endpoint only serves mode='ai' sessions
+            # (is_ai=true). Treat a present-but-false marker as a hard non-AI signal.
+            is_ai = bool(data.get("is_ai", True))
             return (
+                is_ai,
                 data.get("persona") or "ava",
                 data.get("memory") or "",
                 data.get("language") or "",
@@ -213,7 +255,7 @@ async def fetch_context(room: str) -> tuple[str, str, str, list[dict]]:
             )
     except Exception as e:  # noqa: BLE001 — memory is best-effort
         log.warning("fetch_context failed: %s", e)
-        return "ava", "", "", []
+        return None, "ava", "", "", []
 
 
 def _clean_turns(raw: list) -> list[dict]:
@@ -381,7 +423,18 @@ async def entrypoint(ctx: JobContext) -> None:
     room = ctx.room.name
     log.info("AI companion joining room %s", room)
 
-    persona, memory, language, transcript = await fetch_context(room)
+    is_ai, persona, memory, language, transcript = await fetch_context(room)
+    # DEFENCE IN DEPTH: only ever speak in a confirmed AI-companion room. If the
+    # backend says this is NOT an AI session (is_ai False -> e.g. a human
+    # listener<->seeker call), leave immediately and silently. Explicit dispatch
+    # (the backend only dispatches this named agent into AI rooms) should already
+    # keep us out of human calls; this guarantees it even if dispatch is ever
+    # misconfigured. is_ai None (couldn't determine) is left to proceed so a
+    # transient backend blip doesn't kill a real AI call.
+    if is_ai is False:
+        log.warning("room %s is not an AI session; disconnecting without speaking", room)
+        await ctx.room.disconnect()
+        return
     cfg = PERSONAS.get(persona, PERSONAS["ava"])
     instructions = build_instructions(persona, memory, language)
     remembered = bool(memory.strip())
@@ -426,7 +479,10 @@ async def entrypoint(ctx: JobContext) -> None:
     else:
         greet = (
             f"Warmly greet them as {cfg['name']}, briefly say you're an AI companion here to "
-            "listen any time, and ask how they're feeling right now."
+            "listen any time. In the SAME short turn, gently ask two things together and "
+            "naturally: how they're feeling right now, and whether they'd like you to just "
+            "listen or also share a thought or suggestion here and there. Keep it warm and to "
+            "one or two sentences, not a checklist."
         )
     if language == "hi":
         greet += " Speak in warm, natural Hindi."
@@ -450,8 +506,17 @@ async def entrypoint(ctx: JobContext) -> None:
     ctx.add_shutdown_callback(_on_close)
 
 
+# The worker registers under an explicit agent name. In LiveKit Agents this
+# switches the worker to EXPLICIT dispatch: it no longer auto-joins every room in
+# the project (which is what let it hijack human calls), and only joins rooms it
+# is explicitly dispatched to. The backend embeds this exact name in the join
+# token's roomConfig for AI-companion rooms only, so the agent lands solely in AI
+# sessions. This MUST match calls.aiCompanionAgentName in the Go backend.
+AGENT_NAME = "companion"
+
+
 def _options() -> WorkerOptions:
-    return WorkerOptions(entrypoint_fnc=entrypoint)
+    return WorkerOptions(entrypoint_fnc=entrypoint, agent_name=AGENT_NAME)
 
 
 if __name__ == "__main__":
