@@ -293,6 +293,46 @@ func TestSession_RequestEndReconnect(t *testing.T) {
 	}
 }
 
+// TestConnections_ExcludesAIListener verifies the AI companion (seeded system
+// listener) never surfaces in the human "past listeners" connections list, even
+// when the seeker has had AI sessions. Only the real human listener appears.
+func TestConnections_ExcludesAIListener(t *testing.T) {
+	pool, _ := testDeps(t)
+	ctx := context.Background()
+	repo := NewRepo(pool)
+
+	seeker := makeAccount(t, pool, "seeker", "Seeker")
+	human := makeAccount(t, pool, "listener", "RealHuman")
+
+	// One human session.
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO sessions (seeker_id, listener_id, mode, status) VALUES ($1,$2,'chat','ended')`,
+		seeker, human); err != nil {
+		t.Fatalf("insert human session: %v", err)
+	}
+	// Two AI-companion sessions (via the same path production uses).
+	if _, _, err := repo.CreateAISession(ctx, seeker, uuid.Nil); err != nil {
+		t.Fatalf("create ai session: %v", err)
+	}
+	if _, _, err := repo.CreateAISession(ctx, seeker, uuid.Nil); err != nil {
+		t.Fatalf("create ai session 2: %v", err)
+	}
+
+	conns, err := repo.Connections(ctx, seeker, 20)
+	if err != nil {
+		t.Fatalf("Connections: %v", err)
+	}
+	if len(conns) != 1 {
+		t.Fatalf("connections = %+v, want exactly 1 (human only, AI excluded)", conns)
+	}
+	if conns[0].ListenerID != human {
+		t.Errorf("connection listener = %s, want human %s", conns[0].ListenerID, human)
+	}
+	if conns[0].ListenerID == aiListenerID {
+		t.Error("AI listener leaked into human connections list")
+	}
+}
+
 type capturePub struct {
 	channels []string
 	datas    [][]byte

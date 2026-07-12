@@ -419,10 +419,10 @@ func (r *Repo) Connections(ctx context.Context, seekerID uuid.UUID, limit int) (
 		`SELECT s.listener_id, COALESCE(p.alias,''), MAX(s.started_at) AS last_seen, COUNT(*)
 		   FROM sessions s
 		   LEFT JOIN profiles p ON p.account_id = s.listener_id
-		  WHERE s.seeker_id=$1
+		  WHERE s.seeker_id=$1 AND s.listener_id <> $3
 		  GROUP BY s.listener_id, p.alias
 		  ORDER BY last_seen DESC
-		  LIMIT $2`, seekerID, limit)
+		  LIMIT $2`, seekerID, limit, aiListenerID)
 	if err != nil {
 		return nil, fmt.Errorf("repo: connections: %w", err)
 	}

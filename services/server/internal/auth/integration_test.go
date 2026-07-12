@@ -296,6 +296,65 @@ func TestHandler_HTTPFlow(t *testing.T) {
 	resp.Body.Close()
 }
 
+// TestSocial_DeleteFreesIdentity verifies that SoftDelete archives the account
+// but unlinks the social identity, so signing in again with the same Google
+// identity provisions a genuinely fresh account: the old flags (agreement
+// acceptance, onboarding, listener capability) do not carry over, so the T&C
+// gate and onboarding fire again.
+func TestSocial_DeleteFreesIdentity(t *testing.T) {
+	id := social.Identity{Provider: "google", Subject: "google-sub-del", Email: "del@example.com", EmailVerified: true}
+	svc, _ := newService(t, id)
+	ctx := context.Background()
+
+	acc1, _, err := svc.LoginWithGoogle(ctx, "token")
+	if err != nil {
+		t.Fatalf("first login: %v", err)
+	}
+	// Simulate a fully onboarded user: accept the seeker agreement.
+	if _, err := svc.AcceptAgreement(ctx, acc1.ID, "seeker"); err != nil {
+		t.Fatalf("accept agreement: %v", err)
+	}
+	accepted, err := svc.Me(ctx, acc1.ID)
+	if err != nil {
+		t.Fatalf("me after accept: %v", err)
+	}
+	if !accepted.SeekerAgreementAccepted {
+		t.Fatalf("precondition: seeker agreement not recorded")
+	}
+
+	// Delete the account.
+	if err := svc.DeleteMe(ctx, acc1.ID); err != nil {
+		t.Fatalf("DeleteMe: %v", err)
+	}
+	// The archived account is now tombstoned; GET /v1/me on the old id reflects it.
+	if gone, err := svc.Me(ctx, acc1.ID); err != nil {
+		t.Fatalf("me on deleted id: %v", err)
+	} else if gone.Status != "deleted" {
+		t.Errorf("deleted account status = %q, want deleted", gone.Status)
+	}
+
+	// Signing in again with the SAME identity must mint a brand-new account.
+	acc2, _, err := svc.LoginWithGoogle(ctx, "token")
+	if err != nil {
+		t.Fatalf("re-login after delete: %v", err)
+	}
+	if acc2.ID == acc1.ID {
+		t.Fatalf("re-login returned the archived account %s; identity was not freed", acc1.ID)
+	}
+	if acc2.SeekerAgreementAccepted {
+		t.Error("fresh account has seeker agreement accepted; T&C gate would be skipped")
+	}
+	if acc2.Onboarded {
+		t.Error("fresh account is marked onboarded; onboarding would be skipped")
+	}
+	if acc2.IsListener || acc2.ListenerVerified {
+		t.Error("fresh account inherited listener capability")
+	}
+	if acc2.Status != "active" {
+		t.Errorf("fresh account status = %q, want active", acc2.Status)
+	}
+}
+
 func postJSON(t *testing.T, url string, body any) *http.Response {
 	t.Helper()
 	b, _ := json.Marshal(body)

@@ -108,7 +108,11 @@ func (r *Repo) FindOrCreateByProvider(ctx context.Context, provider, sub, provid
 
 func (r *Repo) getByProvider(ctx context.Context, provider, sub string) (Account, error) {
 	var a Account
-	err := r.pool.QueryRow(ctx, accountSelect+` WHERE a.auth_provider = $1 AND a.provider_sub = $2`, provider, sub).
+	// provider_sub is nulled on SoftDelete, so an archived account can never match
+	// here (its provider_sub is NULL, never equal to $2). The status guard is
+	// belt-and-suspenders: even if some row kept a provider_sub, a 'deleted'
+	// account is never re-linked, so re-login always falls through to a fresh INSERT.
+	err := r.pool.QueryRow(ctx, accountSelect+` WHERE a.auth_provider = $1 AND a.provider_sub = $2 AND a.status <> 'deleted'`, provider, sub).
 		Scan(&a.ID, &a.Role, &a.Status, &a.Alias, &a.Gender, &a.Onboarded, &a.IsListener, &a.ListenerVerified, &a.VerificationStatus, &a.SeekerAgreementAccepted, &a.ListenerAgreementAccepted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Account{}, ErrAccountNotFound
