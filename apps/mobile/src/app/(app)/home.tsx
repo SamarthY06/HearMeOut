@@ -10,6 +10,7 @@ import {
   ScrollView,
   StyleSheet,
   Switch,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { appAlert } from "@/components/AppAlert";
@@ -238,6 +239,12 @@ function IntakeSheet({
   const router = useRouter();
   const { t } = useT();
   const styles = useThemedStyles(makeStyles);
+  // A concrete pixel cap (not a "%" against the absolutely-positioned overlay,
+  // which Yoga resolves unreliably and let the sheet overflow past the screen so
+  // the ScrollView never bounded/scrolled). 82% of the window keeps the sheet on
+  // screen; the ScrollView (flexShrink:1) then bounds inside it and scrolls, with
+  // the action buttons pinned below.
+  const windowHeight = useWindowDimensions().height;
   const [genderPref, setGenderPref] = useState<GenderPref>("any");
   const [topics, setTopics] = useState<string[]>([]);
   const [note, setNote] = useState("");
@@ -339,7 +346,7 @@ function IntakeSheet({
 
   return (
     <View style={styles.overlay}>
-      <View style={styles.sheet}>
+      <View style={[styles.sheet, { maxHeight: windowHeight * 0.82 }]}>
         <ScrollView
           style={styles.sheetScroll}
           contentContainerStyle={styles.sheetContent}
@@ -1065,7 +1072,9 @@ const makeStyles = (t: ThemedTokens) =>
       borderWidth: 1,
       borderColor: t.colors.border,
       padding: spacing.lg,
-      maxHeight: "88%",
+      // maxHeight is applied inline as a concrete pixel value (windowHeight*0.82);
+      // a "%" here resolved unreliably against the absolute overlay and let the
+      // sheet overflow the screen, so the inner ScrollView never scrolled.
       gap: spacing.sm,
     },
     // flexShrink lets the ScrollView bound its own frame inside the maxHeight

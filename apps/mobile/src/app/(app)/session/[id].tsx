@@ -3,13 +3,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BackHandler,
   FlatList,
-  KeyboardAvoidingView,
-  Platform,
+  Keyboard,
   Pressable,
   StyleSheet,
   TextInput,
   View,
 } from "react-native";
+// The keyboard-controller KeyboardAvoidingView tracks the keyboard natively and
+// pushes the composer up reliably on BOTH iOS and Android (the RN one relied on
+// Android adjustResize and was flaky). Requires <KeyboardProvider> at the app
+// root, which is already mounted in src/app/_layout.tsx.
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { LinearGradient } from "expo-linear-gradient";
 import { appAlert } from "@/components/AppAlert";
 import * as Haptics from "expo-haptics";
@@ -99,6 +103,14 @@ export default function SessionScreen() {
   // TODO: wire to a grant-call-permission API once one exists.
   const [allowSeekerCall, setAllowSeekerCall] = useState(false);
   const seenIds = useRef<Set<string>>(new Set());
+  // Chat thread ref: used to keep the newest message in view when a message
+  // arrives (onContentSizeChange) and when the keyboard opens (the list shrinks).
+  const listRef = useRef<FlatList<ChatMessage>>(null);
+
+  // scrollToEnd is a safe no-op on an empty list, so no length guard is needed.
+  const scrollToEnd = useCallback((animated = true) => {
+    listRef.current?.scrollToEnd({ animated });
+  }, []);
 
   const addMessage = useCallback((m: ChatMessage) => {
     if (!m?.id || seenIds.current.has(m.id)) return;
@@ -265,6 +277,14 @@ export default function SessionScreen() {
     const id = setInterval(() => setCallSeconds((s) => s + 1), 1000);
     return () => clearInterval(id);
   }, [callState]);
+
+  // Bring the latest message back into view when the keyboard opens: the
+  // KeyboardAvoidingView shrinks the thread's height, so without this the bottom
+  // messages slide up under the input instead of staying visible.
+  useEffect(() => {
+    const sub = Keyboard.addListener("keyboardDidShow", () => scrollToEnd());
+    return () => sub.remove();
+  }, [scrollToEnd]);
 
   const send = async () => {
     const body = draft.trim();
@@ -511,14 +531,15 @@ export default function SessionScreen() {
         </Pressable>
       )}
 
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
+      <KeyboardAvoidingView style={styles.flex} behavior="padding">
         <FlatList
+          ref={listRef}
           data={messages}
           keyExtractor={(m) => m.id}
           contentContainerStyle={styles.messages}
+          // Fires as the thread grows (a sent or received message) and on first
+          // layout: keeps the newest bubble pinned to the bottom.
+          onContentSizeChange={() => scrollToEnd()}
           renderItem={({ item }) => {
             // System call event: a centered chip (e.g. "Call ended · 3:24")
             // instead of a left/right bubble.
