@@ -36,10 +36,10 @@ export default function AppLayout() {
   if (hydrated && tokens && account && !account.onboarded) {
     return <Redirect href="/(onboard)/path" />;
   }
-  // Onboarded members must have accepted the seeker agreement before entering.
-  if (hydrated && tokens && account?.onboarded && !account.seeker_agreement_accepted && !onCrisis) {
-    return <Redirect href="/(onboard)/agreement" />;
-  }
+  // The seeker agreement is now on-demand (prompted the first time someone taps
+  // "Talk"), NOT a hard entry gate: a listener-only user should not have to accept
+  // the seeker terms just to reach Home. Home routes to /(onboard)/agreement when
+  // they choose to seek, and the backend enforces it too.
   // Seekers enter the app once onboarded (the wizard confirms their email, the
   // light "phone + email" gate). Strong identity verification (selfie/liveness +
   // social) is required only to BECOME A LISTENER and go online; that's enforced

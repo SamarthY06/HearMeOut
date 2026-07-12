@@ -176,8 +176,20 @@ function SeekerPane() {
   const router = useRouter();
   const { t } = useT();
   const styles = useThemedStyles(makeStyles);
+  const account = useAuth((s) => s.account);
   // When set, the intake sheet is open for this mode.
   const [intakeMode, setIntakeMode] = useState<SessionMode | null>(null);
+
+  // Seeker agreement is accepted on-demand: the FIRST time someone chooses to
+  // seek (talk to a human or the AI companion) we send them to the seeker terms.
+  // A user who only ever listens never has to accept it. (Backend enforces it too.)
+  const seek = (run: () => void) => {
+    if (!account?.seeker_agreement_accepted) {
+      router.push("/(onboard)/agreement");
+      return;
+    }
+    run();
+  };
 
   return (
     <>
@@ -189,7 +201,7 @@ function SeekerPane() {
             <Txt variant="muted" style={styles.heroLead}>
               {t("home.findKindListener")}
             </Txt>
-            <Button label={t("home.talkNow")} onPress={() => setIntakeMode("chat")} />
+            <Button label={t("home.talkNow")} onPress={() => seek(() => setIntakeMode("chat"))} />
           </View>
         </View>
 
@@ -199,7 +211,7 @@ function SeekerPane() {
           <Button
             label={`✨  ${t("home.orCompanion")}`}
             variant="ghost"
-            onPress={() => router.push("/(app)/ai-session")}
+            onPress={() => seek(() => router.push("/(app)/ai-session"))}
           />
           <Txt variant="muted" style={styles.companionNote}>
             {t("home.companionAvail")}

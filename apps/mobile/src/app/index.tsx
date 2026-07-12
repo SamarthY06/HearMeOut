@@ -16,9 +16,7 @@ export default function Index() {
   }
   if (!tokens) return <Redirect href="/(auth)/welcome" />;
   if (account && !account.onboarded) return <Redirect href="/(onboard)/path" />;
-  // The seeker agreement is the last onboarding gate; enforce it on restart too.
-  if (account && account.onboarded && !account.seeker_agreement_accepted) {
-    return <Redirect href="/(onboard)/agreement" />;
-  }
+  // Seeker agreement is on-demand now (prompted on first "Talk"), not a restart
+  // gate, so a listener-only user lands straight on Home.
   return <Redirect href="/(app)/home" />;
 }

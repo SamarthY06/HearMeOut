@@ -107,8 +107,10 @@ export default function OnboardWizard() {
         return;
       }
       await refreshAccount();
-      // The seeker agreement is the final onboarding gate before Home.
-      router.replace('/(onboard)/agreement');
+      // Straight to Home. The seeker agreement is now accepted on-demand (the
+      // first time they tap "Talk"), so a listener-only user is never forced
+      // through the seeker terms during onboarding.
+      router.replace('/(app)/home');
     } catch (e) {
       appAlert(t('ob.couldNotFinish'), e instanceof ApiRequestError ? e.message : 'Please try again');
     } finally {

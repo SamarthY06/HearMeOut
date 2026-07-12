@@ -24,10 +24,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   android: {
     package: 'com.hearmeout.app',
     // versionCode is managed locally (eas.json appVersionSource=local). Bump on
-    // every Play upload; 13 added intake/back/path fixes, 14 adds the real
-    // intake-scroll fix (flexShrink) + listener pending-poll (auto-reflects an
-    // admin verification). versionName stays 1.0.0 (what users see).
-    versionCode: 14,
+    // every Play upload; 14 added scroll fix + pending-poll, 15 makes the seeker
+    // agreement on-demand (prompted on first "Talk", not forced at onboarding) +
+    // the 403 agreement-required routing. versionName stays 1.0.0.
+    versionCode: 15,
     // On EAS builds this resolves to the GOOGLE_SERVICES_JSON file secret (kept out
     // of git); locally it falls back to the on-disk file for dev.
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
