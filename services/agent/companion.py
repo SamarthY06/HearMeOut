@@ -39,13 +39,14 @@ from livekit.plugins import openai
 
 log = logging.getLogger("hmo.agent")
 
-# Default model balances cost + latency and supports English + Hindi. Uses
-# OpenAI's gpt-realtime-2.1-mini (July 2026): a drop-in version bump on the SAME
-# Realtime API as gpt-realtime-mini, with ~25% lower p95 latency and better
-# interruption/silence handling. The full-quality tier (gpt-realtime-2.1) is
-# selectable via AI_MODEL. (Note: "GPT-Live" is OpenAI's consumer ChatGPT Voice
-# product and is NOT available over the API, so it can't be used here.)
-AI_MODEL = os.getenv("AI_MODEL", "gpt-realtime-2.1-mini")
+# Default model is OpenAI's flagship realtime voice model gpt-realtime-2.1 (July
+# 2026) — the highest-capability / best-benchmarking speech-to-speech tier
+# (strongest realtime reasoning, instruction following, GPT-5-class audio
+# intelligence), on the same Realtime API. The cheaper/faster distilled-reasoning
+# tier (gpt-realtime-2.1-mini, ~3x lower audio cost) is selectable via AI_MODEL.
+# (Note: "GPT-Live" is OpenAI's consumer ChatGPT Voice product and is NOT
+# available over the API, so it can't be used here.)
+AI_MODEL = os.getenv("AI_MODEL", "gpt-realtime-2.1")
 # Text model used only to summarise the conversation for memory (cheap).
 SUMMARY_MODEL = os.getenv("AI_SUMMARY_MODEL", "gpt-4o-mini")
 

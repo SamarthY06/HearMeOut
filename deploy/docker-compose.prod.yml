@@ -98,7 +98,7 @@ services:
       # AI companion (metered). Needs the agent + OpenAI Realtime.
       AI_ENABLED: ${AI_ENABLED:-false}
       AI_RATE_PAISE_PER_MIN: ${AI_RATE_PAISE_PER_MIN:-1500}
-      AI_MODEL: ${AI_MODEL:-gpt-realtime-2.1-mini}
+      AI_MODEL: ${AI_MODEL:-gpt-realtime-2.1}
       # Shared bearer the agent uses for its context/memory calls back to us.
       AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-}
 
@@ -196,7 +196,7 @@ services:
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
       OPENAI_API_KEY: ${OPENAI_API_KEY}
-      AI_MODEL: ${AI_MODEL:-gpt-realtime-2.1-mini}
+      AI_MODEL: ${AI_MODEL:-gpt-realtime-2.1}
       AI_SUMMARY_MODEL: ${AI_SUMMARY_MODEL:-gpt-4o-mini}
       # Backend access for persona + cross-session memory (in-network URL).
       HMO_API_URL: http://server:8080
