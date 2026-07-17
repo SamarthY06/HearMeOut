@@ -17,7 +17,10 @@ interface CallCallbacks {
 export class CallManager {
   private room: Room | null = null;
 
-  async start(token: CallToken, cb: CallCallbacks = {}): Promise<void> {
+  // sessionId is accepted for signature parity with the native manager (which
+  // uses it to report call-stats); the web build is UI-testing only, so it is
+  // unused here.
+  async start(token: CallToken, cb: CallCallbacks = {}, _sessionId?: string): Promise<void> {
     const room = new Room();
     this.room = room;
 

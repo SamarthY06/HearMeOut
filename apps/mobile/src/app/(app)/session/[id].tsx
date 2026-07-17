@@ -239,7 +239,9 @@ export default function SessionScreen() {
       try {
         const token = await api.callToken(sessionId);
         if (!active) return;
-        await callManager.start(token, {
+        await callManager.start(
+          token,
+          {
           onConnected: () => setCallState("connected"),
           onReconnecting: () => setCallState("reconnecting"),
           onReconnected: () => setCallState("connected"),
@@ -264,7 +266,9 @@ export default function SessionScreen() {
             setMuted(true);
             appAlert(t("session.micOffTitle"), t("session.micOffBody"));
           },
-        });
+        },
+          sessionId,
+        );
       } catch (e) {
         if (!active) return;
         // No balance for the listener-escalated call: send the seeker to the
