@@ -1,6 +1,10 @@
 import { AudioSession } from '@livekit/react-native';
 import { Room, RoomEvent } from 'livekit-client';
 import { api } from './api';
+import {
+  startCallForegroundService,
+  stopCallForegroundService,
+} from './foregroundCall';
 import type { CallToken } from './types';
 
 interface CallCallbacks {
@@ -30,6 +34,11 @@ export class CallManager {
 
   async start(token: CallToken, cb: CallCallbacks = {}, sessionId?: string): Promise<void> {
     await AudioSession.startAudioSession();
+    // Hold a foreground service for the whole call so backgrounding the app
+    // doesn't suspend the process and drop the connection (Android). Started
+    // while the app is foregrounded (the user just tapped join/call), as Android
+    // requires. No-op on iOS.
+    await startCallForegroundService();
 
     const room = new Room();
     this.room = room;
@@ -118,6 +127,8 @@ export class CallManager {
     await this.room?.disconnect();
     this.room = null;
     await AudioSession.stopAudioSession();
+    // Release the foreground service + dismiss the ongoing notification.
+    await stopCallForegroundService();
   }
 
   isActive(): boolean {

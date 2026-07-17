@@ -30,8 +30,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // fix (composer no longer hidden + auto-scroll on send/keyboard) + intake sheet
     // scroll; 17 makes conversations persistent threads (ending a call drops back
     // into the chat instead of closing the session — text anytime + call again).
+    // 18 adds the microphone foreground service so voice calls survive the app
+    // being backgrounded (needs a native build; not OTA-able).
     // versionName stays 1.0.0.
-    versionCode: 17,
+    versionCode: 18,
     // On EAS builds this resolves to the GOOGLE_SERVICES_JSON file secret (kept out
     // of git); locally it falls back to the on-disk file for dev.
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
@@ -59,10 +61,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // the pre-redesign upload; 6 is the full redesign batch (matches Android v12);
     // 7 ships the chat keyboard/auto-scroll + find-a-listener intake sheet scroll
     // fixes (matches Android versionCode 16); 8 makes conversations persistent
-    // threads (matches Android versionCode 17).
+    // threads (matches Android versionCode 17). 9 keeps calls alive when
+    // backgrounded (Android foreground service; iOS already had the audio
+    // background mode) - matches Android versionCode 18.
     // CFBundleShortVersionString (version '1.0.0') is what users see; buildNumber
     // is the internal, invisible counter.
-    buildNumber: '8',
+    buildNumber: '9',
     supportsTablet: false,
     infoPlist: {
       // Uses only standard/exempt encryption (HTTPS); auto-answers App Store
@@ -142,6 +146,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         },
       },
     ],
+    // Type notifee's foreground service as `microphone` so Android 14+ lets it
+    // start (keeps voice calls alive when the app is backgrounded).
+    './plugins/withCallForegroundService',
     // Bump Gradle JVM memory so local release builds don't OOM during KSP.
     './plugins/withGradleMemory',
     // use_modular_headers! in the Podfile so Google Sign-In's Swift deps
