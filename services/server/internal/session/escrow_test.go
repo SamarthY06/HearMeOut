@@ -67,6 +67,76 @@ func TestEscrow_CallHoldThenSettle(t *testing.T) {
 	}
 }
 
+// A report during a live paid CALL routes through TerminateForSafety. The held
+// fee must NOT be stranded until its Redis TTL: it settles to the listener when
+// they engaged (showed up), exactly like a normal call end, and the activeCall
+// key is cleared so a later EndCall is a clean no-op.
+func TestEscrow_TerminateForSafetySettlesEngaged(t *testing.T) {
+	svc, w, pool := escrowSvc(t)
+	ctx := context.Background()
+	seeker := makeAccount(t, pool, "seeker", "Seek Er Term")
+	listener := makeAccount(t, pool, "listener", "List Ener Term")
+	if _, err := w.Topup(ctx, seeker, 5000, "pay_term"); err != nil {
+		t.Fatalf("topup: %v", err)
+	}
+	_ = svc.SetAvailability(ctx, listener, true)
+
+	rr, err := svc.Request(ctx, seeker, "call", "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	res, err := svc.Accept(ctx, listener, rr.RequestID)
+	if err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	svc.MarkEngaged(ctx, res.Session.ID, listener)
+	// Seeker reports mid-call -> TerminateForSafety.
+	if err := svc.TerminateForSafety(ctx, res.Session.ID, listener, "reported", []string{"abuse"}); err != nil {
+		t.Fatalf("terminate: %v", err)
+	}
+	if bal, _ := w.Balance(ctx, listener); bal != 5000 {
+		t.Errorf("listener balance after terminate-settle = %d, want 5000 (fee not stranded)", bal)
+	}
+	if bal, _ := w.Balance(ctx, seeker); bal != 0 {
+		t.Errorf("seeker balance should remain 0, got %d", bal)
+	}
+	if _, ok := svc.reqs.getActiveCall(ctx, res.Session.ID.String()); ok {
+		t.Error("activeCall key should be cleared after terminate")
+	}
+}
+
+// If the listener never engaged (no-show) when the session is terminated by a
+// report, the held fee is REFUNDED to the seeker and never paid to the listener.
+func TestEscrow_TerminateForSafetyRefundsUnengaged(t *testing.T) {
+	svc, w, pool := escrowSvc(t)
+	ctx := context.Background()
+	seeker := makeAccount(t, pool, "seeker", "Seek Er TermR")
+	listener := makeAccount(t, pool, "listener", "List Ener TermR")
+	if _, err := w.Topup(ctx, seeker, 5000, "pay_termr"); err != nil {
+		t.Fatalf("topup: %v", err)
+	}
+	_ = svc.SetAvailability(ctx, listener, true)
+
+	rr, err := svc.Request(ctx, seeker, "call", "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	res, err := svc.Accept(ctx, listener, rr.RequestID)
+	if err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	// No MarkEngaged: the listener never showed up.
+	if err := svc.TerminateForSafety(ctx, res.Session.ID, listener, "reported", []string{"abuse"}); err != nil {
+		t.Fatalf("terminate: %v", err)
+	}
+	if bal, _ := w.Balance(ctx, seeker); bal != 5000 {
+		t.Errorf("seeker balance after terminate-refund = %d, want 5000 (fee returned)", bal)
+	}
+	if bal, _ := w.Balance(ctx, listener); bal != 0 {
+		t.Errorf("listener must not be paid on terminate without engagement, got %d", bal)
+	}
+}
+
 // (a) CHAT is free: with >= Rs 50 balance the request succeeds and holds/settles
 // NOTHING — the seeker's balance is unchanged after the session ends, and the
 // listener earns nothing from a chat.
@@ -238,7 +308,10 @@ func TestEscrow_ChatInsufficient(t *testing.T) {
 	_, _ = w.Topup(ctx, seeker, 3000, "pay3") // ₹30 < ₹50 floor
 	_ = svc.SetAvailability(ctx, listener, true)
 
-	if _, err := svc.Request(ctx, seeker, "chat", "", nil, nil, nil); err != ErrInsufficientBalance {
+	// Request returns the enriched *InsufficientBalanceError (carries the amounts
+	// for the client's top-up flow); it unwraps to ErrInsufficientBalance, so
+	// match on errors.Is rather than identity.
+	if _, err := svc.Request(ctx, seeker, "chat", "", nil, nil, nil); !errors.Is(err, ErrInsufficientBalance) {
 		t.Fatalf("chat request = %v, want ErrInsufficientBalance", err)
 	}
 	if bal, _ := w.Balance(ctx, seeker); bal != 3000 {

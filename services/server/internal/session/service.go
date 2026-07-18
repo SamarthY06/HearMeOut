@@ -28,6 +28,10 @@ var (
 	// ErrListenerAgreementRequired means the listener has not accepted the
 	// listener agreement (server-side consent gate; -> 403 listener_agreement_required).
 	ErrListenerAgreementRequired = errors.New("session: listener agreement not accepted")
+	// ErrFilteredEmpty means listeners are online but the seeker's own filters
+	// (e.g. a concrete gender preference) removed them all. Distinct from
+	// ErrNoListeners so the client can offer to relax the filter and retry.
+	ErrFilteredEmpty = errors.New("session: no listeners match the filters")
 )
 
 // InsufficientBalanceError enriches ErrInsufficientBalance with the amounts the
@@ -84,7 +88,7 @@ type RequestResult struct {
 // PreferenceLookup returns a user's match attributes (implemented by profile.Repo).
 type PreferenceLookup interface {
 	Preferences(ctx context.Context, accountID uuid.UUID) (langs, topics []string, err error)
-	ListenerMatchInfo(ctx context.Context, accountID uuid.UUID) (langs, topics []string, gender string, rating float64, sessions int, err error)
+	ListenerMatchInfo(ctx context.Context, accountID uuid.UUID) (langs, topics []string, gender string, rating float64, sessions, offered, accepted, ghost int, err error)
 }
 
 // Publisher fans out events to a realtime channel (implemented by events.Client).
@@ -103,8 +107,9 @@ type Notifier interface {
 
 // CallEventEmitter posts a WhatsApp-style system call-event chip into a
 // session's chat thread (durable + live). Implemented by realtime.Service.
-// Optional; nil disables call-event chips. event is "call_started" or
-// "call_ended"; durationSec is the call length in seconds (0 = unknown).
+// Optional; nil disables call-event chips. event is "call_started",
+// "call_ended", or "call_declined"; durationSec is the call length in seconds
+// (0 = unknown).
 type CallEventEmitter interface {
 	EmitCallEvent(ctx context.Context, sessionID uuid.UUID, event string, durationSec int) error
 }
@@ -126,6 +131,54 @@ type Service struct {
 	callEvents  CallEventEmitter
 	agreements  AgreementGate
 	now         func() time.Time
+
+	// Hybrid wave fan-out config (nil/0 => defaults).
+	waveSizes     []int
+	waveWindowSec int
+	temperature   float64
+}
+
+// SetWaveConfig tunes the hybrid wave matcher: the escalating fan-out sizes, the
+// per-wave window (seconds), and the softmax temperature for weighted-random
+// candidate sampling. Zero/empty values keep the built-in defaults.
+func (s *Service) SetWaveConfig(sizes []int, windowSec int, temperature float64) {
+	if len(sizes) > 0 {
+		s.waveSizes = sizes
+	}
+	if windowSec > 0 {
+		s.waveWindowSec = windowSec
+	}
+	if temperature > 0 {
+		s.temperature = temperature
+	}
+}
+
+// waveSize returns the fan-out size for the nth wave (the last size repeats).
+func (s *Service) waveSize(waveIdx int) int {
+	sizes := s.waveSizes
+	if len(sizes) == 0 {
+		sizes = defaultWaveSizes
+	}
+	if waveIdx < len(sizes) {
+		return sizes[waveIdx]
+	}
+	return sizes[len(sizes)-1]
+}
+
+// waveWindow is the per-wave offer window in seconds.
+func (s *Service) waveWindow() int64 {
+	if s.waveWindowSec > 0 {
+		return int64(s.waveWindowSec)
+	}
+	return defaultWaveWindowSec
+}
+
+// temp is the softmax temperature for candidate sampling.
+func (s *Service) temp() float64 {
+	if s.temperature > 0 {
+		return s.temperature
+	}
+	return defaultTemperature
 }
 
 // NewService wires the session service. prefs and notifier may be nil.
@@ -198,24 +251,69 @@ type BlockLookup interface {
 // SetBlockLookup attaches block-aware matching (blocked listeners are excluded).
 func (s *Service) SetBlockLookup(b BlockLookup) { s.blocks = b }
 
-// SetAvailability toggles a listener's presence in the matching pool. When going
-// online their match attributes (languages, topics, gender, rating, experience)
-// are denormalised into Redis so seekers can be ranked without touching Postgres.
+// SetAvailability toggles a listener's presence. is_online in Postgres is the
+// DURABLE source of truth (sticky presence: it survives app navigation/background
+// and Redis restarts); the Redis pool is a fast cache of it. Going online writes
+// is_online=true and adds the listener (with denormalised match attributes) to
+// the pool; going offline writes is_online=false and removes them. Availability
+// changes are published to the reserved presence:listeners channel.
 func (s *Service) SetAvailability(ctx context.Context, listenerID uuid.UUID, available bool) error {
 	if !available {
-		return s.matcher.SetUnavailable(ctx, listenerID)
+		_ = s.repo.SetOnline(ctx, listenerID, false) // durable truth first
+		err := s.matcher.SetUnavailable(ctx, listenerID)
+		s.publishPresence(ctx, listenerID, "offline")
+		s.publishSessionPresence(ctx, listenerID, "offline")
+		return err
 	}
 	// Listening is the skip-the-line path: going online admits you as a seeker too
 	// (dual-mode — a listener never waits to also seek). Best-effort.
 	if s.admission != nil {
 		_ = s.admission.Admit(ctx, listenerID)
 	}
-	var p Prefs
-	if s.prefs != nil {
-		langs, topics, gender, rating, sessions, _ := s.prefs.ListenerMatchInfo(ctx, listenerID)
-		p = Prefs{Langs: langs, Topics: topics, Gender: gender, Rating: rating, Sessions: sessions}
+	p := s.listenerPrefs(ctx, listenerID)
+	if err := s.matcher.SetAvailable(ctx, listenerID, p, s.now().Unix()); err != nil {
+		return err
 	}
-	return s.matcher.SetAvailable(ctx, listenerID, p, s.now().Unix())
+	_ = s.repo.SetOnline(ctx, listenerID, true)
+	s.publishPresence(ctx, listenerID, "online")
+	s.publishSessionPresence(ctx, listenerID, "online")
+	return nil
+}
+
+// listenerPrefs loads a listener's denormalised match attributes for the pool.
+func (s *Service) listenerPrefs(ctx context.Context, listenerID uuid.UUID) Prefs {
+	if s.prefs == nil {
+		return Prefs{}
+	}
+	langs, topics, gender, rating, sessions, offered, accepted, ghost, _ := s.prefs.ListenerMatchInfo(ctx, listenerID)
+	return Prefs{
+		Langs: langs, Topics: topics, Gender: gender, Rating: rating, Sessions: sessions,
+		Offered: offered, Accepted: accepted, GhostCount: ghost,
+	}
+}
+
+// Availability reports a listener's durable online state and when they last went
+// online (nil when offline), so the mobile toggle can hydrate on mount.
+func (s *Service) Availability(ctx context.Context, listenerID uuid.UUID) (bool, *time.Time, error) {
+	return s.repo.OnlineStatus(ctx, listenerID)
+}
+
+// ReconcilePresence rebuilds the Redis pool from the durable is_online flag in
+// Postgres. Run on startup so a Redis flush/restart doesn't silently drop every
+// online listener out of matching. Best-effort per listener.
+func (s *Service) ReconcilePresence(ctx context.Context) error {
+	ids, err := s.repo.OnlineListenerIDs(ctx)
+	if err != nil {
+		return err
+	}
+	now := s.now().Unix()
+	for _, id := range ids {
+		if ok, _ := s.matcher.IsAvailable(ctx, id, now); ok {
+			continue // already in the pool
+		}
+		_ = s.matcher.SetAvailable(ctx, id, s.listenerPrefs(ctx, id), now)
+	}
+	return nil
 }
 
 // Heartbeat refreshes a listener's presence. Returns whether they are still in
@@ -278,39 +376,14 @@ func (s *Service) Request(ctx context.Context, seekerID uuid.UUID, mode, genderP
 
 	var order []string
 	if preferred != nil {
-		if *preferred == seekerID {
-			return RequestResult{}, ErrNoListeners // can't talk to yourself
-		}
-		avail, err := s.matcher.IsAvailable(ctx, *preferred, s.now().Unix())
-		if err != nil {
+		var err error
+		if order, err = s.preferredOrder(ctx, seekerID, *preferred, langs, genderPref); err != nil {
 			return RequestResult{}, err
 		}
-		if !avail {
-			return RequestResult{}, ErrNoListeners
-		}
-		order = []string{preferred.String()}
 	} else {
-		cands, err := s.matcher.Candidates(ctx, seekerID, s.now().Unix())
-		if err != nil {
+		var err error
+		if order, err = s.autoMatchOrder(ctx, seekerID, langs, topics, genderPref); err != nil {
 			return RequestResult{}, err
-		}
-		if len(cands) == 0 {
-			return RequestResult{}, ErrNoListeners
-		}
-		// Relationship continuity: boost listeners this seeker would reconnect with.
-		affinity, _ := s.repo.AffinityListeners(ctx, seekerID)
-		// Safety: never match a listener the seeker has blocked (or vice versa).
-		var blocked map[uuid.UUID]bool
-		if s.blocks != nil {
-			blocked, _ = s.blocks.Blocked(ctx, seekerID)
-		}
-		ranked := Rank(MatchRequest{Langs: langs, Topics: topics, GenderPref: genderPref, Exclude: seekerID, Affinity: affinity, Blocked: blocked}, cands, s.now().Unix(), s.now().UnixNano())
-		if len(ranked) == 0 {
-			return RequestResult{}, ErrNoListeners
-		}
-		order = make([]string, len(ranked))
-		for i, id := range ranked {
-			order[i] = id.String()
 		}
 	}
 
@@ -350,9 +423,9 @@ func (s *Service) Request(ctx context.Context, seekerID uuid.UUID, mode, genderP
 		}
 	}
 
-	if err := s.offerNext(ctx, req); err != nil {
+	if err := s.dispatchWave(ctx, req); err != nil {
 		// No listener could be reached — return any held fee to the seeker's wallet
-		// (a no-op for chat, which never held).
+		// (a no-op for chat, which never held; idempotent with failRequest).
 		if s.escrow != nil && s.fee > 0 && mode == "call" {
 			_ = s.escrow.Release(ctx, "request", req.ID)
 		}
@@ -361,58 +434,197 @@ func (s *Service) Request(ctx context.Context, seekerID uuid.UUID, mode, genderP
 	return RequestResult{RequestID: req.ID, Status: req.Status}, nil
 }
 
-// offerNext walks the candidate list from req.Idx, reserving the first reachable
-// listener and publishing them an offer. If none can be reached it marks the
-// request failed and notifies the seeker, returning ErrNoListeners.
-func (s *Service) offerNext(ctx context.Context, req *matchReq) error {
+// preferredOrder validates a reconnect target and returns it as a single-element
+// fan-out order, applying the SAME hard filters as auto-match so a reconnect
+// never offers a blocked listener or one failing the gender/language filter.
+func (s *Service) preferredOrder(ctx context.Context, seekerID, preferred uuid.UUID, langs []string, genderPref string) ([]string, error) {
+	if preferred == seekerID {
+		return nil, ErrNoListeners // can't talk to yourself
+	}
+	avail, err := s.matcher.IsAvailable(ctx, preferred, s.now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	if !avail {
+		return nil, ErrNoListeners
+	}
+	var blocked map[uuid.UUID]bool
+	if s.blocks != nil {
+		blocked, _ = s.blocks.Blocked(ctx, seekerID)
+	}
+	if blocked != nil && blocked[preferred] {
+		return nil, ErrNoListeners
+	}
+	if p, ok, _ := s.matcher.Get(ctx, preferred); ok {
+		c := Candidate{ID: preferred, Prefs: p}
+		if !passesHardFilters(MatchRequest{Langs: langs, GenderPref: genderPref, Exclude: seekerID}, c) {
+			return nil, ErrNoListeners
+		}
+	}
+	return []string{preferred.String()}, nil
+}
+
+// autoMatchOrder loads online candidates, applies the shared hard filters, and
+// returns the wave fan-out order from weighted-random sampling. Returns
+// ErrFilteredEmpty when online listeners exist but a concrete gender preference
+// removed them all (the client can then relax it), or ErrNoListeners otherwise.
+func (s *Service) autoMatchOrder(ctx context.Context, seekerID uuid.UUID, langs, topics []string, genderPref string) ([]string, error) {
+	cands, err := s.matcher.Candidates(ctx, seekerID, s.now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	if len(cands) == 0 {
+		return nil, ErrNoListeners // nobody online
+	}
+	// Relationship continuity: boost listeners this seeker would reconnect with.
+	affinity, _ := s.repo.AffinityListeners(ctx, seekerID)
+	// Safety: never match a listener the seeker has blocked (or vice versa).
+	var blocked map[uuid.UUID]bool
+	if s.blocks != nil {
+		blocked, _ = s.blocks.Blocked(ctx, seekerID)
+	}
+	mreq := MatchRequest{Langs: langs, Topics: topics, GenderPref: genderPref, Exclude: seekerID, Affinity: affinity, Blocked: blocked}
+
+	eligible := make([]Candidate, 0, len(cands))
+	ids := make([]uuid.UUID, 0, len(cands))
+	for _, c := range cands {
+		if passesHardFilters(mreq, c) {
+			eligible = append(eligible, c)
+			ids = append(ids, c.ID)
+		}
+	}
+	if len(eligible) == 0 {
+		// Online listeners exist but the filters emptied the pool. If a concrete
+		// gender preference is the cause (relaxing it would yield candidates),
+		// surface the distinct filtered_empty reason.
+		if concreteGender(genderPref) {
+			relaxed := mreq
+			relaxed.GenderPref = ""
+			for _, c := range cands {
+				if passesHardFilters(relaxed, c) {
+					return nil, ErrFilteredEmpty
+				}
+			}
+		}
+		return nil, ErrNoListeners
+	}
+	loads, _ := s.matcher.Loads(ctx, ids)
+	ranked := SelectOrder(mreq, eligible, loads, s.now().Unix(), s.temp(), s.now().UnixNano())
+	order := make([]string, len(ranked))
+	for i, id := range ranked {
+		order[i] = id.String()
+	}
+	return order, nil
+}
+
+// dispatchWave fans the next wave of offers out to a batch of candidates
+// simultaneously (first-accept-wins). It walks the ranked order from req.Idx,
+// reserving up to waveSize(WaveIdx) reachable listeners, and publishes each an
+// offer with the wave window as the deadline. If a wave can reserve nobody it
+// escalates to the next (larger) wave. When the ranked pool is exhausted it
+// fails the request. Escrow is never touched here — the single per-request hold
+// (call mode) is placed once at Request time.
+func (s *Service) dispatchWave(ctx context.Context, req *matchReq) error {
+	now := s.now().Unix()
 	for req.Idx < len(req.Candidates) {
-		lid, err := uuid.Parse(req.Candidates[req.Idx])
-		if err != nil {
+		size := s.waveSize(req.WaveIdx)
+		reserved := make([]string, 0, size)
+		for req.Idx < len(req.Candidates) && len(reserved) < size {
+			idStr := req.Candidates[req.Idx]
 			req.Idx++
-			continue
+			lid, err := uuid.Parse(idStr)
+			if err != nil {
+				continue
+			}
+			if avail, _ := s.matcher.IsAvailable(ctx, lid, now); !avail {
+				continue
+			}
+			ok, err := s.matcher.Reserve(ctx, lid, req.ID, offerTTLSec)
+			if err != nil {
+				// Roll back this wave's reservations so nobody is stranded held.
+				s.releaseIDs(ctx, req.ID, reserved)
+				return err
+			}
+			if !ok {
+				continue // held by another request right now
+			}
+			reserved = append(reserved, idStr)
 		}
-		if avail, _ := s.matcher.IsAvailable(ctx, lid, s.now().Unix()); !avail {
-			req.Idx++
-			continue
+		req.WaveIdx++
+		if len(reserved) == 0 {
+			continue // this wave reserved nobody; escalate to the next
 		}
-		ok, err := s.matcher.Reserve(ctx, lid, req.ID, offerTTLSec)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			req.Idx++ // held by another request right now
-			continue
-		}
-		now := s.now().Unix()
-		req.OfferedTo = lid.String()
 		req.Status = "offered"
+		req.Outstanding = reserved
 		req.OfferAt = now
-		req.OfferDeadline = now + offerTTLSec
+		req.OfferDeadline = now + s.waveWindow()
 		if err := s.reqs.save(ctx, req); err != nil {
-			_ = s.matcher.Release(ctx, lid, req.ID)
+			s.releaseIDs(ctx, req.ID, reserved)
 			return err
 		}
 		s.reqs.markActive(ctx, req.ID)
-		_ = s.repo.IncrementOffered(ctx, lid) // reliability: acceptance-rate denominator
-		s.publishOffer(ctx, req, lid)
+		for _, idStr := range reserved {
+			if lid, e := uuid.Parse(idStr); e == nil {
+				_ = s.repo.IncrementOffered(ctx, lid) // reliability: acceptance-rate denominator
+				s.publishOffer(ctx, req, lid)
+			}
+		}
 		return nil
 	}
 
-	req.Status = "failed"
-	req.OfferedTo = ""
-	_ = s.reqs.save(ctx, req)
-	s.reqs.unmarkActive(ctx, req.ID)
-	s.publishFailed(ctx, req)
+	s.failRequest(ctx, req, "no_listeners")
 	return ErrNoListeners
 }
 
-// advance moves a request to its next candidate after a decline/timeout. A
+// advance dispatches the next wave after the current one is declined/expired. A
 // dry pool is not an error here — the failure has already been published.
 func (s *Service) advance(ctx context.Context, req *matchReq) {
-	if err := s.offerNext(ctx, req); err != nil && !errors.Is(err, ErrNoListeners) {
+	if err := s.dispatchWave(ctx, req); err != nil && !errors.Is(err, ErrNoListeners) {
 		// best-effort; transient Redis errors will be retried by the next sweep
 		_ = err
 	}
+}
+
+// releaseIDs drops the offer holds for a set of listener ids held by requestID.
+func (s *Service) releaseIDs(ctx context.Context, requestID string, ids []string) {
+	for _, idStr := range ids {
+		if lid, e := uuid.Parse(idStr); e == nil {
+			_ = s.matcher.Release(ctx, lid, requestID)
+		}
+	}
+}
+
+// releaseOutstanding frees every listener currently offered in the request's live
+// wave and, when revoke is set, tells each their offer is gone so the incoming-
+// offer UI dismisses. The listeners were only reserved (never claimed), so they
+// remain online for the next seeker.
+func (s *Service) releaseOutstanding(ctx context.Context, req *matchReq, revoke bool) {
+	for _, idStr := range req.Outstanding {
+		lid, err := uuid.Parse(idStr)
+		if err != nil {
+			continue
+		}
+		_ = s.matcher.Release(ctx, lid, req.ID)
+		if revoke {
+			s.publishRevoked(ctx, lid, req.ID)
+		}
+	}
+}
+
+// failRequest ends a request with no match: it frees + dismisses any outstanding
+// offers, releases a held call fee (money safety for async timeouts), records the
+// terminal state, and publishes match.failed with the given reason.
+func (s *Service) failRequest(ctx context.Context, req *matchReq, reason string) {
+	s.releaseOutstanding(ctx, req, true)
+	req.Status = "failed"
+	req.FailReason = reason
+	req.Outstanding = nil
+	_ = s.reqs.save(ctx, req)
+	s.reqs.unmarkActive(ctx, req.ID)
+	if s.escrow != nil && s.fee > 0 && req.Mode == "call" {
+		_ = s.escrow.Release(ctx, "request", req.ID)
+	}
+	s.publishFailed(ctx, req, reason)
 }
 
 // Accept is called by the offered listener. It atomically claims them out of the
@@ -422,11 +634,25 @@ func (s *Service) Accept(ctx context.Context, listenerID uuid.UUID, requestID st
 	if err != nil {
 		return Result{}, err
 	}
-	if req.Status != "offered" || req.OfferedTo != listenerID.String() {
+	if req.Status != "offered" || !req.hasOutstanding(listenerID.String()) {
 		return Result{}, ErrOfferGone
 	}
 	if err := s.matcher.Claim(ctx, listenerID); err != nil {
 		return Result{}, ErrOfferGone // taken by another match or went offline
+	}
+	// First-accept-wins across the WHOLE wave: the wave offers many listeners at
+	// once, so two of them can both pass the "offered" check and each claim
+	// themselves out of the pool (distinct keys). This atomic per-request claim is
+	// the single-winner tiebreak — a sibling who already won makes this a no-op, so
+	// we roll our listener claim back and report the offer gone.
+	won, err := s.reqs.claimForMatch(ctx, requestID)
+	if err != nil {
+		_ = s.SetAvailability(ctx, listenerID, true) // roll back the claim
+		return Result{}, err
+	}
+	if !won {
+		_ = s.SetAvailability(ctx, listenerID, true) // a sibling already matched
+		return Result{}, ErrOfferGone
 	}
 
 	seekerID, err := uuid.Parse(req.SeekerID)
@@ -444,10 +670,24 @@ func (s *Service) Accept(ctx context.Context, listenerID uuid.UUID, requestID st
 		return Result{}, err
 	}
 
+	// First-accept-wins: cancel every sibling offer in this wave. Free their
+	// holds and tell each losing listener the offer is gone so their incoming-
+	// offer UI dismisses; they stay online for the next seeker.
+	for _, idStr := range req.Outstanding {
+		if idStr == listenerID.String() {
+			continue
+		}
+		if lid, e := uuid.Parse(idStr); e == nil {
+			_ = s.matcher.Release(ctx, lid, req.ID)
+			s.publishRevoked(ctx, lid, req.ID)
+		}
+	}
+
 	listenerAlias, _ := s.repo.AliasOf(ctx, listenerID)
 	req.Status = "matched"
 	req.SessionID = sess.ID.String()
 	req.ListenerAlias = listenerAlias
+	req.Outstanding = nil
 	_ = s.reqs.save(ctx, req)
 	s.reqs.unmarkActive(ctx, req.ID)
 	_ = s.matcher.Release(ctx, listenerID, req.ID)
@@ -479,12 +719,18 @@ func (s *Service) Decline(ctx context.Context, listenerID uuid.UUID, requestID s
 	if err != nil {
 		return err
 	}
-	if req.OfferedTo != listenerID.String() {
+	if !req.hasOutstanding(listenerID.String()) {
 		return ErrOfferGone
 	}
 	_ = s.matcher.Release(ctx, listenerID, req.ID)
-	req.Idx++
-	s.advance(ctx, req)
+	// One listener passed. If others in the wave are still ringing, keep waiting;
+	// only when the whole wave has declined do we escalate to the next wave
+	// (Idx already points past this wave's candidates).
+	if remaining := req.dropOutstanding(listenerID.String()); remaining == 0 {
+		s.advance(ctx, req)
+	} else {
+		_ = s.reqs.save(ctx, req)
+	}
 	return nil
 }
 
@@ -495,6 +741,10 @@ type RequestView struct {
 	Mode          string `json:"mode"`
 	SessionID     string `json:"session_id,omitempty"`
 	ListenerAlias string `json:"listener_alias,omitempty"`
+	// Reason is the failure cause when Status=="failed" (no_listeners |
+	// filtered_empty | timeout), so the poll fallback matches the realtime
+	// match.failed event and can offer the "try anyone?" expand prompt.
+	Reason string `json:"reason,omitempty"`
 }
 
 // GetRequest returns the current state of a seeker's match request.
@@ -511,6 +761,7 @@ func (s *Service) GetRequest(ctx context.Context, seekerID uuid.UUID, requestID 
 		Mode:          req.Mode,
 		SessionID:     req.SessionID,
 		ListenerAlias: req.ListenerAlias,
+		Reason:        req.FailReason,
 	}, nil
 }
 
@@ -540,7 +791,7 @@ func (s *Service) PendingOffer(ctx context.Context, listenerID uuid.UUID) (*Offe
 	if err != nil {
 		return nil, nil // request gone; nothing pending
 	}
-	if req.Status != "offered" || req.OfferedTo != listenerID.String() {
+	if req.Status != "offered" || !req.hasOutstanding(listenerID.String()) {
 		return nil, nil
 	}
 	remaining := req.OfferDeadline - s.now().Unix()
@@ -567,12 +818,10 @@ func (s *Service) Cancel(ctx context.Context, seekerID uuid.UUID, requestID stri
 	if req.SeekerID != seekerID.String() {
 		return ErrForbidden
 	}
-	if req.OfferedTo != "" {
-		if lid, e := uuid.Parse(req.OfferedTo); e == nil {
-			_ = s.matcher.Release(ctx, lid, req.ID)
-		}
-	}
+	// Free + dismiss every offer still ringing for this abandoned search.
+	s.releaseOutstanding(ctx, req, true)
 	req.Status = "cancelled"
+	req.Outstanding = nil
 	_ = s.reqs.save(ctx, req)
 	s.reqs.unmarkActive(ctx, req.ID)
 	// Return the held fee to the seeker's wallet (no session happened).
@@ -585,10 +834,9 @@ func (s *Service) Cancel(ctx context.Context, seekerID uuid.UUID, requestID stri
 // Sweep advances offers that timed out and fails requests past their deadline.
 // Safe to call repeatedly from a single background goroutine.
 func (s *Service) Sweep(ctx context.Context) {
-	// Drop listeners whose heartbeat lapsed (app killed/backgrounded) so seekers
-	// never match a dead listener.
-	_ = s.matcher.PruneStale(ctx, s.now().Unix())
-
+	// No heartbeat pruning: presence is sticky (durable is_online), so an online
+	// listener stays matchable across app navigation/background until they toggle
+	// off. Only offer/request timeouts are swept.
 	ids, err := s.reqs.activeIDs(ctx)
 	if err != nil {
 		return
@@ -605,23 +853,16 @@ func (s *Service) Sweep(ctx context.Context) {
 			continue
 		}
 		if now > req.Deadline {
-			if req.OfferedTo != "" {
-				if lid, e := uuid.Parse(req.OfferedTo); e == nil {
-					_ = s.matcher.Release(ctx, lid, req.ID)
-				}
-			}
-			req.Status = "failed"
-			req.OfferedTo = ""
-			_ = s.reqs.save(ctx, req)
-			s.reqs.unmarkActive(ctx, req.ID)
-			s.publishFailed(ctx, req)
+			// Overall deadline reached: give up (frees outstanding offers + a held
+			// call fee) and tell the seeker their search timed out.
+			s.failRequest(ctx, req, "timeout")
 			continue
 		}
 		if req.Status == "offered" && now > req.OfferDeadline {
-			if lid, e := uuid.Parse(req.OfferedTo); e == nil {
-				_ = s.matcher.Release(ctx, lid, req.ID)
-			}
-			req.Idx++
+			// Wave window closed with no accept: free + dismiss the wave and ring
+			// the next (larger) one.
+			s.releaseOutstanding(ctx, req, true)
+			req.Outstanding = nil
 			s.advance(ctx, req)
 		}
 	}
@@ -669,9 +910,9 @@ func (s *Service) ghostSession(ctx context.Context, sess Session) {
 		_ = s.escrow.Release(ctx, "session", sess.ID.String())
 	}
 	_ = s.repo.IncrementGhostCount(ctx, sess.ListenerID)
-	// The listener was unresponsive — take them out of the pool until they
-	// re-announce availability.
-	_ = s.matcher.SetUnavailable(ctx, sess.ListenerID)
+	// The listener was unresponsive — take them offline (durable + pool) until
+	// they re-announce availability.
+	_ = s.SetAvailability(ctx, sess.ListenerID, false)
 	s.publishGhosted(ctx, sess)
 }
 
@@ -721,7 +962,7 @@ func (s *Service) publishOffer(ctx context.Context, req *matchReq, listenerID uu
 		"topics":       req.Topics,
 		"genderPref":   req.GenderPref,
 		"intent":       req.Intent,
-		"expiresInSec": offerTTLSec,
+		"expiresInSec": int(s.waveWindow()),
 	})
 	_ = s.notifier.Publish(ctx, "user:"+listenerID.String(), payload)
 
@@ -755,7 +996,10 @@ func (s *Service) publishMatched(ctx context.Context, seekerID uuid.UUID, sess S
 	_ = s.notifier.Publish(ctx, "user:"+seekerID.String(), payload)
 }
 
-func (s *Service) publishFailed(ctx context.Context, req *matchReq) {
+// publishFailed tells the seeker their search ended without a match. reason is
+// one of "no_listeners", "filtered_empty" or "timeout" so the client can tailor
+// its retry (e.g. offer to relax a gender filter on filtered_empty).
+func (s *Service) publishFailed(ctx context.Context, req *matchReq, reason string) {
 	if s.notifier == nil {
 		return
 	}
@@ -766,8 +1010,70 @@ func (s *Service) publishFailed(ctx context.Context, req *matchReq) {
 	payload, _ := json.Marshal(map[string]any{
 		"type":      "match.failed",
 		"requestId": req.ID,
+		"reason":    reason,
 	})
 	_ = s.notifier.Publish(ctx, "user:"+seekerID.String(), payload)
+}
+
+// publishRevoked tells a losing listener their incoming offer is gone (a sibling
+// in the same wave accepted, the seeker cancelled, or the wave window closed) so
+// their incoming-offer UI dismisses.
+func (s *Service) publishRevoked(ctx context.Context, listenerID uuid.UUID, requestID string) {
+	if s.notifier == nil {
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"type":      "session.offer_revoked",
+		"requestId": requestID,
+	})
+	_ = s.notifier.Publish(ctx, "user:"+listenerID.String(), payload)
+}
+
+// publishPresence broadcasts a listener's online/offline transition to the
+// reserved presence:listeners channel so future consumers get live presence.
+func (s *Service) publishPresence(ctx context.Context, listenerID uuid.UUID, state string) {
+	if s.notifier == nil {
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"type":       "presence",
+		"listenerId": listenerID.String(),
+		"state":      state,
+	})
+	_ = s.notifier.Publish(ctx, "presence:listeners", payload)
+}
+
+// publishSessionPresence fans an account's presence transition onto the session
+// channel of each of their LIVE threads, so the peer's chat header updates:
+// {type:"presence","state":<state>,"accountId":<id>,"lastSeen"?:<iso>}. state is
+// "online" (available / back from a call), "busy" (on a call), or "offline"
+// (went offline) — lastSeen is stamped only for offline, where "last seen" is
+// meaningful. accountId lets a client ignore its own echo on a shared channel.
+// This is the per-conversation reshape of the global presence:listeners event.
+// Best-effort.
+func (s *Service) publishSessionPresence(ctx context.Context, accountID uuid.UUID, state string) {
+	if s.notifier == nil {
+		return
+	}
+	ids, err := s.repo.ActiveSessionIDs(ctx, accountID)
+	if err != nil || len(ids) == 0 {
+		return
+	}
+	m := map[string]any{
+		"type":      "presence",
+		"state":     state,
+		"accountId": accountID.String(),
+	}
+	if state == "offline" {
+		m["lastSeen"] = s.now().UTC().Format(time.RFC3339)
+	}
+	payload, err := json.Marshal(m)
+	if err != nil {
+		return
+	}
+	for _, sid := range ids {
+		_ = s.notifier.Publish(ctx, "session:"+sid.String(), payload)
+	}
 }
 
 // End terminates a session. Only a participant may end it. The listener is
@@ -791,18 +1097,27 @@ func (s *Service) End(ctx context.Context, accountID, sessionID uuid.UUID) (Sess
 	if ended.Status == "ended" {
 		// Capture the outcome (the moat data) for every ended session.
 		_ = s.repo.RecordOutcome(ctx, sessionID, sess.SeekerID, sess.ListenerID, sess.EngagedAt != nil, ended.DurationSec, sess.Mode)
+		// Settle/refund the live call's escrow using the tracked activeCall ref.
+		// A DIRECT call holds under ("session", id); a chat escalated to a call
+		// holds under a ("call", ...) ref, so we must settle the RECORDED ref, not
+		// a hardcoded ("session"). A pure chat (or an already-settled call) has no
+		// activeCall, so escrow is skipped. Clear the key so nothing dangles.
+		ac, hasCall := s.reqs.getActiveCall(ctx, sessionID.String())
 		if sess.EngagedAt != nil {
 			// The listener showed up — count the session and settle the fee to them.
 			_ = s.repo.IncrementSessionCount(ctx, sess.ListenerID)
-			if s.escrow != nil && s.fee > 0 {
-				_ = s.escrow.Settle(ctx, "session", sessionID.String(), sess.ListenerID)
+			if hasCall && s.escrow != nil && s.fee > 0 {
+				_ = s.escrow.Settle(ctx, ac.RefType, ac.RefID, sess.ListenerID)
 			}
 		} else {
 			// Accepted but never engaged (ghost): refund the seeker, mark a ghost.
-			if s.escrow != nil && s.fee > 0 {
-				_ = s.escrow.Release(ctx, "session", sessionID.String())
+			if hasCall && s.escrow != nil && s.fee > 0 {
+				_ = s.escrow.Release(ctx, ac.RefType, ac.RefID)
 			}
 			_ = s.repo.IncrementGhostCount(ctx, sess.ListenerID)
+		}
+		if hasCall {
+			s.reqs.clearActiveCall(ctx, sessionID.String())
 		}
 	}
 	_ = s.SetAvailability(ctx, sess.ListenerID, true)
@@ -841,6 +1156,26 @@ func (s *Service) TerminateForSafety(ctx context.Context, sessionID, offender uu
 	ended, err := s.repo.End(ctx, sessionID)
 	if err != nil {
 		return err
+	}
+	// Settle the live call's escrow so a report during a paid call never strands
+	// the held fee until its Redis TTL. Same engaged rule EndCall/End use: if the
+	// listener engaged (showed up) the fee settles to them, otherwise it is
+	// refunded to the seeker. Guarded by wasActive so a report on an
+	// already-ended session is a no-op (never double-settles); a chat thread has
+	// no active call, so hasCall is false and escrow is untouched. Always clear
+	// the activeCall key so nothing dangles.
+	if wasActive {
+		if ac, hasCall := s.reqs.getActiveCall(ctx, sessionID.String()); hasCall {
+			if s.escrow != nil && s.fee > 0 {
+				if sess.EngagedAt != nil {
+					_ = s.escrow.Settle(ctx, ac.RefType, ac.RefID, sess.ListenerID)
+					_ = s.repo.IncrementSessionCount(ctx, sess.ListenerID)
+				} else {
+					_ = s.escrow.Release(ctx, ac.RefType, ac.RefID)
+				}
+			}
+			s.reqs.clearActiveCall(ctx, sessionID.String())
+		}
 	}
 	_ = s.SetAvailability(ctx, sess.ListenerID, true)
 	if s.notifier != nil {
@@ -922,6 +1257,10 @@ func (s *Service) StartCall(ctx context.Context, accountID, sessionID uuid.UUID)
 		})
 		_ = s.notifier.Publish(ctx, "session:"+sessionID.String(), payload)
 	}
+	// The listener is now on a call: mark them busy across their live threads so
+	// other seekers' chat headers reflect it (they come back to "online" when the
+	// call ends via EndCall's return-to-pool). Best-effort.
+	s.publishSessionPresence(ctx, sess.ListenerID, "busy")
 	return nil
 }
 
@@ -986,6 +1325,87 @@ func (s *Service) EndCall(ctx context.Context, accountID, sessionID uuid.UUID) (
 	}
 	sess.Mode = "chat"
 	return sess, nil
+}
+
+// DeclineCall is the seeker tapping "Stay on chat" on a listener-initiated call
+// before it connects. It undoes the StartCall escalation: it RELEASES (refunds)
+// the call hold — no call happened, so it is never settled to the listener —
+// reverts the thread to chat, tells both clients the call was declined, and drops
+// a "seeker wants to chat" system chip into the thread. Only the seeker may
+// decline. Idempotent + safe: a no-op if the thread isn't currently on a call
+// (already ended / never escalated).
+func (s *Service) DeclineCall(ctx context.Context, sessionID, seekerID uuid.UUID) (Session, error) {
+	sess, err := s.repo.Get(ctx, sessionID)
+	if err != nil {
+		return Session{}, err
+	}
+	if seekerID != sess.SeekerID {
+		// Only the seeker declines a call; the listener would use EndCall.
+		return Session{}, ErrForbidden
+	}
+	if sess.Status != "active" || sess.Mode != "call" {
+		// Not on a live call (already declined/ended, or a plain chat thread).
+		return sess, nil
+	}
+
+	// Release this call's escrow: no call took place, so the seeker's hold is
+	// refunded (NEVER settled to the listener). Best-effort; a wallet hiccup must
+	// not block the teardown.
+	if ac, hasCall := s.reqs.getActiveCall(ctx, sessionID.String()); hasCall {
+		if s.escrow != nil && s.fee > 0 {
+			_ = s.escrow.Release(ctx, ac.RefType, ac.RefID)
+		}
+	}
+	s.reqs.clearActiveCall(ctx, sessionID.String())
+
+	// Revert the thread to chat so messaging continues (StartCall flipped it).
+	_ = s.repo.SetMode(ctx, sessionID, "chat")
+
+	// Post a persistent "seeker wants to chat" chip so both sides see it in history
+	// (rendered centered from event:"call_declined"). Best-effort + idempotent.
+	if s.callEvents != nil {
+		_ = s.callEvents.EmitCallEvent(ctx, sessionID, "call_declined", 0)
+	}
+	// Tell both clients to drop the ringing/call UI and return to the chat.
+	if s.notifier != nil {
+		payload, _ := json.Marshal(map[string]any{
+			"type":      "call.declined",
+			"sessionId": sessionID.String(),
+			"mode":      "chat",
+		})
+		_ = s.notifier.Publish(ctx, "session:"+sessionID.String(), payload)
+	}
+	// The listener is no longer busy on this (aborted) call.
+	s.publishSessionPresence(ctx, sess.ListenerID, "online")
+	sess.Mode = "chat"
+	return sess, nil
+}
+
+// MessageGate reports, in a single session lookup, whether senderID is a member
+// of a thread AND whether the thread still accepts new messages. A thread is open
+// only while it is active (a terminated/ended thread is closed) and the two
+// members share no permanent never-match bar (a report closes messaging both
+// ways). Backs the realtime send gate for the persistent-thread model: a member
+// may message anytime the thread is open, with no live-session/call precondition.
+func (s *Service) MessageGate(ctx context.Context, sessionID, senderID uuid.UUID) (member, open bool, err error) {
+	sess, err := s.repo.Get(ctx, sessionID)
+	if err != nil {
+		return false, false, err
+	}
+	if senderID != sess.SeekerID && senderID != sess.ListenerID {
+		return false, false, nil
+	}
+	if sess.Status != "active" {
+		return true, false, nil // member, but the thread is closed
+	}
+	// A report bars the pair permanently (never_match, folded into the block
+	// lookup): refuse messaging even on a still-active sibling thread.
+	if s.blocks != nil {
+		if blocked, berr := s.blocks.Blocked(ctx, sess.SeekerID); berr == nil && blocked[sess.ListenerID] {
+			return true, false, nil
+		}
+	}
+	return true, true, nil
 }
 
 // Get returns a session for a participant, with the counterpart's alias - used

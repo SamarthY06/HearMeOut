@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/hearmeout/hearmeout/services/server/internal/auth"
@@ -45,6 +46,9 @@ func NewHandler(svc *Service, authMW, gate, seekGate func(http.Handler) http.Han
 // available are additionally verification-gated.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/listener/availability", h.authMW(h.gate(http.HandlerFunc(h.setAvailability))))
+	// Hydrate the mobile online/offline toggle on mount (auth only; a read of the
+	// caller's own durable presence).
+	mux.Handle("GET /v1/listener/availability", h.authMW(http.HandlerFunc(h.getAvailability)))
 	// Heartbeat is high-frequency: auth only, no verification DB lookup (already
 	// enforced at go-online).
 	mux.Handle("POST /v1/listener/heartbeat", h.authMW(http.HandlerFunc(h.heartbeat)))
@@ -57,6 +61,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /v1/sessions/{id}", h.authMW(http.HandlerFunc(h.get)))
 	mux.Handle("POST /v1/sessions/{id}/end", h.authMW(http.HandlerFunc(h.end)))
 	mux.Handle("POST /v1/sessions/{id}/call/start", h.authMW(http.HandlerFunc(h.startCall)))
+	mux.Handle("POST /v1/sessions/{id}/call/decline", h.authMW(http.HandlerFunc(h.declineCall)))
 	mux.Handle("POST /v1/sessions/{id}/call/end", h.authMW(http.HandlerFunc(h.endCall)))
 	mux.Handle("POST /v1/sessions/{id}/feedback", h.authMW(http.HandlerFunc(h.feedback)))
 	mux.Handle("GET /v1/connections", h.authMW(http.HandlerFunc(h.connections)))
@@ -122,6 +127,22 @@ func (h *Handler) setAvailability(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"available": body.Available})
+}
+
+// getAvailability returns the caller's durable online state so the mobile toggle
+// can hydrate on mount: {"available": bool, "since": string|null}.
+func (h *Handler) getAvailability(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	online, since, err := h.svc.Availability(r.Context(), p.AccountID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not read availability")
+		return
+	}
+	resp := map[string]any{"available": online, "since": nil}
+	if since != nil {
+		resp["since"] = since.UTC().Format(time.RFC3339)
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // heartbeat refreshes the caller's listener presence. Returns whether they are
@@ -294,6 +315,23 @@ func (h *Handler) startCall(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// declineCall is the seeker tapping "Stay on chat" on a listener-initiated call:
+// it refunds the call hold, reverts the thread to chat, and returns the session.
+func (h *Handler) declineCall(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid session id")
+		return
+	}
+	sess, err := h.svc.DeclineCall(r.Context(), id, p.AccountID)
+	if err != nil {
+		writeSvcErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"session": sess})
+}
+
 // endCall ends the voice call but keeps the session thread alive (persistent
 // thread): the parties drop back into their chat and can call again later.
 func (h *Handler) endCall(w http.ResponseWriter, r *http.Request) {
@@ -378,6 +416,8 @@ func writeSvcErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusBadRequest, "invalid_mode", "mode must be chat or call")
 	case errors.Is(err, ErrNoListeners):
 		writeErr(w, http.StatusServiceUnavailable, "no_listeners", "no listeners available right now")
+	case errors.Is(err, ErrFilteredEmpty):
+		writeErr(w, http.StatusServiceUnavailable, "filtered_empty", "no listeners match your filters right now")
 	case errors.Is(err, ErrInsufficientBalance):
 		writeErr(w, http.StatusPaymentRequired, "insufficient_balance", "add money to your wallet to continue")
 	case errors.Is(err, ErrWaitlisted):

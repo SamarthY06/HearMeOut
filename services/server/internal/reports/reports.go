@@ -34,6 +34,13 @@ type SessionLookup interface {
 	Participants(ctx context.Context, sessionID uuid.UUID) (seeker, listener uuid.UUID, err error)
 }
 
+// SessionTerminator disconnects a live session for a safety reason, so both
+// clients leave immediately (implemented by session.Service via its
+// TerminateForSafety). Optional; nil disables report-driven disconnect.
+type SessionTerminator interface {
+	TerminateForSafety(ctx context.Context, sessionID, offender uuid.UUID, reason string, categories []string) error
+}
+
 // Repo persists reports + blocks.
 type Repo struct{ pool *pgxpool.Pool }
 
@@ -67,13 +74,44 @@ func (r *Repo) Unblock(ctx context.Context, blocker, blocked uuid.UUID) error {
 	return err
 }
 
+// NeverMatch permanently and bidirectionally bars two accounts from ever being
+// matched again (a report-driven safety bar, distinct from the soft blocks
+// table). The pair is stored canonically (a_id < b_id) so one row covers both
+// directions and a re-report is idempotent; report_id retains the evidence link.
+// A self-pair is ignored.
+func (r *Repo) NeverMatch(ctx context.Context, a, b uuid.UUID, reason string, reportID uuid.UUID) error {
+	if a == b {
+		return nil
+	}
+	var rid *uuid.UUID
+	if reportID != uuid.Nil {
+		rid = &reportID
+	}
+	_, err := r.pool.Exec(ctx,
+		`INSERT INTO never_match (a_id, b_id, reason, report_id)
+		 VALUES (LEAST($1,$2), GREATEST($1,$2), $3, $4)
+		 ON CONFLICT (a_id, b_id) DO NOTHING`,
+		a, b, reason, rid)
+	if err != nil {
+		return fmt.Errorf("reports: never match: %w", err)
+	}
+	return nil
+}
+
 // BlockedBoth returns every account id that should be hidden from `accountID` in
-// matching — anyone they blocked OR who blocked them (mutual exclusion).
+// matching — anyone they blocked OR who blocked them (mutual soft blocks), plus
+// anyone they share a permanent never-match bar with (report-driven, from either
+// side of the canonical pair). Feeds both the matcher's hard filter and the
+// message gate, so a reported pair is never paired and can never message again.
 func (r *Repo) BlockedBoth(ctx context.Context, accountID uuid.UUID) (map[uuid.UUID]bool, error) {
 	rows, err := r.pool.Query(ctx,
 		`SELECT blocked_id FROM blocks WHERE blocker_id=$1
 		 UNION
-		 SELECT blocker_id FROM blocks WHERE blocked_id=$1`, accountID)
+		 SELECT blocker_id FROM blocks WHERE blocked_id=$1
+		 UNION
+		 SELECT b_id FROM never_match WHERE a_id=$1
+		 UNION
+		 SELECT a_id FROM never_match WHERE b_id=$1`, accountID)
 	if err != nil {
 		return nil, fmt.Errorf("reports: blocked: %w", err)
 	}
@@ -91,14 +129,19 @@ func (r *Repo) BlockedBoth(ctx context.Context, accountID uuid.UUID) (map[uuid.U
 
 // Service coordinates reporting/blocking with session-participant checks.
 type Service struct {
-	repo     *Repo
-	sessions SessionLookup
+	repo       *Repo
+	sessions   SessionLookup
+	terminator SessionTerminator
 }
 
 // NewService wires the reports service.
 func NewService(repo *Repo, sessions SessionLookup) *Service {
 	return &Service{repo: repo, sessions: sessions}
 }
+
+// SetTerminator attaches the live-session disconnect used on report so both
+// parties leave immediately. nil = no disconnect (e.g. in tests).
+func (s *Service) SetTerminator(t SessionTerminator) { s.terminator = t }
 
 // Report files a report. The reporter must be a participant in the session; the
 // reported user is derived as the other participant. Optionally blocks them too.
@@ -123,8 +166,21 @@ func (s *Service) Report(ctx context.Context, sessionID, reporterID uuid.UUID, r
 	if err != nil {
 		return uuid.Nil, err
 	}
+	// Permanent, bidirectional never-match: this pair is never paired again and
+	// disappears from each other's reconnect graph. The report row (and its
+	// encrypted messages) is retained as evidence via report_id. Best-effort so a
+	// transient write hiccup never fails the user's report; the matcher's hard
+	// filter reads this set live, so the bar takes effect on the next match.
+	_ = s.repo.NeverMatch(ctx, reporterID, reported, reason, id)
+	// The reporter's optional soft block is harmless alongside the permanent bar.
 	if alsoBlock {
 		_ = s.repo.Block(ctx, reporterID, reported)
+	}
+	// Disconnect the live session so both clients get session.terminated and leave
+	// (money settles/releases per TerminateForSafety's engaged rule). Best-effort +
+	// idempotent: a report filed after the session already ended is a no-op.
+	if s.terminator != nil {
+		_ = s.terminator.TerminateForSafety(ctx, sessionID, reported, "reported", []string{reason})
 	}
 	return id, nil
 }

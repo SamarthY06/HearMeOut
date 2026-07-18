@@ -84,10 +84,9 @@ func TestRank_AffinityBoost(t *testing.T) {
 	}
 }
 
-func TestMatcher_PresenceExpiry(t *testing.T) {
+func TestMatcher_StickyPresence(t *testing.T) {
 	_, rdb := testDeps(t)
 	m := NewMatcher(rdb)
-	m.SetPresenceTTL(45)
 	ctx := context.Background()
 	lid := uuid.New()
 	now := int64(1_000_000)
@@ -102,25 +101,31 @@ func TestMatcher_PresenceExpiry(t *testing.T) {
 		t.Fatalf("candidates = %d, want 1", len(cands))
 	}
 
-	// 46s later, no heartbeat: lapsed -> excluded everywhere.
-	stale := now + 46
-	if ok, _ := m.IsAvailable(ctx, lid, stale); ok {
-		t.Error("lapsed listener should NOT be available")
+	// Long after any heartbeat, with no toggle-off: sticky presence keeps them
+	// online everywhere (no TTL eviction).
+	late := now + 10_000
+	if ok, _ := m.IsAvailable(ctx, lid, late); !ok {
+		t.Error("sticky listener should STILL be available without a heartbeat")
 	}
-	if cands, _ := m.Candidates(ctx, uuid.Nil, stale); len(cands) != 0 {
-		t.Errorf("lapsed candidates = %d, want 0 (dead listener excluded)", len(cands))
+	if cands, _ := m.Candidates(ctx, uuid.Nil, late); len(cands) != 1 {
+		t.Errorf("sticky candidates = %d, want 1 (no TTL eviction)", len(cands))
 	}
 
-	// A heartbeat refreshes presence -> available again.
-	present, err := m.Heartbeat(ctx, lid, stale)
+	// A heartbeat still reports present (updates the last-seen stamp for display).
+	present, err := m.Heartbeat(ctx, lid, late)
 	if err != nil {
 		t.Fatalf("Heartbeat: %v", err)
 	}
 	if !present {
 		t.Error("heartbeat should report still-present")
 	}
-	if ok, _ := m.IsAvailable(ctx, lid, stale); !ok {
-		t.Error("listener should be available again after heartbeat")
+
+	// Only an explicit toggle-off removes them.
+	if err := m.SetUnavailable(ctx, lid); err != nil {
+		t.Fatalf("SetUnavailable: %v", err)
+	}
+	if ok, _ := m.IsAvailable(ctx, lid, late); ok {
+		t.Error("listener should be unavailable after toggle-off")
 	}
 }
 
@@ -140,31 +145,6 @@ func TestMatcher_HeartbeatOnlyRefreshesExisting(t *testing.T) {
 	}
 	if ok, _ := m.IsAvailable(ctx, lid, 1000); ok {
 		t.Error("non-member must not be added by a heartbeat")
-	}
-}
-
-func TestMatcher_PruneStale(t *testing.T) {
-	_, rdb := testDeps(t)
-	m := NewMatcher(rdb)
-	m.SetPresenceTTL(45)
-	ctx := context.Background()
-	fresh, dead := uuid.New(), uuid.New()
-	now := int64(2_000_000)
-
-	_ = m.SetAvailable(ctx, fresh, Prefs{Langs: []string{"hi"}}, now)
-	_ = m.SetAvailable(ctx, dead, Prefs{Langs: []string{"hi"}}, now-100) // lapsed
-
-	if err := m.PruneStale(ctx, now); err != nil {
-		t.Fatalf("PruneStale: %v", err)
-	}
-	if ok, _ := m.IsAvailable(ctx, dead, now); ok {
-		t.Error("dead listener should be pruned")
-	}
-	if ok, _ := m.IsAvailable(ctx, fresh, now); !ok {
-		t.Error("fresh listener should survive prune")
-	}
-	if n, _ := rdb.HLen(ctx, prefsHashKey).Result(); n != 1 {
-		t.Errorf("prefs hash len = %d, want 1 (dead prefs cleaned)", n)
 	}
 }
 
@@ -355,6 +335,11 @@ func TestSession_NotifiesListenerOnMatch(t *testing.T) {
 	if err := svc.SetAvailability(ctx, listener, true); err != nil {
 		t.Fatalf("availability: %v", err)
 	}
+	// SetAvailability now broadcasts a "presence" event on presence:listeners
+	// (sticky-presence going online). This test only asserts the offer/match
+	// publishes, so drop anything captured before the request.
+	pub.channels = nil
+	pub.datas = nil
 
 	// Request -> the listener gets an offer on their user channel.
 	rr, err := svc.Request(ctx, seeker, "call", "", nil, nil, nil)

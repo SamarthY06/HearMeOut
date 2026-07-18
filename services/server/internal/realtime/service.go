@@ -19,6 +19,11 @@ var (
 	ErrNotMember        = errors.New("realtime: not a session member")
 	ErrEmptyBody        = errors.New("realtime: empty message body")
 	ErrSessionNotFound  = errors.New("realtime: session not found")
+	// ErrSessionClosed means the thread no longer accepts new messages: it was
+	// ended/terminated, or the two members share a permanent never-match bar.
+	// History still reads (so a terminated thread stays viewable), only sending is
+	// refused.
+	ErrSessionClosed = errors.New("realtime: session closed to new messages")
 )
 
 const maxBodyLen = 4000
@@ -55,6 +60,39 @@ type Persister interface {
 // is the seeded AI/system account (migration 0018) so the stored sender_id FK
 // holds. The client lays call-event chips out sender-agnostically.
 var systemSenderID = uuid.MustParse("00000000-0000-0000-0000-0000000a1c0a")
+
+// DurableHistory reads a session's recent messages from durable storage
+// (Postgres chatlog), oldest-first, already decrypted and mapped to the wire
+// Message shape. It is the fallback when the ephemeral Redis window has expired.
+// Implemented via a main.go adapter over chatlog.Repo. Optional; nil disables it.
+type DurableHistory interface {
+	RecentMessages(ctx context.Context, sessionID uuid.UUID, limit int) ([]Message, error)
+}
+
+// DurableHistoryFunc adapts a function to the DurableHistory interface.
+type DurableHistoryFunc func(ctx context.Context, sessionID uuid.UUID, limit int) ([]Message, error)
+
+// RecentMessages implements DurableHistory.
+func (f DurableHistoryFunc) RecentMessages(ctx context.Context, sessionID uuid.UUID, limit int) ([]Message, error) {
+	return f(ctx, sessionID, limit)
+}
+
+// MessageGater reports, in a single session lookup, whether a sender is a member
+// of a thread AND whether that thread still accepts new messages (active and not
+// under a never-match bar). Implemented by session.Service (adapted in main so
+// its not-found error maps to ErrSessionNotFound). Optional; nil falls back to a
+// plain membership check (any member may message).
+type MessageGater interface {
+	MessageGate(ctx context.Context, sessionID, senderID uuid.UUID) (member, open bool, err error)
+}
+
+// MessageGaterFunc adapts a function to the MessageGater interface.
+type MessageGaterFunc func(ctx context.Context, sessionID, senderID uuid.UUID) (bool, bool, error)
+
+// MessageGate implements MessageGater.
+func (f MessageGaterFunc) MessageGate(ctx context.Context, sessionID, senderID uuid.UUID) (bool, bool, error) {
+	return f(ctx, sessionID, senderID)
+}
 
 // Scanner classifies a message for safety risks (implemented by safety.Scanner).
 // history is the recent conversation window (oldest first; may be nil).
@@ -109,6 +147,8 @@ type Service struct {
 	engage     Engager
 	tier2      *AsyncModerator
 	pusher     Notifier
+	durable    DurableHistory
+	gate       MessageGater
 	log        SafetyLogger
 	now        func() time.Time
 }
@@ -136,6 +176,15 @@ func NewService(minter *TokenMinter, store *ChatStore, pub Publisher, member Mem
 
 // SetPersister attaches durable encrypted storage (best-effort on send).
 func (s *Service) SetPersister(p Persister) { s.persist = p }
+
+// SetDurableHistory attaches the durable-log fallback History reads when the
+// ephemeral Redis window has expired. nil disables it (Redis-only history).
+func (s *Service) SetDurableHistory(d DurableHistory) { s.durable = d }
+
+// SetMessageGate attaches the membership + thread-open check used by SendMessage,
+// so a terminated or never-matched thread refuses new messages. nil falls back to
+// a plain membership check.
+func (s *Service) SetMessageGate(g MessageGater) { s.gate = g }
 
 // SetEngagement attaches the engagement recorder (best-effort per message).
 func (s *Service) SetEngagement(e Engager) { s.engage = e }
@@ -221,7 +270,23 @@ func (s *Service) SendMessage(ctx context.Context, sessionID, senderID uuid.UUID
 	if len(body) > maxBodyLen {
 		body = body[:maxBodyLen]
 	}
-	if err := s.requireMember(ctx, sessionID, senderID); err != nil {
+	// Gate the send: the sender must be a member AND the thread must still be open
+	// (active, not never-matched). Persistent threads let a member drop a message
+	// anytime the thread exists — no live session/call required — so this is a pure
+	// membership+open check, never an "active call" precondition. When no gate is
+	// wired (tests) fall back to a plain membership check.
+	if s.gate != nil {
+		member, open, err := s.gate.MessageGate(ctx, sessionID, senderID)
+		if err != nil {
+			return Message{}, err
+		}
+		if !member {
+			return Message{}, ErrNotMember
+		}
+		if !open {
+			return Message{}, ErrSessionClosed
+		}
+	} else if err := s.requireMember(ctx, sessionID, senderID); err != nil {
 		return Message{}, err
 	}
 
@@ -296,6 +361,11 @@ func (s *Service) SendMessage(ctx context.Context, sessionID, senderID uuid.UUID
 		// Wake the RECIPIENT's phone (never the sender) so a backgrounded/killed app
 		// still surfaces the message. Best-effort, off the hot path.
 		s.notifyRecipient(ctx, sessionID, senderID)
+		// Sending is activity: refresh the sender's per-conversation presence so the
+		// peer's chat header shows them "online" with an up-to-date last-seen. This is
+		// the message-send half of the server-driven presence (transitions are
+		// published by the session service). Best-effort.
+		s.publishSenderPresence(ctx, sessionID, senderID)
 	}
 
 	// Durably persist (encrypted) + record the verdict. Best-effort: a hiccup in
@@ -393,7 +463,11 @@ func (s *Service) notifyRecipient(ctx context.Context, sessionID, senderID uuid.
 	}()
 }
 
-// History returns recent messages for a member of the session.
+// History returns recent messages for a member of the session. Redis is the
+// fast path (the live 1h window); when it has expired/emptied, the durable
+// Postgres chatlog is the fallback so a returning participant still sees the
+// whole persistent thread ("previous messages not visible" fix). The membership
+// check gates both paths.
 func (s *Service) History(ctx context.Context, sessionID, userID uuid.UUID, limit int) ([]Message, error) {
 	if err := s.requireMember(ctx, sessionID, userID); err != nil {
 		return nil, err
@@ -410,16 +484,45 @@ func (s *Service) History(ctx context.Context, sessionID, userID uuid.UUID, limi
 		}
 		out = append(out, m)
 	}
+	// Ephemeral window gone (TTL expired) but the thread persists: fall back to the
+	// durable encrypted log so the member still sees their history.
+	if len(out) == 0 && s.durable != nil {
+		durable, derr := s.durable.RecentMessages(ctx, sessionID, limit)
+		if derr != nil {
+			return nil, derr
+		}
+		return durable, nil
+	}
 	return out, nil
+}
+
+// publishSenderPresence emits a per-conversation presence chip for the sender on
+// the session channel: {type:"presence","state":"online","accountId":<sender>,
+// "lastSeen":<now>}. The peer's chat header consumes it to show live status. The
+// accountId lets a client ignore its own echo. Best-effort.
+func (s *Service) publishSenderPresence(ctx context.Context, sessionID, senderID uuid.UUID) {
+	now := s.now()
+	payload, err := json.Marshal(map[string]any{
+		"type":      "presence",
+		"state":     "online",
+		"accountId": senderID.String(),
+		"lastSeen":  now.UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		return
+	}
+	_ = s.pub.Publish(ctx, "session:"+sessionID.String(), payload)
 }
 
 // EmitCallEvent posts a system call-event message (kind="call_event") into a
 // session's thread: it durably persists the event, appends it to the live
 // history (so a reload shows it), and publishes it on the session channel (so
-// both participants see the chip immediately). event is "call_started" or
-// "call_ended"; durationSec is the call length (0 = unknown, omitted from the
-// chip). It is idempotent: the durable insert is the source of truth, so a
-// duplicate event (retry / double-end) is persisted once and never re-broadcast.
+// both participants see the chip immediately). event is "call_started",
+// "call_ended", or "call_declined" (seeker stayed on chat); durationSec is the
+// call length (0 = unknown, omitted from the chip). It is idempotent: the
+// durable insert (partial unique index on session_id+event) is the source of
+// truth, so a duplicate event is persisted once and never re-broadcast — note
+// this caps a persistent thread at one row per distinct event value.
 func (s *Service) EmitCallEvent(ctx context.Context, sessionID uuid.UUID, event string, durationSec int) error {
 	now := s.now()
 	// Persist first: the durable row dedupes on (session_id, event). If it was

@@ -178,6 +178,65 @@ func (r *Repo) IncrementSessionCount(ctx context.Context, listenerID uuid.UUID) 
 	return nil
 }
 
+// SetOnline writes a listener's durable presence flag (the sticky-presence source
+// of truth). Going online stamps online_since only on the false->true transition
+// (COALESCE keeps the original stamp across intra-session pool churn); going
+// offline clears it. A no-op for accounts without a listeners row.
+func (r *Repo) SetOnline(ctx context.Context, listenerID uuid.UUID, online bool) error {
+	var err error
+	if online {
+		_, err = r.pool.Exec(ctx,
+			`UPDATE listeners
+			    SET is_online = true, online_since = COALESCE(online_since, now()), updated_at = now()
+			  WHERE account_id = $1`, listenerID)
+	} else {
+		_, err = r.pool.Exec(ctx,
+			`UPDATE listeners
+			    SET is_online = false, online_since = NULL, updated_at = now()
+			  WHERE account_id = $1`, listenerID)
+	}
+	if err != nil {
+		return fmt.Errorf("repo: set online: %w", err)
+	}
+	return nil
+}
+
+// OnlineStatus reports a listener's durable online flag and when they went online
+// (nil when offline or no listeners row).
+func (r *Repo) OnlineStatus(ctx context.Context, listenerID uuid.UUID) (bool, *time.Time, error) {
+	var online bool
+	var since *time.Time
+	err := r.pool.QueryRow(ctx,
+		`SELECT is_online, online_since FROM listeners WHERE account_id = $1`, listenerID).
+		Scan(&online, &since)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil, nil
+	}
+	if err != nil {
+		return false, nil, fmt.Errorf("repo: online status: %w", err)
+	}
+	return online, since, nil
+}
+
+// OnlineListenerIDs returns every listener whose durable flag is online, used to
+// rebuild the Redis pool on startup after a flush/restart.
+func (r *Repo) OnlineListenerIDs(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := r.pool.Query(ctx, `SELECT account_id FROM listeners WHERE is_online = true`)
+	if err != nil {
+		return nil, fmt.Errorf("repo: online listeners: %w", err)
+	}
+	defer rows.Close()
+	var out []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // SaveFeedback upserts a participant's post-session rating. sentiment is +1
 // (helped) or -1 (didn't). One row per (session, rater).
 func (r *Repo) SaveFeedback(ctx context.Context, sessionID, raterID, rateeID uuid.UUID, sentiment int, wouldReconnect bool, tags []string) error {
@@ -325,6 +384,29 @@ func (r *Repo) AISessionOwner(ctx context.Context, sessionID uuid.UUID) (uuid.UU
 	return seeker, nil
 }
 
+// ActiveSessionIDs returns the ids of an account's live (status='active')
+// human threads, on either side. Used to fan a participant's presence
+// transitions (online/offline/busy) onto each thread's session channel. AI
+// sessions are excluded (no human peer to inform).
+func (r *Repo) ActiveSessionIDs(ctx context.Context, accountID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id FROM sessions
+		  WHERE status='active' AND mode <> 'ai' AND (seeker_id=$1 OR listener_id=$1)`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("repo: active session ids: %w", err)
+	}
+	defer rows.Close()
+	var out []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // Participants returns a session's seeker and listener ids.
 func (r *Repo) Participants(ctx context.Context, sessionID uuid.UUID) (seeker, listener uuid.UUID, err error) {
 	s, err := r.Get(ctx, sessionID)
@@ -420,6 +502,10 @@ func (r *Repo) Connections(ctx context.Context, seekerID uuid.UUID, limit int) (
 		   FROM sessions s
 		   LEFT JOIN profiles p ON p.account_id = s.listener_id
 		  WHERE s.seeker_id=$1 AND s.listener_id <> $3
+		    AND NOT EXISTS (
+		      SELECT 1 FROM never_match nm
+		       WHERE nm.a_id = LEAST(s.seeker_id, s.listener_id)
+		         AND nm.b_id = GREATEST(s.seeker_id, s.listener_id))
 		  GROUP BY s.listener_id, p.alias
 		  ORDER BY last_seen DESC
 		  LIMIT $2`, seekerID, limit, aiListenerID)

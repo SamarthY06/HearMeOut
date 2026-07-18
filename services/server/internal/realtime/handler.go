@@ -128,6 +128,8 @@ func mapErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusBadRequest, "invalid_channel", "unknown channel")
 	case errors.Is(err, ErrForbiddenChannel), errors.Is(err, ErrNotMember):
 		writeErr(w, http.StatusForbidden, "forbidden", "not entitled to this resource")
+	case errors.Is(err, ErrSessionClosed):
+		writeErr(w, http.StatusConflict, "session_closed", "this conversation is closed")
 	case errors.Is(err, ErrSessionNotFound):
 		writeErr(w, http.StatusNotFound, "not_found", "session not found")
 	default:

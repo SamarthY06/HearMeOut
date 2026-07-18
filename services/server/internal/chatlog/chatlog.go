@@ -97,6 +97,32 @@ func (r *Repo) List(ctx context.Context, sessionID uuid.UUID, limit int) ([]Mess
 	if err != nil {
 		return nil, fmt.Errorf("chatlog: list: %w", err)
 	}
+	return r.scanMessages(sessionID, rows)
+}
+
+// ListRecent returns the MOST RECENT `limit` messages for a session in
+// chronological order (oldest-first). It backs the realtime history fallback:
+// when a session's ephemeral Redis window has expired (1h TTL) the durable log
+// is the source of truth so a returning participant still sees the thread.
+func (r *Repo) ListRecent(ctx context.Context, sessionID uuid.UUID, limit int) ([]Message, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 50
+	}
+	rows, err := r.pool.Query(ctx,
+		`SELECT id, session_id, sender_id, sender_alias, body, body_cipher, body_nonce, kind, event, duration_sec, sent_at
+		   FROM (
+		     SELECT id, session_id, sender_id, sender_alias, body, body_cipher, body_nonce, kind, event, duration_sec, sent_at
+		       FROM messages WHERE session_id=$1 ORDER BY sent_at DESC LIMIT $2
+		   ) recent
+		  ORDER BY sent_at ASC`, sessionID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("chatlog: list recent: %w", err)
+	}
+	return r.scanMessages(sessionID, rows)
+}
+
+// scanMessages decodes a message result set (decrypting bodies) and closes it.
+func (r *Repo) scanMessages(sessionID uuid.UUID, rows pgx.Rows) ([]Message, error) {
 	defer rows.Close()
 	var out []Message
 	for rows.Next() {

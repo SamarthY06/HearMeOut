@@ -34,6 +34,11 @@ type Config struct {
 	SessionFeePaise     int
 	GhostWindowSec      int
 	PresenceTTLSec      int
+	// Hybrid wave matcher: escalating fan-out sizes, per-wave window, and the
+	// softmax temperature for weighted-random candidate sampling.
+	MatchWaveSizes      []int
+	MatchWaveWindowSec  int
+	MatchTemperature    float64
 	ModerationWorkers   int
 	RateLimitPerMin     int
 	RateLimitAuthPerMin int
@@ -53,20 +58,19 @@ type Config struct {
 	TestWalletPaise int // seed amount in paise (default ₹5000)
 
 	// Social sign-in (Google / Apple) — the identity providers.
-	GoogleWebClientID string // OAuth Web client id; the ID-token audience for all platforms
-	AppleBundleID     string // app bundle id; the Sign in with Apple token audience
-	PhoneRegion       string // default region for phone parsing (e.g. "IN")
-	DevLoginEnabled   bool   // email-only login backdoor for demos/QA; MUST be off for public launch
-	ListenerAutoVerify bool  // auto-approve listener identity submissions (QA); MUST be off for public launch
+	GoogleWebClientID  string // OAuth Web client id; the ID-token audience for all platforms
+	AppleBundleID      string // app bundle id; the Sign in with Apple token audience
+	PhoneRegion        string // default region for phone parsing (e.g. "IN")
+	DevLoginEnabled    bool   // email-only login backdoor for demos/QA; MUST be off for public launch
+	ListenerAutoVerify bool   // auto-approve listener identity submissions (QA); MUST be off for public launch
 
 	// Welcome email (Resend). Empty API key => mock/log mailer.
-	ResendAPIKey string
-	EmailFrom    string // e.g. `HearMeOut <hello@hearmeout.me>`
-	RazorpayKeyID       string
-	RazorpayKeySecret   string
-	RazorpayWebhookSec  string
-	RazorpayBaseURL     string
-
+	ResendAPIKey       string
+	EmailFrom          string // e.g. `HearMeOut <hello@hearmeout.me>`
+	RazorpayKeyID      string
+	RazorpayKeySecret  string
+	RazorpayWebhookSec string
+	RazorpayBaseURL    string
 
 	// Push (FCM). Provider mock until credentials are supplied.
 	PushProvider       string // mock | fcm
@@ -139,6 +143,9 @@ func Load() (*Config, error) {
 		SessionFeePaise:     getInt("SESSION_FEE_PAISE", 5000),
 		GhostWindowSec:      getInt("SESSION_GHOST_WINDOW_SEC", 45),
 		PresenceTTLSec:      getInt("PRESENCE_TTL_SEC", 45),
+		MatchWaveSizes:      getIntCSV("MATCH_WAVE_SIZES", []int{5, 10, 20}),
+		MatchWaveWindowSec:  getInt("MATCH_WAVE_WINDOW_SEC", 3),
+		MatchTemperature:    getFloat("MATCH_TEMPERATURE", 0.15),
 		ModerationWorkers:   getInt("MODERATION_WORKERS", 4),
 		RateLimitPerMin:     getInt("RATE_LIMIT_PER_MIN", 120),
 		RateLimitAuthPerMin: getInt("RATE_LIMIT_AUTH_PER_MIN", 20),
@@ -262,6 +269,35 @@ func getInt(key string, def int) int { //nolint:unused
 		}
 	}
 	return def
+}
+
+// getFloat parses a float env var, falling back to def on absence/parse error.
+func getFloat(key string, def float64) float64 {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			return f
+		}
+	}
+	return def
+}
+
+// getIntCSV parses a comma-separated list of ints (e.g. "5,10,20"), falling back
+// to def when unset or when no valid positive integer is present.
+func getIntCSV(key string, def []int) []int {
+	v, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(v) == "" {
+		return def
+	}
+	var out []int
+	for _, part := range strings.Split(v, ",") {
+		if n, err := strconv.Atoi(strings.TrimSpace(part)); err == nil && n > 0 {
+			out = append(out, n)
+		}
+	}
+	if len(out) == 0 {
+		return def
+	}
+	return out
 }
 
 // getCSV parses a comma-separated env var into a trimmed, non-empty slice.

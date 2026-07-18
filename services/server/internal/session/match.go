@@ -9,7 +9,6 @@ import (
 	"math"
 	"math/rand"
 	"sort"
-	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
@@ -18,14 +17,11 @@ import (
 // ErrNoListeners is returned when no listener is currently available.
 var ErrNoListeners = errors.New("session: no listeners available")
 
-// defaultPresenceTTL bounds how long a listener stays "available" without a
-// heartbeat. A missed heartbeat (app killed/backgrounded/offline) drops them
-// from the pool within this window so seekers never match a dead listener.
-const defaultPresenceTTL int64 = 45
-
 const (
 	// availableSetKey is a ZSET of listener id -> last-heartbeat unix seconds.
-	// "Available" = a member whose score is within presenceTTL of now.
+	// Membership means online (sticky presence): a listener is present until they
+	// manually toggle off. The score is a last-seen stamp for display only, not a
+	// candidacy gate — a missed heartbeat no longer evicts anyone.
 	availableSetKey = "listeners:available"
 	prefsHashKey    = "listeners:prefs"
 	// offerHoldPrefix reserves a listener while an offer is outstanding so two
@@ -38,12 +34,15 @@ const (
 // Prefs is a listener's matchable attributes, denormalised into Redis alongside
 // availability so ranking never has to touch Postgres on the hot path.
 type Prefs struct {
-	Langs    []string `json:"l"`
-	Topics   []string `json:"t"`
-	Gender   string   `json:"g,omitempty"` // female|male|nonbinary|undisclosed
-	Rating   float64  `json:"r,omitempty"` // aggregate 0..5
-	Sessions int      `json:"n,omitempty"` // total completed sessions
-	AvailAt  int64    `json:"a,omitempty"` // unix seconds they went available (fairness)
+	Langs      []string `json:"l"`
+	Topics     []string `json:"t"`
+	Gender     string   `json:"g,omitempty"`  // female|male|nonbinary|undisclosed
+	Rating     float64  `json:"r,omitempty"`  // aggregate 0..5
+	Sessions   int      `json:"n,omitempty"`  // total completed sessions
+	Offered    int      `json:"o,omitempty"`  // lifetime offers received (accept-rate denominator)
+	Accepted   int      `json:"ac,omitempty"` // lifetime offers accepted (accept-rate numerator)
+	GhostCount int      `json:"gh,omitempty"` // accepted-then-ghosted count (penalty)
+	AvailAt    int64    `json:"a,omitempty"`  // unix seconds they went available (fairness)
 }
 
 // MatchRequest captures what a seeker is looking for this session.
@@ -62,9 +61,10 @@ type Candidate struct {
 	Prefs Prefs
 }
 
-// Scoring weights (sum to 1.0). Topic fit dominates; fairness and quality keep
-// load spread and steer distress toward proven listeners. Acceptance-likelihood
-// and per-seeker affinity are added in a later phase once feedback data exists.
+// Scoring weights. Topic fit dominates; fairness and quality keep load spread
+// and steer distress toward proven listeners. The base blend (wTopic..wFair)
+// sums to 1.0; the wave matcher adds performance signals (acceptance rate) and a
+// ghost penalty on top.
 const (
 	wTopic = 0.40
 	wLang  = 0.15
@@ -72,36 +72,38 @@ const (
 	wExp   = 0.10
 	wFair  = 0.15
 
+	wAccept = 0.20 // acceptance-rate weight (reliability, wave matcher only)
+	wGhost  = 0.25 // ghost-rate penalty (wave matcher only)
+
 	qualityPrior   = 0.7   // unrated listeners get a neutral 3.5/5 prior
 	fairnessCapSec = 600.0 // 10 min idle = max fairness boost
 	expCapSessions = 50.0  // diminishing returns past ~50 sessions
 	affinityBonus  = 0.30  // additive boost for a would-reconnect listener
+
+	// Bayesian prior for acceptance rate: a new listener with no history is
+	// treated as ~0.6 (3 accepts out of 5 offers) so low counts aren't punished
+	// or over-trusted.
+	acceptPriorPos = 3.0
+	acceptPriorN   = 5.0
+
+	// defaultTemperature is the softmax T for the wave matcher's weighted-random
+	// sampling. Lower = greedier toward top performers.
+	defaultTemperature = 0.15
+	// expClamp bounds S/T so exp() can never overflow to +Inf on a pathological
+	// score/temperature combination.
+	expClamp = 30.0
 )
 
-// Matcher manages the pool of available listeners in Redis, indexed by their
-// languages/topics/gender so seekers can be ranked by preference. Presence is a
-// heartbeat-scored ZSET: a listener is only matchable while their last heartbeat
-// is within presenceTTL.
+// Matcher manages the pool of available (online) listeners in Redis, indexed by
+// their languages/topics/gender so seekers can be ranked by preference.
 type Matcher struct {
-	rdb         redis.UniversalClient
-	presenceTTL int64 // seconds
+	rdb redis.UniversalClient
 }
 
-// NewMatcher builds a Matcher with the default presence TTL.
+// NewMatcher builds a Matcher.
 func NewMatcher(rdb redis.UniversalClient) *Matcher {
-	return &Matcher{rdb: rdb, presenceTTL: defaultPresenceTTL}
+	return &Matcher{rdb: rdb}
 }
-
-// SetPresenceTTL overrides how long a listener stays available without a
-// heartbeat (0 keeps the default).
-func (m *Matcher) SetPresenceTTL(sec int64) {
-	if sec > 0 {
-		m.presenceTTL = sec
-	}
-}
-
-// cutoff is the oldest heartbeat score still considered "present".
-func (m *Matcher) cutoff(now int64) int64 { return now - m.presenceTTL }
 
 // SetAvailable adds a listener to the pool with their match attributes. A zero
 // AvailAt is stamped with the current time so fairness can favour whoever has
@@ -130,10 +132,11 @@ func (m *Matcher) SetUnavailable(ctx context.Context, listenerID uuid.UUID) erro
 	return err
 }
 
-// Heartbeat refreshes a listener's presence to `now`, but only if they are
-// already in the pool (XX) and only forward in time (GT) — so a stray heartbeat
-// never resurrects someone who toggled off or is mid-session. Returns whether
-// they are still present (false => the client should re-go-online).
+// Heartbeat refreshes a listener's last-seen stamp to `now`, but only if they
+// are already in the pool (XX) and only forward in time (GT) — so a stray
+// heartbeat never resurrects someone who toggled off or is mid-session.
+// Presence is sticky: the stamp is for display only and never gates candidacy.
+// Returns whether they are still present (false => the client should re-go-online).
 func (m *Matcher) Heartbeat(ctx context.Context, listenerID uuid.UUID, now int64) (bool, error) {
 	added, err := m.rdb.ZAddArgs(ctx, availableSetKey, redis.ZAddArgs{
 		XX:      true,
@@ -148,54 +151,32 @@ func (m *Matcher) Heartbeat(ctx context.Context, listenerID uuid.UUID, now int64
 		return true, nil // score updated -> present
 	}
 	// Ch counts changed elements; 0 can mean "present but same second" too, so
-	// confirm membership + freshness explicitly.
-	score, err := m.rdb.ZScore(ctx, availableSetKey, listenerID.String()).Result()
+	// confirm membership explicitly.
+	return m.isMember(ctx, listenerID)
+}
+
+// isMember reports whether a listener is in the pool (online).
+func (m *Matcher) isMember(ctx context.Context, listenerID uuid.UUID) (bool, error) {
+	_, err := m.rdb.ZScore(ctx, availableSetKey, listenerID.String()).Result()
 	if errors.Is(err, redis.Nil) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return int64(score) > m.cutoff(now), nil
+	return true, nil
 }
 
-// PruneStale drops listeners whose last heartbeat is older than the cutoff
-// (their app died/backgrounded). Folded into the periodic sweeper.
-func (m *Matcher) PruneStale(ctx context.Context, now int64) error {
-	cutoff := m.cutoff(now)
-	stale, err := m.rdb.ZRangeByScore(ctx, availableSetKey, &redis.ZRangeBy{
-		Min: "0", Max: strconv.FormatInt(cutoff, 10),
-	}).Result()
-	if err != nil || len(stale) == 0 {
-		return err
-	}
-	pipe := m.rdb.TxPipeline()
-	args := make([]interface{}, len(stale))
-	for i, id := range stale {
-		args[i] = id
-	}
-	pipe.ZRem(ctx, availableSetKey, args...)
-	pipe.HDel(ctx, prefsHashKey, stale...)
-	_, err = pipe.Exec(ctx)
-	return err
+// IsAvailable reports whether a listener is present (online). The now argument is
+// retained for call-site compatibility; sticky presence no longer time-gates.
+func (m *Matcher) IsAvailable(ctx context.Context, listenerID uuid.UUID, _ int64) (bool, error) {
+	return m.isMember(ctx, listenerID)
 }
 
-// IsAvailable reports whether a listener is present (heartbeat within TTL).
-func (m *Matcher) IsAvailable(ctx context.Context, listenerID uuid.UUID, now int64) (bool, error) {
-	score, err := m.rdb.ZScore(ctx, availableSetKey, listenerID.String()).Result()
-	if errors.Is(err, redis.Nil) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return int64(score) > m.cutoff(now), nil
-}
-
-// AvailableIDs returns currently-present listener ids (heartbeat within TTL), for
-// the discovery directory to show only listeners reachable right now.
-func (m *Matcher) AvailableIDs(ctx context.Context, now int64) (map[string]bool, error) {
-	ids, err := m.presentIDs(ctx, now)
+// AvailableIDs returns currently-online listener ids, for the discovery
+// directory to show only listeners who are online right now.
+func (m *Matcher) AvailableIDs(ctx context.Context, _ int64) (map[string]bool, error) {
+	ids, err := m.presentIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -206,18 +187,15 @@ func (m *Matcher) AvailableIDs(ctx context.Context, now int64) (map[string]bool,
 	return set, nil
 }
 
-// presentIDs is the hot-path read: listener ids with a heartbeat newer than the
-// cutoff, in one ZRANGEBYSCORE (dead listeners never enter ranking).
-func (m *Matcher) presentIDs(ctx context.Context, now int64) ([]string, error) {
-	return m.rdb.ZRangeByScore(ctx, availableSetKey, &redis.ZRangeBy{
-		Min: "(" + strconv.FormatInt(m.cutoff(now), 10),
-		Max: "+inf",
-	}).Result()
+// presentIDs is the hot-path read: every online listener id (all members of the
+// pool). Presence is sticky, so there is no freshness cutoff.
+func (m *Matcher) presentIDs(ctx context.Context) ([]string, error) {
+	return m.rdb.ZRange(ctx, availableSetKey, 0, -1).Result()
 }
 
-// Candidates loads present listeners (with prefs), excluding one account.
-func (m *Matcher) Candidates(ctx context.Context, exclude uuid.UUID, now int64) ([]Candidate, error) {
-	all, err := m.presentIDs(ctx, now)
+// Candidates loads online listeners (with prefs), excluding one account.
+func (m *Matcher) Candidates(ctx context.Context, exclude uuid.UUID, _ int64) ([]Candidate, error) {
+	all, err := m.presentIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -250,69 +228,153 @@ func (m *Matcher) Candidates(ctx context.Context, exclude uuid.UUID, now int64) 
 	return out, nil
 }
 
-// Rank applies hard filters then scores the survivors, returning candidate ids
-// best-first. It is a pure function (no I/O): hard filters drop ineligible
-// listeners (self, gender preference, mutually-exclusive languages); the soft
-// score blends topic/language fit, quality, experience and fairness. `seed`
-// drives a reproducible tie-break shuffle so equal scores break deterministically.
-func Rank(req MatchRequest, cands []Candidate, now, seed int64) []uuid.UUID {
+// Get returns one listener's denormalised prefs (found=false when they aren't in
+// the pool). Used to hard-filter the preferred/reconnect path.
+func (m *Matcher) Get(ctx context.Context, listenerID uuid.UUID) (Prefs, bool, error) {
+	raw, err := m.rdb.HGet(ctx, prefsHashKey, listenerID.String()).Result()
+	if errors.Is(err, redis.Nil) {
+		return Prefs{}, false, nil
+	}
+	if err != nil {
+		return Prefs{}, false, err
+	}
+	var p Prefs
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		return Prefs{}, false, nil
+	}
+	return p, true, nil
+}
+
+// Loads returns a listener id -> in-flight load map (1 if an offer is currently
+// held for them, else absent/0). A listener already ringing for another seeker
+// gets a lower sampling weight so ringing is spread across the pool. Active
+// sessions need no accounting here: a listener in a session is claimed out of the
+// pool entirely, so they are never a candidate.
+func (m *Matcher) Loads(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]int, error) {
+	out := make(map[uuid.UUID]int, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = offerHoldPrefix + id.String()
+	}
+	vals, err := m.rdb.MGet(ctx, keys...).Result()
+	if err != nil {
+		return nil, err
+	}
+	for i, id := range ids {
+		if i < len(vals) && vals[i] != nil {
+			out[id] = 1
+		}
+	}
+	return out, nil
+}
+
+// passesHardFilters is the shared eligibility predicate applied on BOTH the
+// auto-match and the preferred/reconnect paths: never self, never a blocked
+// listener, honour a concrete gender preference exactly (which excludes unknown
+// "" gender), and drop a listener with whom the seeker shares no language.
+func passesHardFilters(req MatchRequest, c Candidate) bool {
+	if c.ID == req.Exclude {
+		return false
+	}
+	// Never match someone the seeker has blocked (or who blocked them).
+	if req.Blocked != nil && req.Blocked[c.ID] {
+		return false
+	}
+	// Gender preference is honoured exactly when set to a concrete value. A
+	// concrete filter excludes listeners with unknown ("") gender.
+	if concreteGender(req.GenderPref) && c.Prefs.Gender != req.GenderPref {
+		return false
+	}
+	// If both sides declare languages and share none, they literally cannot talk.
+	// (If either side is unknown, stay permissive.)
+	if len(req.Langs) > 0 && len(c.Prefs.Langs) > 0 && intersectCount(toSet(req.Langs), c.Prefs.Langs) == 0 {
+		return false
+	}
+	return true
+}
+
+// concreteGender reports whether a gender preference is a real hard filter (a
+// specific gender) rather than "no preference".
+func concreteGender(pref string) bool { return pref != "" && pref != "any" }
+
+// scoreBase is the normalized preference-fit score (topic/language fit, quality,
+// experience, fairness) plus the relationship-continuity affinity bonus. Shared
+// by Rank and the wave matcher.
+func scoreBase(req MatchRequest, c Candidate, now int64) float64 {
 	wantLang := toSet(req.Langs)
 	wantTopic := toSet(req.Topics)
-	genderPref := req.GenderPref == "" || req.GenderPref == "any"
 
+	topicAff := 0.0
+	if len(req.Topics) > 0 {
+		topicAff = float64(intersectCount(wantTopic, c.Prefs.Topics)) / float64(len(req.Topics))
+	}
+	langAff := 0.0
+	if len(req.Langs) > 0 {
+		langAff = float64(intersectCount(wantLang, c.Prefs.Langs)) / float64(len(req.Langs))
+	}
+	quality := qualityPrior
+	if c.Prefs.Sessions > 0 {
+		quality = clamp01(c.Prefs.Rating / 5.0)
+	}
+	exp := 0.0
+	if c.Prefs.Sessions > 0 {
+		exp = math.Min(1, math.Log1p(float64(c.Prefs.Sessions))/math.Log1p(expCapSessions))
+	}
+	fair := 0.0
+	if c.Prefs.AvailAt > 0 && now > c.Prefs.AvailAt {
+		fair = math.Min(1, float64(now-c.Prefs.AvailAt)/fairnessCapSec)
+	}
+
+	s := wTopic*topicAff + wLang*langAff + wQual*quality + wExp*exp + wFair*fair
+	// Affinity bonus (relationship continuity, "Your People"): strongly prefer a
+	// listener this seeker said they'd reconnect with. This is the moat — past
+	// good outcomes compound into better future matches.
+	if req.Affinity != nil && req.Affinity[c.ID] {
+		s += affinityBonus
+	}
+	return s
+}
+
+// bayesAcceptRate is a listener's acceptance rate with a Bayesian prior so a low
+// offer count neither punishes nor over-trusts a new listener.
+func bayesAcceptRate(accepted, offered int) float64 {
+	return (float64(accepted) + acceptPriorPos) / (float64(offered) + acceptPriorN)
+}
+
+// ghostRate is the share of engagements a listener ghosted (accepted then failed
+// to show), with light damping so a single early ghost isn't a death sentence.
+func ghostRate(ghosts, sessions int) float64 {
+	total := float64(ghosts + sessions)
+	if total <= 0 {
+		return 0
+	}
+	return float64(ghosts) / (total + 1)
+}
+
+// wavePerformance is the reliability signal added on top of scoreBase in the wave
+// matcher: reward a proven acceptance rate (responsiveness), penalise ghosting.
+func wavePerformance(c Candidate) float64 {
+	return wAccept*bayesAcceptRate(c.Prefs.Accepted, c.Prefs.Offered) - wGhost*ghostRate(c.Prefs.GhostCount, c.Prefs.Sessions)
+}
+
+// Rank applies hard filters then scores the survivors, returning candidate ids
+// best-first. It is a pure function (no I/O) used for direct/deterministic
+// ordering and in unit tests; the live dispatch uses SelectOrder. `seed` drives a
+// reproducible tie-break shuffle so equal scores break deterministically.
+func Rank(req MatchRequest, cands []Candidate, now, seed int64) []uuid.UUID {
 	type scored struct {
 		id    uuid.UUID
 		score float64
 	}
 	out := make([]scored, 0, len(cands))
 	for _, c := range cands {
-		if c.ID == req.Exclude {
+		if !passesHardFilters(req, c) {
 			continue
 		}
-		// Hard filter: never match someone the seeker has blocked (or who blocked them).
-		if req.Blocked != nil && req.Blocked[c.ID] {
-			continue
-		}
-		// Hard filter: gender preference is honoured exactly when set.
-		if !genderPref && c.Prefs.Gender != req.GenderPref {
-			continue
-		}
-		// Hard filter: if both sides declare languages and share none, they
-		// literally cannot talk — drop. (If either side is unknown, stay permissive.)
-		if len(req.Langs) > 0 && len(c.Prefs.Langs) > 0 && intersectCount(wantLang, c.Prefs.Langs) == 0 {
-			continue
-		}
-
-		topicAff := 0.0
-		if len(req.Topics) > 0 {
-			topicAff = float64(intersectCount(wantTopic, c.Prefs.Topics)) / float64(len(req.Topics))
-		}
-		langAff := 0.0
-		if len(req.Langs) > 0 {
-			langAff = float64(intersectCount(wantLang, c.Prefs.Langs)) / float64(len(req.Langs))
-		}
-		quality := qualityPrior
-		if c.Prefs.Sessions > 0 {
-			quality = clamp01(c.Prefs.Rating / 5.0)
-		}
-		exp := 0.0
-		if c.Prefs.Sessions > 0 {
-			exp = math.Min(1, math.Log1p(float64(c.Prefs.Sessions))/math.Log1p(expCapSessions))
-		}
-		fair := 0.0
-		if c.Prefs.AvailAt > 0 && now > c.Prefs.AvailAt {
-			fair = math.Min(1, float64(now-c.Prefs.AvailAt)/fairnessCapSec)
-		}
-
-		s := wTopic*topicAff + wLang*langAff + wQual*quality + wExp*exp + wFair*fair
-		// Affinity bonus (relationship continuity, "Your People"): strongly prefer
-		// a listener this seeker said they'd reconnect with. Additive on top of the
-		// normalized base so a trusted match floats up. This is the moat — past
-		// good outcomes compound into better future matches.
-		if req.Affinity != nil && req.Affinity[c.ID] {
-			s += affinityBonus
-		}
-		out = append(out, scored{id: c.ID, score: s})
+		out = append(out, scored{id: c.ID, score: scoreBase(req, c, now)})
 	}
 
 	// Shuffle first (seeded, reproducible) so equal scores break randomly, then
@@ -324,6 +386,52 @@ func Rank(req MatchRequest, cands []Candidate, now, seed int64) []uuid.UUID {
 	ids := make([]uuid.UUID, len(out))
 	for i, s := range out {
 		ids[i] = s.id
+	}
+	return ids
+}
+
+// SelectOrder ranks eligible candidates for the hybrid wave matcher. It scores
+// each survivor (preference fit + reliability + fairness), then produces an
+// ordering by WEIGHTED-RANDOM sampling WITHOUT replacement with weight
+// w_i = exp(S_i / T) / (1 + load_i). This skews strongly toward top performers
+// (softmax) while load-balancing so one listener is not rung every wave. The
+// returned slice is the fan-out order; the caller slices it into escalating
+// waves. `seed` makes the sampling reproducible for a given request.
+func SelectOrder(req MatchRequest, cands []Candidate, load map[uuid.UUID]int, now int64, temperature float64, seed int64) []uuid.UUID {
+	if temperature <= 0 {
+		temperature = defaultTemperature
+	}
+	type keyed struct {
+		id  uuid.UUID
+		key float64
+	}
+	r := rand.New(rand.NewSource(seed))
+	out := make([]keyed, 0, len(cands))
+	for _, c := range cands {
+		if !passesHardFilters(req, c) {
+			continue
+		}
+		s := scoreBase(req, c, now) + wavePerformance(c)
+		e := s / temperature
+		if e > expClamp {
+			e = expClamp
+		}
+		w := math.Exp(e) / (1 + float64(load[c.ID]))
+		if w <= 0 || math.IsNaN(w) {
+			w = 1e-9
+		}
+		// Efraimidis-Spirakis weighted sampling without replacement: draw a key
+		// u^(1/w) per item and take them in descending key order.
+		u := r.Float64()
+		if u <= 0 {
+			u = 1e-12
+		}
+		out = append(out, keyed{id: c.ID, key: math.Pow(u, 1/w)})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].key > out[j].key })
+	ids := make([]uuid.UUID, len(out))
+	for i, k := range out {
+		ids[i] = k.id
 	}
 	return ids
 }

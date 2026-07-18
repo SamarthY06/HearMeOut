@@ -109,23 +109,27 @@ func (r *Repo) Preferences(ctx context.Context, id uuid.UUID) (langs, topics []s
 }
 
 // ListenerMatchInfo returns the attributes used to rank a listener in the
-// matching pool: their languages, topics, gender, aggregate rating and lifetime
-// session count. Missing rows yield zero values (treated as a new, unrated
-// listener with no preferences).
-func (r *Repo) ListenerMatchInfo(ctx context.Context, id uuid.UUID) (langs, topics []string, gender string, rating float64, sessions int, err error) {
+// matching pool: their languages, topics, gender, aggregate rating, lifetime
+// session count, and the reliability counters (offers received/accepted and
+// ghost count) that feed the wave matcher's acceptance-rate and ghost-penalty
+// terms. Missing rows yield zero values (treated as a new, unrated listener with
+// no preferences).
+func (r *Repo) ListenerMatchInfo(ctx context.Context, id uuid.UUID) (langs, topics []string, gender string, rating float64, sessions, offered, accepted, ghost int, err error) {
 	var g *string
 	err = r.pool.QueryRow(ctx,
 		`SELECT p.languages, p.topics, p.gender::text,
-		        COALESCE(l.rating, 0)::float8, COALESCE(l.total_sessions, 0)
+		        COALESCE(l.rating, 0)::float8, COALESCE(l.total_sessions, 0),
+		        COALESCE(l.offered_count, 0), COALESCE(l.accepted_count, 0),
+		        COALESCE(l.ghost_count, 0)
 		   FROM profiles p
 		   LEFT JOIN listeners l ON l.account_id = p.account_id
 		  WHERE p.account_id = $1`, id).
-		Scan(&langs, &topics, &g, &rating, &sessions)
+		Scan(&langs, &topics, &g, &rating, &sessions, &offered, &accepted, &ghost)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return []string{}, []string{}, "", 0, 0, nil
+		return []string{}, []string{}, "", 0, 0, 0, 0, 0, nil
 	}
 	if err != nil {
-		return nil, nil, "", 0, 0, fmt.Errorf("profile: listener match info: %w", err)
+		return nil, nil, "", 0, 0, 0, 0, 0, fmt.Errorf("profile: listener match info: %w", err)
 	}
 	if g != nil {
 		gender = *g
@@ -136,7 +140,7 @@ func (r *Repo) ListenerMatchInfo(ctx context.Context, id uuid.UUID) (langs, topi
 	if topics == nil {
 		topics = []string{}
 	}
-	return langs, topics, gender, rating, sessions, nil
+	return langs, topics, gender, rating, sessions, offered, accepted, ghost, nil
 }
 
 // Update applies an identity edit. alias/gender/about are optional (nil = keep);
@@ -223,9 +227,9 @@ func (r *Repo) IsVerifiedListener(ctx context.Context, id uuid.UUID) (bool, erro
 
 // Handler exposes profile endpoints.
 type Handler struct {
-	repo         *Repo
-	authMW       func(http.Handler) http.Handler
-	autoVerify   bool
+	repo       *Repo
+	authMW     func(http.Handler) http.Handler
+	autoVerify bool
 }
 
 // NewHandler builds the profile handler. autoVerifyListeners auto-verifies new

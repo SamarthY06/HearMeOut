@@ -152,8 +152,11 @@ func TestService_SendAndHistory(t *testing.T) {
 	if msg.Type != "message" || msg.SenderID != seeker.String() {
 		t.Errorf("unexpected message: %+v", msg)
 	}
-	if pub.count() != 1 {
-		t.Errorf("publish count = %d, want 1", pub.count())
+	// Two publishes per send now: the message on session:<id>, plus a per-
+	// conversation "presence" event (sender active/last-seen) from
+	// publishSenderPresence.
+	if pub.count() != 2 {
+		t.Errorf("publish count = %d, want 2 (message + sender presence)", pub.count())
 	}
 
 	// empty body rejected

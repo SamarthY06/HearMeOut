@@ -17,19 +17,29 @@ var (
 )
 
 const (
-	// offerTTLSec is how long a single listener has to accept an offer before it
-	// is reassigned to the next candidate.
+	// offerTTLSec is the auto-expiry safety net on an offer hold (Redis). The wave
+	// window is much shorter and normally releases holds explicitly; this only
+	// frees a listener if a request goroutine dies mid-wave.
 	offerTTLSec = 30
-	// requestTTLSec bounds how long a request keeps trying candidates before it
-	// fails (Phase 1 — the long-lived pending queue + SLA escalation is Phase 2).
+	// requestTTLSec bounds how long a request keeps ringing waves of candidates
+	// before it fails overall.
 	requestTTLSec = 120
 	// reqKeyTTL keeps the request record around a little past its deadline so a
 	// late accept/cancel sees a clean "offer gone" rather than a missing key.
 	reqKeyTTL = 10 * time.Minute
 
 	reqKeyPrefix  = "match_req:"
+	reqWonPrefix  = "match_req_won:"
 	activeReqsKey = "match_reqs:active"
+
+	// defaultWaveWindowSec is how long a wave of simultaneous offers stays open
+	// before escalating to the next (larger) wave.
+	defaultWaveWindowSec = 3
 )
+
+// defaultWaveSizes is the escalating fan-out: ring the top 5, then 10, then 20;
+// the last size repeats until the ranked pool is exhausted.
+var defaultWaveSizes = []int{5, 10, 20}
 
 // matchReq is the in-flight state of a seeker's search, persisted in Redis so
 // the dispatch loop survives across HTTP calls and the background sweeper.
@@ -43,15 +53,40 @@ type matchReq struct {
 	Topics        []string `json:"topics,omitempty"`
 	Langs         []string `json:"langs,omitempty"`
 	Candidates    []string `json:"candidates"`
-	Idx           int      `json:"idx"`
-	OfferedTo     string   `json:"offered_to,omitempty"`
-	Status        string   `json:"status"` // searching|offered|matched|failed|cancelled
+	Idx           int      `json:"idx"`                   // cursor into Candidates: start of the next wave
+	WaveIdx       int      `json:"wave_idx"`              // how many waves have been dispatched (picks the size)
+	Outstanding   []string `json:"outstanding,omitempty"` // listener ids currently offered in the live wave
+	Status        string   `json:"status"`                // searching|offered|matched|failed|cancelled
+	FailReason    string   `json:"fail_reason,omitempty"` // no_listeners|filtered_empty|timeout (set on failure)
 	SessionID     string   `json:"session_id,omitempty"`
 	ListenerAlias string   `json:"listener_alias,omitempty"` // set on accept, for the seeker's view
 	CreatedAt     int64    `json:"created_at"`
 	OfferAt       int64    `json:"offer_at,omitempty"`
-	OfferDeadline int64    `json:"offer_deadline,omitempty"`
+	OfferDeadline int64    `json:"offer_deadline,omitempty"` // when the current wave window closes
 	Deadline      int64    `json:"deadline"`
+}
+
+// hasOutstanding reports whether a listener id is in the request's live wave.
+func (r *matchReq) hasOutstanding(id string) bool {
+	for _, o := range r.Outstanding {
+		if o == id {
+			return true
+		}
+	}
+	return false
+}
+
+// dropOutstanding removes a listener id from the live wave, returning the count
+// still outstanding afterwards.
+func (r *matchReq) dropOutstanding(id string) int {
+	out := r.Outstanding[:0]
+	for _, o := range r.Outstanding {
+		if o != id {
+			out = append(out, o)
+		}
+	}
+	r.Outstanding = out
+	return len(r.Outstanding)
 }
 
 // reqStore persists match requests and the active-request index in Redis.
@@ -82,6 +117,17 @@ func (s *reqStore) get(ctx context.Context, id string) (*matchReq, error) {
 		return nil, fmt.Errorf("reqstore: decode: %w", err)
 	}
 	return &r, nil
+}
+
+// claimForMatch atomically elects the SINGLE winning listener for a request in
+// the simultaneous-offer wave model: the whole wave is offered at once, so two
+// listeners can both pass the "offered" precondition and each claim themselves
+// out of the pool (distinct keys, both succeed) — this SETNX is the tiebreak
+// that lets exactly one of them convert the request into a session. Returns true
+// only for the first caller; every later Accept on the same request loses.
+// Keyed off the request id with the request TTL so it self-cleans.
+func (s *reqStore) claimForMatch(ctx context.Context, id string) (bool, error) {
+	return s.rdb.SetNX(ctx, reqWonPrefix+id, "1", reqKeyTTL).Result()
 }
 
 func (s *reqStore) markActive(ctx context.Context, id string) {

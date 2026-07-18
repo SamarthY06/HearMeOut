@@ -184,8 +184,8 @@ func main() {
 
 	sessionRepo := session.NewRepo(pool.Pool)
 	matcher := session.NewMatcher(rdb.Client)
-	matcher.SetPresenceTTL(int64(cfg.PresenceTTLSec))
 	sessionSvc := session.NewService(sessionRepo, matcher, profileRepo, ev)
+	sessionSvc.SetWaveConfig(cfg.MatchWaveSizes, cfg.MatchWaveWindowSec, cfg.MatchTemperature)
 	sessionHandler := session.NewHandler(sessionSvc, authMW, verifyGate, emailGate, profileRepo)
 	// Wallet escrow: hold the session fee at request, settle to the listener on
 	// end, release on no-match/cancel.
@@ -220,7 +220,13 @@ func main() {
 		rzpClient = payments.NewClient(cfg.RazorpayKeyID, cfg.RazorpayKeySecret, cfg.RazorpayBaseURL)
 	}
 	paymentsHandler := payments.NewHandler(payments.NewRepo(pool.Pool), rzpClient, walletRepo, cfg.RazorpayWebhookSec, authMW)
-	// Background dispatch sweeper: reassign timed-out offers and fail requests
+	// Sticky presence: rebuild the Redis matching pool from the durable is_online
+	// flag so a Redis flush/restart doesn't drop every online listener out of
+	// matching. Best-effort; a transient failure just leaves the lazy cache cold.
+	if err := sessionSvc.ReconcilePresence(context.Background()); err != nil {
+		logger.Warn("presence reconcile failed", "err", err)
+	}
+	// Background dispatch sweeper: escalate timed-out offer waves and fail requests
 	// that exhaust their deadline.
 	go sessionSvc.RunSweeper(context.Background(), 3*time.Second)
 
@@ -234,6 +240,9 @@ func main() {
 	reportsSvc := reports.NewService(reports.NewRepo(pool.Pool), sessionRepo)
 	reportsHandler := reports.NewHandler(reportsSvc, authMW)
 	sessionSvc.SetBlockLookup(reportsSvc)
+	// Filing a report disconnects the live session (both clients get
+	// session.terminated) in addition to recording the permanent never-match bar.
+	reportsSvc.SetTerminator(sessionSvc)
 
 	// AI companion: speech-to-speech fallback (metered per-minute from the wallet).
 	// The LiveKit agent (services/agent) joins the room as the AI participant.
@@ -270,6 +279,51 @@ func main() {
 	// the safety pipeline.
 	chatRepo := chatlog.NewRepo(pool.Pool, sealer)
 	realtimeSvc.SetPersister(chatlog.NewSink(chatRepo, safetyRepo))
+	// History fallback: when a session's ephemeral Redis window (1h TTL) has
+	// expired, read the durable encrypted log so a returning participant still
+	// sees the whole persistent thread. Maps chatlog rows to the wire Message shape.
+	realtimeSvc.SetDurableHistory(realtime.DurableHistoryFunc(
+		func(ctx context.Context, sessionID uuid.UUID, limit int) ([]realtime.Message, error) {
+			rows, err := chatRepo.ListRecent(ctx, sessionID, limit)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]realtime.Message, 0, len(rows))
+			for _, m := range rows {
+				wm := realtime.Message{
+					Type:        "message",
+					ID:          m.ID.String(),
+					SessionID:   m.SessionID.String(),
+					SenderID:    m.SenderID.String(),
+					SenderAlias: m.SenderAlias,
+					Body:        m.Body,
+					TS:          m.SentAt.UnixMilli(),
+					SentAt:      m.SentAt.UTC().Format(time.RFC3339Nano),
+				}
+				// A system call-event row carries its kind/event/duration; normal chat
+				// (kind 'text') leaves Kind empty so clients render a plain bubble.
+				if m.Kind != "" && m.Kind != "text" {
+					wm.Kind = m.Kind
+					wm.Event = m.Event
+					if m.DurationSec != nil {
+						wm.DurationSec = *m.DurationSec
+					}
+				}
+				out = append(out, wm)
+			}
+			return out, nil
+		}))
+	// Send gate: a member may message anytime the persistent thread is open, but a
+	// terminated/never-matched thread refuses new messages. Maps the session
+	// not-found error into the realtime sentinel.
+	realtimeSvc.SetMessageGate(realtime.MessageGaterFunc(
+		func(ctx context.Context, sessionID, senderID uuid.UUID) (bool, bool, error) {
+			member, open, err := sessionSvc.MessageGate(ctx, sessionID, senderID)
+			if errors.Is(err, session.ErrSessionNotFound) {
+				return false, false, realtime.ErrSessionNotFound
+			}
+			return member, open, err
+		}))
 	// Let the session service post WhatsApp-style call-start/end chips into the
 	// chat thread (durable + live) via the realtime service.
 	sessionSvc.SetCallEvents(realtimeSvc)

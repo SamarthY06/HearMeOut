@@ -113,3 +113,67 @@ func TestRank_EmptyPool(t *testing.T) {
 		t.Fatalf("ranked = %v, want empty", got)
 	}
 }
+
+func TestPassesHardFilters_ConcreteGenderExcludesUnknown(t *testing.T) {
+	unknown := cand(idA, Prefs{Gender: ""}) // profiles.gender is nullable -> ""
+	female := cand(idB, Prefs{Gender: "female"})
+	req := MatchRequest{GenderPref: "female"}
+	if passesHardFilters(req, unknown) {
+		t.Error("a concrete gender filter must exclude unknown-gender listeners")
+	}
+	if !passesHardFilters(req, female) {
+		t.Error("a matching-gender listener must pass")
+	}
+	// "any"/"" preference keeps everyone (no gender filter).
+	for _, pref := range []string{"", "any"} {
+		if !passesHardFilters(MatchRequest{GenderPref: pref}, unknown) {
+			t.Errorf("pref %q must not filter on gender", pref)
+		}
+	}
+}
+
+func TestSelectOrder_HardFilterAndDeterminism(t *testing.T) {
+	// idA fails the gender filter; only idB and idC survive.
+	cands := []Candidate{
+		cand(idA, Prefs{Gender: "male", Topics: []string{"stress"}}),
+		cand(idB, Prefs{Gender: "female", Topics: []string{"stress"}}),
+		cand(idC, Prefs{Gender: "female", Topics: []string{"stress"}}),
+	}
+	req := MatchRequest{Topics: []string{"stress"}, GenderPref: "female"}
+	got := SelectOrder(req, cands, nil, 100, 0.15, 999)
+	if len(got) != 2 {
+		t.Fatalf("selected %d, want 2 (idA filtered by gender)", len(got))
+	}
+	if indexOf(got, idA) != -1 {
+		t.Errorf("selection %v must not contain the filtered-out %s", got, idA)
+	}
+	// Same seed -> same order (reproducible sampling).
+	again := SelectOrder(req, cands, nil, 100, 0.15, 999)
+	for i := range got {
+		if got[i] != again[i] {
+			t.Fatalf("same seed gave different order: %v vs %v", got, again)
+		}
+	}
+}
+
+func TestSelectOrder_LoadBalances(t *testing.T) {
+	// Two identical top candidates; one is already ringing (load 1). Over many
+	// seeds the idle one should be sampled first more often (weight halved for the
+	// loaded one), proving the 1/(1+load) load term biases away from a busy listener.
+	cands := []Candidate{
+		cand(idA, Prefs{Topics: []string{"stress"}, Rating: 5, Sessions: 10}),
+		cand(idB, Prefs{Topics: []string{"stress"}, Rating: 5, Sessions: 10}),
+	}
+	req := MatchRequest{Topics: []string{"stress"}}
+	load := map[uuid.UUID]int{idA: 1} // idA busy
+	idleFirst := 0
+	for seed := int64(0); seed < 200; seed++ {
+		got := SelectOrder(req, cands, load, 100, 0.15, seed)
+		if len(got) == 2 && got[0] == idB {
+			idleFirst++
+		}
+	}
+	if idleFirst <= 100 {
+		t.Errorf("idle listener ranked first %d/200, want a clear majority (load balancing)", idleFirst)
+	}
+}
