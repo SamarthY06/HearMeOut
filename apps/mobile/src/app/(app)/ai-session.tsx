@@ -5,7 +5,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { appAlert } from '@/components/AppAlert';
 import { AudioWaveform } from '@/components/AudioWaveform';
 import { Button } from '@/components/Button';
-import { QuickExit } from '@/components/QuickExit';
 import { Screen } from '@/components/Screen';
 import { Txt } from '@/components/Text';
 import { api, ApiRequestError } from '@/lib/api';
@@ -289,7 +288,6 @@ export default function AISessionScreen() {
   if (aiOff) {
     return (
       <Screen gradient>
-        <QuickExit />
         <View style={styles.stateWrap}>
           <View style={styles.stateBadge}>
             <Text style={styles.stateEmoji}>🌙</Text>
@@ -319,7 +317,6 @@ export default function AISessionScreen() {
     return (
       <Screen padded gradient={false}>
         <LinearGradient colors={gradients.card} style={StyleSheet.absoluteFill} />
-        <QuickExit />
         <View style={styles.callWrap}>
           <View style={styles.center}>
             <View style={styles.portraitRing}>
@@ -345,7 +342,6 @@ export default function AISessionScreen() {
   if (!active) {
     return (
       <Screen gradient>
-        <QuickExit />
         <Txt variant="heading" style={styles.chooseTitle}>
           {t('ai.meet')}
         </Txt>
@@ -411,7 +407,6 @@ export default function AISessionScreen() {
   return (
     <Screen padded gradient={false}>
       <LinearGradient colors={gradients.card} style={StyleSheet.absoluteFill} />
-      <QuickExit />
       {/* Persistent AI disclosure, always visible during the call. */}
       <View style={styles.banner}>
         <Txt style={styles.bannerText}>{t('ai.disclosureBanner')}</Txt>

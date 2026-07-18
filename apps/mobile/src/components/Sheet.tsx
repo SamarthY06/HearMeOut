@@ -1,6 +1,10 @@
 import type { ReactNode } from 'react';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from 'react-native-reanimated';
+// Lifts the bottom-anchored panel above the keyboard so a focused field (and the
+// buttons below it, e.g. the report details + submit) stays visible on BOTH
+// platforms. Requires <KeyboardProvider> at the app root, already mounted.
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { radius, spacing } from '@/theme';
 import { useThemedStyles, type ThemedTokens } from '@/theme/ThemeProvider';
 
@@ -21,7 +25,7 @@ export function Sheet({ visible, onClose, children }: Props) {
   const styles = useThemedStyles(makeStyles);
   return (
     <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
-      <View style={styles.root}>
+      <KeyboardAvoidingView style={styles.root} behavior="padding">
         <AnimatedBackdrop onClose={onClose} styles={styles} />
         <Animated.View
           entering={SlideInDown.duration(280)}
@@ -31,7 +35,7 @@ export function Sheet({ visible, onClose, children }: Props) {
           <View style={styles.handle} />
           {children}
         </Animated.View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

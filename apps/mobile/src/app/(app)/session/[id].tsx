@@ -4,6 +4,7 @@ import {
   BackHandler,
   FlatList,
   Keyboard,
+  Linking,
   Pressable,
   StyleSheet,
   TextInput,
@@ -22,20 +23,23 @@ import { Txt } from "@/components/Text";
 import { Icon } from "@/components/Icon";
 import { Avatar } from "@/components/Avatar";
 import { Stars } from "@/components/Stars";
-import { QuickExit } from "@/components/QuickExit";
 import { ReportSheet } from "@/components/ReportSheet";
 import { AudioWaveform } from "@/components/AudioWaveform";
 import { api, ApiRequestError } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { callManager } from "@/lib/call";
+import { ensureMicPermission, getMicPermission, requestMicPermission } from "@/lib/mic";
 import { realtime } from "@/lib/realtime";
 import {
   isCallStarted,
   isCallEnded,
+  isCallDeclined,
+  isPresence,
   isSafetyNotice,
   isSessionTerminated,
   isSessionGhosted,
   type ChatMessage,
+  type PresenceEvent,
   type SessionMode,
 } from "@/lib/types";
 import { useAuth } from "@/store/auth";
@@ -59,6 +63,38 @@ function fmtClock(sec: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
+type TFn = (key: string, vars?: Record<string, string | number>) => string;
+
+// A short relative "last seen" for the chat header (e.g. "5m ago"). Null when we
+// have no timestamp to show.
+function relativeLastSeen(iso: string | undefined, t: TFn): string | null {
+  if (!iso) return null;
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return null;
+  const secs = Math.max(0, Math.floor((Date.now() - then) / 1000));
+  if (secs < 60) return t("session.lastSeenJustNow");
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return t("session.lastSeenMin", { n: mins });
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return t("session.lastSeenHour", { n: hours });
+  return t("session.lastSeenDay", { n: Math.floor(hours / 24) });
+}
+
+// Header presence line: a label + whether to show the green online dot.
+function describePresence(
+  p: PresenceEvent | null,
+  t: TFn,
+): { label: string; online: boolean } | null {
+  if (!p) return null;
+  if (p.state === "online") return { label: t("session.presenceOnline"), online: true };
+  if (p.state === "busy") return { label: t("session.presenceBusy"), online: true };
+  const when = relativeLastSeen(p.lastSeen, t);
+  return {
+    label: when ? t("session.lastSeen", { when }) : t("session.presenceOffline"),
+    online: false,
+  };
+}
+
 export default function SessionScreen() {
   const router = useRouter();
   const { t } = useT();
@@ -79,6 +115,13 @@ export default function SessionScreen() {
   const myId = useAuth((s) => s.account?.id);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // History load status, so a load FAILURE (retry affordance) is never mistaken
+  // for a genuinely empty thread (the friendly greeting).
+  const [histLoading, setHistLoading] = useState(true);
+  const [histError, setHistError] = useState(false);
+  // Peer presence, published on the session channel. Drives the header status
+  // line (Online / Last seen ... / Offline). Null until the first event.
+  const [peerPresence, setPeerPresence] = useState<PresenceEvent | null>(null);
   const [draft, setDraft] = useState("");
   const [callState, setCallState] = useState<CallState>(
     mode === "call" ? "connecting" : "idle",
@@ -131,6 +174,37 @@ export default function SessionScreen() {
     setEnded({ reported });
   }, []);
 
+  // Mic couldn't start (permission denied): prompt IN-APP to fix it rather than
+  // dead-ending in Settings. "Allow microphone" asks for the permission and, on
+  // grant, retries enabling the mic live. Only when the OS won't ask again (a
+  // permanent denial) do we fall back to the Settings deep link. The user can
+  // always "continue and just listen".
+  const promptMicRetry = useCallback(async () => {
+    const perm = await getMicPermission();
+    const permanentlyDenied = !perm.granted && !perm.canAskAgain;
+    appAlert(t("session.micOffTitle"), t("session.micOffBody"), [
+      { text: t("session.micJustListen"), style: "cancel" },
+      {
+        text: permanentlyDenied
+          ? t("session.micOpenSettings")
+          : t("session.micAllow"),
+        onPress: () => {
+          void (async () => {
+            if (permanentlyDenied) {
+              // Last resort only: the OS will no longer show the in-app prompt.
+              await Linking.openSettings().catch(() => {});
+              return;
+            }
+            const res = await requestMicPermission();
+            if (!res.granted) return;
+            const ok = await callManager.retryMic();
+            if (ok) setMuted(false);
+          })();
+        },
+      },
+    ]);
+  }, [t]);
+
   // Resolve which side of the session we're on (seeker vs listener) so call
   // controls can be gated. Best-effort: a failure just leaves us as the seeker
   // (no call button), which is the safe default.
@@ -153,6 +227,22 @@ export default function SessionScreen() {
     };
   }, [sessionId, myId]);
 
+  // Load the thread's history. Tracks loading + error so the empty state can
+  // tell "load failed" (offer a retry) apart from "no messages yet" (greeting).
+  const loadHistory = useCallback(async () => {
+    if (!sessionId) return;
+    setHistLoading(true);
+    setHistError(false);
+    try {
+      const hist = await api.history(sessionId);
+      hist.messages.forEach(addMessage);
+    } catch {
+      setHistError(true);
+    } finally {
+      setHistLoading(false);
+    }
+  }, [sessionId, addMessage]);
+
   // Chat: history + live subscription on the session channel (messages +
   // session.terminated), plus the user channel for private safety notices.
   useEffect(() => {
@@ -164,13 +254,20 @@ export default function SessionScreen() {
     let disposeUser: (() => void) | null = null;
     (async () => {
       try {
-        const hist = await api.history(sessionId);
-        if (!cancelled) hist.messages.forEach(addMessage);
+        await loadHistory();
         await realtime.connect();
         if (cancelled) return;
         disposeSession = realtime.subscribe(sessionChannel, (data) => {
           if (isSessionTerminated(data)) {
             onTerminated(data.reportedId === myId);
+            return;
+          }
+          if (isPresence(data)) {
+            // The session channel is shared, so our OWN presence (published when
+            // we send / go online) echoes back. Ignore it: only the peer's
+            // presence drives the header status line.
+            if (data.accountId && data.accountId === myId) return;
+            setPeerPresence(data);
             return;
           }
           if (isCallStarted(data)) {
@@ -187,6 +284,16 @@ export default function SessionScreen() {
           if (isCallEnded(data)) {
             // The call ended but the conversation lives on: both parties drop back
             // into the persistent chat thread (no "call ended" dead-end / reconnect).
+            void callManager.stop();
+            setIncomingCall(false);
+            setCallState("idle");
+            setMode("chat");
+            return;
+          }
+          if (isCallDeclined(data)) {
+            // The seeker chose "stay on chat": drop the call for BOTH parties
+            // (this is what pulls the LISTENER out of the call screen) and return
+            // to the thread. The server also posts a "wants to chat" system line.
             void callManager.stop();
             setIncomingCall(false);
             setCallState("idle");
@@ -221,7 +328,7 @@ export default function SessionScreen() {
           });
         }
       } catch {
-        /* surfaced via empty state */
+        /* history errors are surfaced by loadHistory; realtime retries itself */
       }
     })();
     return () => {
@@ -229,7 +336,7 @@ export default function SessionScreen() {
       disposeSession?.();
       disposeUser?.();
     };
-  }, [sessionId, myId, addMessage, onTerminated, router]);
+  }, [sessionId, myId, addMessage, onTerminated, router, loadHistory]);
 
   // Call: join the LiveKit room (relay-only) for call sessions.
   useEffect(() => {
@@ -261,10 +368,11 @@ export default function SessionScreen() {
           onRemoteJoined: () => setPeerOnCall(true),
           onRemoteLeft: () => setPeerOnCall(false),
           // Mic couldn't start (denied / no hardware): stay on the call so the
-          // user can still hear the other person; flag mute and say why.
+          // user can still hear the other person; flag mute and offer an in-app
+          // fix (allow + retry) instead of a Settings dead-end.
           onMicFailed: () => {
             setMuted(true);
-            appAlert(t("session.micOffTitle"), t("session.micOffBody"));
+            void promptMicRetry();
           },
         },
           sessionId,
@@ -317,6 +425,14 @@ export default function SessionScreen() {
     return () => sub.remove();
   }, [scrollToEnd]);
 
+  // An incoming call invite is a bottom-anchored overlay that sits OUTSIDE the
+  // composer's KeyboardAvoidingView, so if the seeker is mid-typing (keyboard up)
+  // when the listener starts a call, the keyboard would hide the card. Dismiss the
+  // keyboard the moment an invite arrives so the Join / Stay card is fully visible.
+  useEffect(() => {
+    if (incomingCall) Keyboard.dismiss();
+  }, [incomingCall]);
+
   const send = async () => {
     const body = draft.trim();
     if (!body || !sessionId) return;
@@ -325,6 +441,15 @@ export default function SessionScreen() {
       const msg = await api.sendMessage(sessionId, body, uid());
       addMessage(msg);
     } catch (e) {
+      // The thread is closed to new messages (ended/terminated, or the pair
+      // shares a permanent never-match bar after a report): give a clear reason
+      // rather than the generic "message not sent". Restore the draft so the
+      // text isn't lost.
+      if (e instanceof ApiRequestError && e.code === "session_closed") {
+        setDraft(body);
+        appAlert(t("session.closedTitle"), t("session.closedBody"));
+        return;
+      }
       appAlert(
         t("session.msgNotSent"),
         e instanceof Error ? e.message : t("common.retry"),
@@ -334,6 +459,10 @@ export default function SessionScreen() {
 
   // Listener-only: escalate the chat to a voice call.
   const startCall = async () => {
+    // Ask for the mic up front so the call opens ready to talk. If it's denied
+    // we still start (they can hear + retry the mic in-call), just muted.
+    const mic = await ensureMicPermission();
+    if (!mic.granted) setMuted(true);
     setCallState("connecting");
     try {
       // Mark the session a call on the server FIRST, then flip local mode so the
@@ -351,11 +480,22 @@ export default function SessionScreen() {
   };
 
   // Seeker accepts the listener's call invite: connect via the existing call
-  // effect (flip mode) and dismiss the invite.
-  const joinCall = () => {
+  // effect (flip mode) and dismiss the invite. Ask for the mic up front; a
+  // denial still lets them join (muted) and retry in-call.
+  const joinCall = async () => {
+    const mic = await ensureMicPermission();
+    if (!mic.granted) setMuted(true);
     setIncomingCall(false);
     setCallState("connecting");
     setMode("call");
+  };
+
+  // Seeker declines the call invite ("stay on chat"): dismiss the card locally
+  // AND tell the server, which pulls the LISTENER out of the call screen (via the
+  // call.declined event) and posts a "wants to chat" system line to the thread.
+  const declineIncomingCall = () => {
+    setIncomingCall(false);
+    void api.declineCall(sessionId).catch(() => {});
   };
 
   const toggleMute = async () => {
@@ -365,10 +505,11 @@ export default function SessionScreen() {
     try {
       await callManager.setMuted(next);
     } catch {
-      // Enabling the mic failed (permission denied): keep the UI muted and tell
-      // the user why, rather than showing "unmuted" over a dead mic.
+      // Enabling the mic failed (permission denied): keep the UI muted and offer
+      // the in-app allow + retry prompt, rather than showing "unmuted" over a
+      // dead mic.
       setMuted(true);
-      if (!next) appAlert(t("session.micOffTitle"), t("session.micOffBody"));
+      if (!next) void promptMicRetry();
     }
   };
 
@@ -401,6 +542,17 @@ export default function SessionScreen() {
     router.replace("/(app)/home");
   }, [sessionId, router]);
 
+  // Confirm before leaving the chat: exiting is easy to hit by accident (back
+  // gesture / hardware back), and the thread is a real conversation. Only Exit
+  // runs the teardown + navigation. Exiting does NOT end the thread: it stays so
+  // they can return and message anytime.
+  const confirmLeave = useCallback(() => {
+    appAlert(t("session.exitTitle"), t("session.exitBody"), [
+      { text: t("session.exitStay"), style: "cancel" },
+      { text: t("session.exitConfirm"), onPress: () => void leave() },
+    ]);
+  }, [t, leave]);
+
   // Android hardware back must run the same graceful teardown as the on-screen
   // back/End controls: stop the call (kills the mic) and end the session so the
   // other person is not stranded in a "peer left" state, then prompt for
@@ -411,11 +563,11 @@ export default function SessionScreen() {
         router.replace("/(app)/home");
         return true;
       }
-      void leave();
+      confirmLeave();
       return true;
     });
     return () => sub.remove();
-  }, [ended, feedbackOpen, leave, router]);
+  }, [ended, feedbackOpen, confirmLeave, router]);
 
   const submitFeedback = async (
     sentiment: "up" | "down",
@@ -432,11 +584,27 @@ export default function SessionScreen() {
     router.replace("/(app)/home");
   };
 
+  // Seed a warm system greeting at the top of an otherwise-loaded thread, so a
+  // fresh conversation opens with a safe-space welcome rather than a bare "say
+  // hello" hint. Client-side only (never persisted). Suppressed while loading or
+  // after a load error, where a retry is shown instead so a failure is never
+  // mistaken for an empty thread.
+  const showGreeting = !histLoading && !histError;
+  const greeting: ChatMessage = {
+    id: "__system_greeting__",
+    session_id: sessionId,
+    sender_id: "system",
+    sender_alias: "",
+    body: t("session.greeting"),
+    sent_at: "",
+    kind: "system",
+  };
+  const thread = showGreeting ? [greeting, ...messages] : messages;
+
   // --- Voice-call surface (frames 5 + 6) --------------------------------------
   if (mode === "call") {
     return (
       <Screen padded={false}>
-        <QuickExit />
         {callState === "ended" ? (
           <CallEndedSurface
             seconds={callSeconds}
@@ -527,10 +695,9 @@ export default function SessionScreen() {
   // --- Chat surface (frames 3, 4 + listener frame 8) --------------------------
   return (
     <Screen padded={false}>
-      <QuickExit />
       <View style={styles.header}>
         <Pressable
-          onPress={leave}
+          onPress={confirmLeave}
           hitSlop={10}
           accessibilityLabel={t("common.back")}
         >
@@ -546,9 +713,33 @@ export default function SessionScreen() {
               <Icon name="checkmark-circle" size={16} color={colors.primary} />
             )}
           </View>
-          <Txt variant="muted" style={styles.headerStatus} numberOfLines={1}>
-            {amListener ? t("common.anonymous") : t("profile.verified")}
-          </Txt>
+          {(() => {
+            const pres = describePresence(peerPresence, t);
+            if (pres) {
+              return (
+                <View style={styles.presenceRow}>
+                  <View
+                    style={[
+                      styles.presenceDot,
+                      pres.online ? styles.presenceDotOn : styles.presenceDotOff,
+                    ]}
+                  />
+                  <Txt
+                    variant="muted"
+                    style={styles.headerStatus}
+                    numberOfLines={1}
+                  >
+                    {pres.label}
+                  </Txt>
+                </View>
+              );
+            }
+            return (
+              <Txt variant="muted" style={styles.headerStatus} numberOfLines={1}>
+                {amListener ? t("common.anonymous") : t("profile.verified")}
+              </Txt>
+            );
+          })()}
         </View>
         <Pressable
           style={styles.shieldBtn}
@@ -571,27 +762,41 @@ export default function SessionScreen() {
       <KeyboardAvoidingView style={styles.flex} behavior="padding">
         <FlatList
           ref={listRef}
-          data={messages}
+          data={thread}
           keyExtractor={(m) => m.id}
           contentContainerStyle={styles.messages}
           // Fires as the thread grows (a sent or received message) and on first
           // layout: keeps the newest bubble pinned to the bottom.
           onContentSizeChange={() => scrollToEnd()}
           renderItem={({ item }) => {
+            // System note: a centered chip (the client-seeded greeting, or a
+            // server "wants to chat" line) instead of a left/right bubble.
+            if (item.kind === "system") {
+              return (
+                <View style={styles.sysChipRow}>
+                  <View style={styles.sysChip}>
+                    <Txt style={styles.sysChipText}>{item.body}</Txt>
+                  </View>
+                </View>
+              );
+            }
             // System call event: a centered chip (e.g. "Call ended · 3:24")
             // instead of a left/right bubble.
             if (item.kind === "call_event") {
-              const ended = item.event === "call_ended";
-              const label = ended
-                ? t("session.callChipEnded")
-                : t("session.callChipStarted");
+              const label =
+                item.event === "call_ended"
+                  ? t("session.callChipEnded")
+                  : item.event === "call_declined"
+                    ? t("session.callChipDeclined")
+                    : t("session.callChipStarted");
               const dur = item.duration_sec ?? 0;
+              const showDur = item.event === "call_ended" && dur > 0;
               return (
                 <View style={styles.callChipRow}>
                   <View style={styles.callChip}>
                     <Icon name="call" size={13} color={colors.textMuted} />
                     <Txt style={styles.callChipText}>
-                      {ended && dur > 0 ? `${label} · ${fmtClock(dur)}` : label}
+                      {showDur ? `${label} · ${fmtClock(dur)}` : label}
                     </Txt>
                   </View>
                 </View>
@@ -605,9 +810,20 @@ export default function SessionScreen() {
             );
           }}
           ListEmptyComponent={
-            <Txt variant="muted" style={styles.empty}>
-              {t("session.sayHello")}
-            </Txt>
+            // A load FAILURE offers a retry (so it isn't mistaken for an empty
+            // thread); while loading we show nothing. A successfully-loaded empty
+            // thread is never empty here, it carries the seeded greeting.
+            histError ? (
+              <Pressable
+                onPress={() => void loadHistory()}
+                style={styles.empty}
+                accessibilityRole="button"
+              >
+                <Txt variant="muted" style={styles.emptyRetry}>
+                  {t("session.loadFailed")}
+                </Txt>
+              </Pressable>
+            ) : null
           }
         />
 
@@ -670,7 +886,7 @@ export default function SessionScreen() {
         <IncomingCallCard
           peer={peer}
           onJoin={joinCall}
-          onStay={() => setIncomingCall(false)}
+          onStay={declineIncomingCall}
         />
       )}
       {reporting && (
@@ -801,7 +1017,10 @@ function FeedbackOverlay({
   };
 
   return (
-    <View style={styles.overlay}>
+    // The note field lives inside a centered overlay card. behavior="padding"
+    // shrinks the space below so the card (stars + note + submit) re-centers ABOVE
+    // the keyboard instead of the keyboard covering the submit button and stars.
+    <KeyboardAvoidingView style={styles.overlay} behavior="padding">
       <View style={styles.overlayCard}>
         <View style={styles.fbLeaf}>
           <Icon name="leaf-outline" size={26} color={colors.primary} />
@@ -855,7 +1074,7 @@ function FeedbackOverlay({
           </Txt>
         </Pressable>
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -959,6 +1178,42 @@ const makeStyles = (t: ThemedTokens) =>
       fontSize: font.small,
       fontFamily: fonts.bodySemi,
     },
+    // --- system note chip (greeting / "wants to chat"): centered, wraps text ---
+    sysChipRow: {
+      alignItems: "center",
+      paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.md,
+    },
+    sysChip: {
+      maxWidth: "92%",
+      paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.lg,
+      backgroundColor: t.colors.surfaceRaised,
+      borderWidth: 1,
+      borderColor: t.colors.borderSoft,
+    },
+    sysChipText: {
+      color: t.colors.textMuted,
+      fontSize: font.small,
+      textAlign: "center",
+      lineHeight: 19,
+    },
+    emptyRetry: {
+      textAlign: "center",
+      marginTop: spacing.xxl,
+      paddingHorizontal: spacing.lg,
+    },
+    // --- header presence line ---
+    presenceRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: spacing.xs,
+      marginTop: 1,
+    },
+    presenceDot: { width: 7, height: 7, borderRadius: 4 },
+    presenceDotOn: { backgroundColor: t.colors.primary },
+    presenceDotOff: { backgroundColor: t.colors.textMuted },
     seekerNote: {
       textAlign: "center",
       fontSize: font.small,

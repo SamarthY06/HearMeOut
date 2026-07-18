@@ -247,6 +247,10 @@ export const api = {
       method: 'POST',
       body: { available },
     }),
+  // Current online state, so the go-online toggle hydrates from the server and
+  // stays consistent across navigation (rather than resetting to offline).
+  getAvailability: () =>
+    request<{ available: boolean; since: string | null }>('/v1/listener/availability'),
   // Keep-alive while online; `available:false` means presence lapsed -> re-go-online.
   heartbeat: () => request<{ available: boolean }>('/v1/listener/heartbeat', { method: 'POST' }),
   // Start a search. No session exists until a listener accepts the offer; the
@@ -293,6 +297,12 @@ export const api = {
   // Both parties get call.ended and drop back into the chat.
   endCall: (id: string) =>
     request<{ session: SessionResult['session'] }>(`/v1/sessions/${id}/call/end`, {
+      method: 'POST',
+    }),
+  // Seeker declines the listener's call invite ("stay on chat"): dismisses the
+  // call for BOTH parties (the listener leaves call mode too) via call.declined.
+  declineCall: (id: string) =>
+    request<{ session: SessionResult['session'] }>(`/v1/sessions/${id}/call/decline`, {
       method: 'POST',
     }),
   submitFeedback: (

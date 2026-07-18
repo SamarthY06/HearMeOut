@@ -31,9 +31,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // scroll; 17 makes conversations persistent threads (ending a call drops back
     // into the chat instead of closing the session — text anytime + call again).
     // 18 adds the microphone foreground service so voice calls survive the app
-    // being backgrounded (needs a native build; not OTA-able).
+    // being backgrounded (needs a native build; not OTA-able). 19 ships the
+    // matcher/presence/report/keyboard/cash-out batch (hybrid fan-out matching,
+    // gender filter fix, sticky online toggle, never-match on report, durable
+    // chat history, keyboard auto-scroll everywhere, visible UPI cash-out).
     // versionName stays 1.0.0.
-    versionCode: 18,
+    versionCode: 19,
     // On EAS builds this resolves to the GOOGLE_SERVICES_JSON file secret (kept out
     // of git); locally it falls back to the on-disk file for dev.
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',

@@ -4,6 +4,7 @@ import { BackHandler, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import Animated, { FadeIn } from 'react-native-reanimated';
+import { appAlert } from '@/components/AppAlert';
 import { BreathingOrb } from '@/components/BreathingOrb';
 import { Button } from '@/components/Button';
 import { Txt } from '@/components/Text';
@@ -45,6 +46,29 @@ export default function SearchingScreen() {
     [router, mode],
   );
 
+  // Re-run the search with the gender filter dropped (unbiased matching). Lands
+  // on a fresh searching screen (new requestId), so the done-guard resets there.
+  const expandSearch = useCallback(async () => {
+    done.current = true;
+    try {
+      const res = await api.requestSession(mode, {});
+      router.replace({
+        pathname: '/(app)/searching',
+        params: { requestId: res.request_id, mode },
+      });
+    } catch {
+      setFailed(true);
+    }
+  }, [mode, router]);
+
+  // A hard gender filter left no one free: offer to widen it rather than dead-end.
+  const promptExpand = useCallback(() => {
+    appAlert(t('search.filteredEmptyTitle'), t('search.filteredEmptyBody'), [
+      { text: t('search.backHome'), style: 'cancel', onPress: () => setFailed(true) },
+      { text: t('search.tryAnyone'), onPress: () => void expandSearch() },
+    ]);
+  }, [t, expandSearch]);
+
   const onEvent = useCallback(
     (data: unknown) => {
       if (done.current) return;
@@ -52,10 +76,15 @@ export default function SearchingScreen() {
         goToSession(data.sessionId, data.listenerAlias);
       } else if (isMatchFailed(data)) {
         done.current = true;
-        setFailed(true);
+        // No one matched the hard gender filter: offer to retry without it.
+        if (data.reason === 'filtered_empty') {
+          promptExpand();
+        } else {
+          setFailed(true);
+        }
       }
     },
-    [goToSession],
+    [goToSession, promptExpand],
   );
 
   // Realtime is the fast path; polling is the reliable fallback (a fast accept
@@ -92,7 +121,13 @@ export default function SearchingScreen() {
         } else if (v.status === 'failed' || v.status === 'cancelled') {
           if (!done.current) {
             done.current = true;
-            setFailed(true);
+            // Match the realtime path: a hard gender filter with no free match
+            // offers the "try anyone?" expand prompt instead of a dead-end.
+            if (v.status === 'failed' && v.reason === 'filtered_empty') {
+              promptExpand();
+            } else {
+              setFailed(true);
+            }
           }
         }
       } catch {
@@ -105,7 +140,7 @@ export default function SearchingScreen() {
       stop = true;
       clearInterval(id);
     };
-  }, [requestId, goToSession]);
+  }, [requestId, goToSession, promptExpand]);
 
   const cancel = useCallback(async () => {
     done.current = true;

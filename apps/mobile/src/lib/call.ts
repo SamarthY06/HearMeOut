@@ -118,6 +118,21 @@ export class CallManager {
     await this.room?.localParticipant.setMicrophoneEnabled(!muted);
   }
 
+  // Retry enabling the mic after the user granted permission from the in-app
+  // prompt (the first attempt in start() failed because it was denied). Resolves
+  // true if the mic is now live, false otherwise, so the UI can un-mute only on
+  // real success. Never throws.
+  async retryMic(): Promise<boolean> {
+    const room = this.room;
+    if (!room) return false;
+    try {
+      await room.localParticipant.setMicrophoneEnabled(true);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async stop(): Promise<void> {
     if (this.statsTimer) {
       clearInterval(this.statsTimer);

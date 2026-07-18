@@ -119,6 +119,10 @@ export interface RequestView {
   mode: SessionMode;
   session_id?: string;
   listener_alias?: string;
+  // Failure cause when status==='failed' (no_listeners|filtered_empty|timeout).
+  // Mirrors the realtime match.failed event so the poll fallback can offer the
+  // same "try anyone?" expand prompt on filtered_empty.
+  reason?: string;
 }
 
 export interface Connection {
@@ -130,9 +134,11 @@ export interface Connection {
 
 // A chat entry. Most are normal text bubbles (kind absent / 'text'). A
 // 'call_event' is a system chip posted by the server when a voice call
-// starts/ends; it renders centered (WhatsApp style) instead of as a bubble.
-export type MessageKind = 'text' | 'call_event';
-export type CallEvent = 'call_started' | 'call_ended';
+// starts/ends; it renders centered (WhatsApp style) instead of as a bubble. A
+// 'system' entry is any other centered system note (e.g. the client-seeded
+// greeting, or a "wants to chat" line when a call is declined).
+export type MessageKind = 'text' | 'call_event' | 'system';
+export type CallEvent = 'call_started' | 'call_ended' | 'call_declined';
 
 export interface ChatMessage {
   id: string;
@@ -225,10 +231,23 @@ export interface SessionMatchedEvent {
   listenerAlias: string;
 }
 
-// Sent to a seeker when no listener could be matched.
+// Sent to a seeker when no listener could be matched. reason 'filtered_empty'
+// means a hard gender filter left no one free, so we can offer to retry without it.
 export interface MatchFailedEvent {
   type: 'match.failed';
   requestId: string;
+  reason?: string;
+}
+
+// Sent to a listener when a pending offer is no longer valid (the seeker
+// cancelled, or another listener took it): dismiss the incoming offer card.
+export interface OfferRevokedEvent {
+  type: 'session.offer_revoked';
+  requestId?: string;
+}
+
+export function isOfferRevoked(e: unknown): e is OfferRevokedEvent {
+  return (e as { type?: string })?.type === 'session.offer_revoked';
 }
 
 // Poll response for a listener's pending incoming offer (snake_case REST shape;
@@ -265,6 +284,33 @@ export interface CallEndedEvent {
 
 export function isCallEnded(e: unknown): e is CallEndedEvent {
   return (e as { type?: string })?.type === 'call.ended';
+}
+
+// Published on the session channel when the seeker declines the listener's call
+// invite ("stay on chat"): BOTH parties drop the call and return to the thread.
+export interface CallDeclinedEvent {
+  type: 'call.declined';
+  sessionId: string;
+}
+
+export function isCallDeclined(e: unknown): e is CallDeclinedEvent {
+  return (e as { type?: string })?.type === 'call.declined';
+}
+
+// Peer presence on the session channel. state drives the chat header status line
+// (online / offline / busy). lastSeen is an optional ISO timestamp shown as
+// "Last seen ..." when the peer is offline.
+export interface PresenceEvent {
+  type: 'presence';
+  state: 'online' | 'offline' | 'busy';
+  // The account this presence is for. The session channel is shared, so a client
+  // uses this to ignore its own echoed presence and only react to the peer's.
+  accountId?: string;
+  lastSeen?: string;
+}
+
+export function isPresence(e: unknown): e is PresenceEvent {
+  return (e as { type?: string })?.type === 'presence';
 }
 
 export function isSessionOffered(e: unknown): e is SessionOfferedEvent {

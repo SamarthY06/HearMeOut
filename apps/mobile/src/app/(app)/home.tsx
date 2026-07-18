@@ -1,4 +1,5 @@
 import { useRouter } from "expo-router";
+import { useCameraPermissions } from "expo-camera";
 import * as FileSystem from "expo-file-system/legacy";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -13,8 +14,14 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+// The keyboard-controller KeyboardAvoidingView lifts the bottom-anchored intake
+// sheet above the keyboard on BOTH platforms; KeyboardAwareScrollView keeps a
+// focused field in view on the listener setup form. Both need <KeyboardProvider>
+// at the app root, which is already mounted in src/app/_layout.tsx.
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { appAlert } from "@/components/AppAlert";
 import { Avatar } from "@/components/Avatar";
+import { KeyboardAwareScrollView } from "@/components/KeyboardAwareScrollView";
 import { LivenessCamera } from "@/components/LivenessCamera";
 import { BottomTabs } from "@/components/BottomTabs";
 import { Button } from "@/components/Button";
@@ -23,11 +30,13 @@ import { SegmentedControl } from "@/components/SegmentedControl";
 import { TextField } from "@/components/TextField";
 import { Txt } from "@/components/Text";
 import { api, ApiRequestError } from "@/lib/api";
+import { ensureMicPermission } from "@/lib/mic";
 import { TOPICS } from "@/lib/options";
 import { realtime } from "@/lib/realtime";
 import * as storage from "@/lib/storage";
 import { useT, tTopic } from "@/lib/i18n";
 import {
+  isOfferRevoked,
   isScheduleConnect,
   isSessionOffered,
   type GenderPref,
@@ -270,6 +279,10 @@ function IntakeSheet({
   const start = async () => {
     setSubmitting(true);
     try {
+      // Ask for the mic up front when starting a call session, so it opens ready
+      // to talk (a clear prompt now, not mid-call). A denial doesn't block the
+      // request: they can still connect and retry the mic in-call.
+      if (mode === "call") await ensureMicPermission();
       const res = await api.requestSession(mode, {
         genderPref,
         topics,
@@ -302,6 +315,38 @@ function IntakeSheet({
             return_to: "home",
           },
         });
+        return;
+      }
+      if (e instanceof ApiRequestError && e.code === "filtered_empty") {
+        // Listeners are online but the chosen gender preference left none free.
+        // Offer to widen the search to anyone rather than dead-ending.
+        appAlert(
+          t("search.filteredEmptyTitle"),
+          t("search.filteredEmptyBody"),
+          [
+            { text: t("common.notNow"), style: "cancel" },
+            {
+              text: t("search.tryAnyone"),
+              onPress: () => {
+                void (async () => {
+                  try {
+                    const res = await api.requestSession(mode, {
+                      topics,
+                      intent: note.trim() || undefined,
+                    });
+                    onClose();
+                    router.push({
+                      pathname: "/(app)/searching",
+                      params: { requestId: res.request_id, mode },
+                    });
+                  } catch {
+                    appAlert(t("home.couldNotStart"), t("common.retry"));
+                  }
+                })();
+              },
+            },
+          ],
+        );
         return;
       }
       if (e instanceof ApiRequestError && e.code === "no_listeners") {
@@ -345,7 +390,7 @@ function IntakeSheet({
   };
 
   return (
-    <View style={styles.overlay}>
+    <KeyboardAvoidingView style={styles.overlay} behavior="padding">
       <View style={[styles.sheet, { maxHeight: windowHeight * 0.82 }]}>
         <ScrollView
           style={styles.sheetScroll}
@@ -414,7 +459,7 @@ function IntakeSheet({
           />
         </View>
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -515,10 +560,17 @@ function ListenerSetup({ resubmit = false }: { resubmit?: boolean }) {
   const [busy, setBusy] = useState(false);
   // Whether the full-screen liveness recorder modal is open.
   const [recording, setRecording] = useState(false);
+  const [camPermission, requestCamPermission] = useCameraPermissions();
 
   // Open the low-res (480p, muted) front-camera recorder. It proves a real,
   // present person (a downloaded photo can't pass this) and keeps the clip tiny.
-  const recordVideo = () => setRecording(true);
+  // Ask for the camera here, at the moment of intent (an expected prompt), rather
+  // than letting the CameraView mount trigger it implicitly. The recorder still
+  // renders its own denied UI as a fallback.
+  const recordVideo = async () => {
+    if (!camPermission?.granted) await requestCamPermission();
+    setRecording(true);
+  };
 
   // The recorder hands back a local uri + mime. Re-check the file size as a
   // client-side backstop (the recorder also hard-caps, and the server caps too)
@@ -591,10 +643,7 @@ function ListenerSetup({ resubmit = false }: { resubmit?: boolean }) {
   };
 
   return (
-    <ScrollView
-      contentContainerStyle={styles.setupBody}
-      showsVerticalScrollIndicator={false}
-    >
+    <KeyboardAwareScrollView contentContainerStyle={styles.setupBody}>
       <Txt variant="title">{resubmit ? t("listener.resubmitTitle") : t("listener.become")}</Txt>
       <Txt variant="muted" style={styles.lead}>
         {resubmit ? t("listener.resubmitLead") : t("listener.setupLead")}
@@ -654,7 +703,7 @@ function ListenerSetup({ resubmit = false }: { resubmit?: boolean }) {
         onCaptured={onCaptured}
         onCancel={() => setRecording(false)}
       />
-    </ScrollView>
+    </KeyboardAwareScrollView>
   );
 }
 
@@ -668,10 +717,35 @@ function ListenerAvailable() {
   const [busy, setBusy] = useState(false);
   const [offer, setOffer] = useState<SessionOfferedEvent | null>(null);
 
+  // Hydrate the toggle from the server on mount so it reflects the real online
+  // state and stays consistent across navigation (rather than resetting to
+  // offline every time this pane mounts). If the endpoint isn't available yet we
+  // just keep the offline default.
+  useEffect(() => {
+    let alive = true;
+    void api
+      .getAvailability()
+      .then((r) => {
+        if (alive) setOnline(r.available);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const handleEvent = useCallback((data: unknown) => {
     // A seeker is being offered to us; surface the accept/pass card with context.
     if (isSessionOffered(data)) {
       setOffer(data);
+      return;
+    }
+    // The pending offer is no longer valid (seeker cancelled / taken by another
+    // listener): dismiss the card so we don't accept a stale offer.
+    if (isOfferRevoked(data)) {
+      setOffer((cur) =>
+        cur && data.requestId && cur.requestId !== data.requestId ? cur : null,
+      );
     }
   }, []);
 

@@ -246,8 +246,14 @@ const en: Dict = {
   "session.noResponseBody": "You haven't been charged, let's find someone else.",
   "session.callFailed": "Call could not connect",
   "session.micOffTitle": "Microphone is off",
-  "session.micOffBody": "We could not access your mic, so you are muted. You can still hear the other person. To talk, allow microphone access in Settings.",
+  "session.micOffBody": "We could not turn on your mic, so you are muted for now. You can still hear the other person. Tap Allow microphone to try again.",
+  "session.micAllow": "Allow microphone",
+  "session.micJustListen": "Continue and just listen",
+  "session.micOpenSettings": "Open Settings",
   "session.msgNotSent": "Message not sent",
+  "session.closedTitle": "This conversation is closed",
+  "session.closedBody":
+    "You can no longer send messages in this chat. It was ended, or you can no longer reach each other.",
   "session.callStartFail": "Could not start the call",
   "session.endedFlaggedBody":
     "Our safety system flagged a message that breaks our community guidelines. This conversation has been logged and will be reviewed.",
@@ -264,6 +270,22 @@ const en: Dict = {
   "session.minute": "minute",
   "session.minutes": "minutes",
   "session.notePlaceholder": "Add a thank-you note (optional)…",
+  "session.greeting":
+    "You are connected. This is a safe space, share whatever is on your mind whenever you are ready.",
+  "session.loadFailed": "We couldn't load your messages. Tap to try again.",
+  "session.callChipDeclined": "Call declined, staying on chat",
+  "session.exitTitle": "Leave this chat?",
+  "session.exitBody": "Your conversation stays here, you can come back and message anytime.",
+  "session.exitStay": "Stay",
+  "session.exitConfirm": "Exit",
+  "session.presenceOnline": "Online",
+  "session.presenceOffline": "Offline",
+  "session.presenceBusy": "On a call",
+  "session.lastSeen": "Last seen {when}",
+  "session.lastSeenJustNow": "just now",
+  "session.lastSeenMin": "{n}m ago",
+  "session.lastSeenHour": "{n}h ago",
+  "session.lastSeenDay": "{n}d ago",
 
   // ---- report sheet ----
   "report.title": "Report this person",
@@ -314,6 +336,10 @@ const en: Dict = {
   "search.failedLead":
     "Everyone available is in a conversation right now. Please try again in a little while.",
   "search.backHome": "Back home",
+  "search.filteredEmptyTitle": "No matching listeners right now",
+  "search.filteredEmptyBody":
+    "No listeners matching your preference are free right now. Would you like to try anyone?",
+  "search.tryAnyone": "Try anyone",
 
   // ---- AI companion ----
   "ai.meet": "Meet your companion",
@@ -404,8 +430,12 @@ const en: Dict = {
     "Instant transfers reach you right away but may carry a small payout fee. Weekly is free.",
   "earn.minNote":
     "You can withdraw once you’ve earned ₹100. Or leave it on weekly, it pays out automatically.",
+  "earn.needUpiNote": "Save your UPI ID above to cash out to your bank.",
   "earn.invalidUpi": "Enter a valid UPI like name@bank",
-  "earn.withdrawOnWay": "{amount} is on its way to your UPI.",
+  "earn.withdrawConfirmTitle": "Cash out to UPI?",
+  "earn.withdrawConfirmBody": "We’ll send {amount} to {upi}. This can’t be undone.",
+  "earn.withdrawConfirmCta": "Cash out {amount}",
+  "earn.withdrawOnWay": "{amount} is on its way to your UPI ({status}).",
 
   // ---- preferences ----
   "pref.title": "Your profile",
@@ -953,8 +983,14 @@ const hi: Dict = {
   "session.noResponseBody": "आपसे शुल्क नहीं लिया गया, चलिए किसी और को ढूँढते हैं।",
   "session.callFailed": "कॉल नहीं जुड़ सका",
   "session.micOffTitle": "माइक्रोफ़ोन बंद है",
-  "session.micOffBody": "हम आपके माइक तक नहीं पहुँच सके, इसलिए आप म्यूट हैं। आप अब भी दूसरे व्यक्ति को सुन सकते हैं। बात करने के लिए, सेटिंग्स में माइक्रोफ़ोन की अनुमति दें।",
+  "session.micOffBody": "हम आपका माइक चालू नहीं कर सके, इसलिए फ़िलहाल आप म्यूट हैं। आप अब भी दूसरे व्यक्ति को सुन सकते हैं। फिर से कोशिश करने के लिए माइक्रोफ़ोन की अनुमति दें पर टैप करें।",
+  "session.micAllow": "माइक्रोफ़ोन की अनुमति दें",
+  "session.micJustListen": "जारी रखें और बस सुनें",
+  "session.micOpenSettings": "सेटिंग्स खोलें",
   "session.msgNotSent": "संदेश नहीं भेजा गया",
+  "session.closedTitle": "यह बातचीत बंद है",
+  "session.closedBody":
+    "अब आप इस चैट में संदेश नहीं भेज सकते। यह समाप्त हो गई है, या अब आप एक-दूसरे तक नहीं पहुँच सकते।",
   "session.callStartFail": "कॉल शुरू नहीं हो सका",
   "session.endedFlaggedBody":
     "हमारी सुरक्षा प्रणाली ने एक ऐसे संदेश को चिह्नित किया है जो हमारे समुदाय के दिशानिर्देशों का उल्लंघन करता है। यह बातचीत दर्ज कर ली गई है और इसकी समीक्षा की जाएगी।",
@@ -971,6 +1007,22 @@ const hi: Dict = {
   "session.minute": "मिनट",
   "session.minutes": "मिनट",
   "session.notePlaceholder": "एक धन्यवाद नोट जोड़ें (वैकल्पिक)…",
+  "session.greeting":
+    "आप जुड़ गए हैं। यह एक सुरक्षित जगह है, जब भी आप तैयार हों, अपने मन की बात साझा करें।",
+  "session.loadFailed": "हम आपके संदेश लोड नहीं कर सके। फिर से कोशिश करने के लिए टैप करें।",
+  "session.callChipDeclined": "कॉल अस्वीकृत, चैट पर बने हुए हैं",
+  "session.exitTitle": "यह चैट छोड़ें?",
+  "session.exitBody": "आपकी बातचीत यहीं रहेगी, आप कभी भी वापस आकर संदेश भेज सकते हैं।",
+  "session.exitStay": "रुकें",
+  "session.exitConfirm": "बाहर निकलें",
+  "session.presenceOnline": "ऑनलाइन",
+  "session.presenceOffline": "ऑफ़लाइन",
+  "session.presenceBusy": "कॉल पर",
+  "session.lastSeen": "आखिरी बार देखा गया {when}",
+  "session.lastSeenJustNow": "अभी-अभी",
+  "session.lastSeenMin": "{n} मिनट पहले",
+  "session.lastSeenHour": "{n} घंटे पहले",
+  "session.lastSeenDay": "{n} दिन पहले",
 
   // ---- report sheet ----
   "report.title": "इस व्यक्ति की रिपोर्ट करें",
@@ -1020,6 +1072,10 @@ const hi: Dict = {
   "search.failedLead":
     "अभी उपलब्ध सभी लोग किसी बातचीत में हैं। कृपया थोड़ी देर बाद फिर कोशिश करें।",
   "search.backHome": "होम पर वापस",
+  "search.filteredEmptyTitle": "अभी कोई मेल खाता श्रोता नहीं",
+  "search.filteredEmptyBody":
+    "आपकी पसंद से मेल खाता कोई श्रोता अभी उपलब्ध नहीं है। क्या आप किसी को भी आज़माना चाहेंगे?",
+  "search.tryAnyone": "किसी को भी आज़माएँ",
 
   // ---- AI companion ----
   "ai.meet": "अपने साथी से मिलें",
@@ -1110,8 +1166,12 @@ const hi: Dict = {
     "तुरंत ट्रांसफ़र आप तक फ़ौरन पहुँचते हैं पर उन पर थोड़ा भुगतान शुल्क लग सकता है। साप्ताहिक मुफ़्त है।",
   "earn.minNote":
     "₹100 कमाने के बाद आप निकाल सकते हैं। या इसे साप्ताहिक पर रहने दें, यह अपने आप भुगतान हो जाता है।",
+  "earn.needUpiNote": "बैंक में पैसे निकालने के लिए ऊपर अपनी UPI ID सेव करें।",
   "earn.invalidUpi": "name@bank जैसी एक मान्य UPI दर्ज करें",
-  "earn.withdrawOnWay": "{amount} आपकी UPI पर भेजा जा रहा है।",
+  "earn.withdrawConfirmTitle": "UPI पर पैसे निकालें?",
+  "earn.withdrawConfirmBody": "हम {amount} {upi} पर भेजेंगे। इसे वापस नहीं किया जा सकता।",
+  "earn.withdrawConfirmCta": "{amount} निकालें",
+  "earn.withdrawOnWay": "{amount} आपकी UPI पर भेजा जा रहा है ({status})।",
 
   // ---- preferences ----
   "pref.title": "आपकी प्रोफ़ाइल",
