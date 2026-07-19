@@ -1,5 +1,6 @@
 import { Redirect, Stack, useRouter, useSegments } from 'expo-router';
 import { useEffect } from 'react';
+import { ListenerOfferHost } from '@/components/ListenerOfferHost';
 import {
   registerNotificationListeners,
   setupNotificationChannels,
@@ -46,6 +47,11 @@ export default function AppLayout() {
   // server-side on the availability endpoint and surfaced in the listener flow.
   void onCrisis;
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }} />
+    <>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }} />
+      {/* Global incoming-offer host: renders the accept/pass card on ANY screen
+          while a verified listener is online (no-op for everyone else). */}
+      <ListenerOfferHost />
+    </>
   );
 }

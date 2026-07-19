@@ -627,7 +627,10 @@ const makeStyles = (t: ThemedTokens) =>
       overflow: 'hidden',
       ...t.elevation.md,
     },
-    pimg: { width: '100%', height: 190, resizeMode: 'cover' },
+    // The persona art is square (560x560). A short landscape frame + cover
+    // cropped ~23% off the top, chopping their heads. Match the source aspect
+    // (square) so the full portrait shows with no crop.
+    pimg: { width: '100%', aspectRatio: 1, resizeMode: 'cover' },
     pinfo: { padding: spacing.lg, gap: spacing.xs },
     pnameRow: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
     pname: {},

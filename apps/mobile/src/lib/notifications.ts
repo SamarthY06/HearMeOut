@@ -114,9 +114,13 @@ async function presentIncomingCall(data: CallData): Promise<void> {
 // Route the app in response to a tapped notification.
 function routeForData(router: Router, data: CallData | undefined): void {
   try {
-    if (isIncomingCall(data)) {
-      // Wake the listener onto Home, where the pending-offer poll surfaces the
-      // accept/pass card for the ringing seeker.
+    const type = data?.type;
+    // incoming_call wakes the listener onto Home where the pending-offer poll
+    // surfaces the accept/pass card; session.offered is the match-offer push,
+    // and the global ListenerOfferHost surfaces its card on any screen (its
+    // on-active pendingOffer fetch shows it after a cold start). Both just need
+    // the app brought forward onto a valid screen.
+    if (type === 'incoming_call' || type === 'session.offered') {
       router.push('/(app)/home');
       return;
     }

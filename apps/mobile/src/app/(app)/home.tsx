@@ -1,9 +1,8 @@
 import { useRouter } from "expo-router";
 import { useCameraPermissions } from "expo-camera";
 import * as FileSystem from "expo-file-system/legacy";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  AppState,
   BackHandler,
   Image,
   Platform,
@@ -14,11 +13,10 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-// The keyboard-controller KeyboardAvoidingView lifts the bottom-anchored intake
-// sheet above the keyboard on BOTH platforms; KeyboardAwareScrollView keeps a
-// focused field in view on the listener setup form. Both need <KeyboardProvider>
-// at the app root, which is already mounted in src/app/_layout.tsx.
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+// KeyboardAwareScrollView keeps a focused field in view on the listener setup
+// form; it needs <KeyboardProvider> at the app root, already mounted in
+// src/app/_layout.tsx.
 import { appAlert } from "@/components/AppAlert";
 import { Avatar } from "@/components/Avatar";
 import { KeyboardAwareScrollView } from "@/components/KeyboardAwareScrollView";
@@ -36,15 +34,13 @@ import { realtime } from "@/lib/realtime";
 import * as storage from "@/lib/storage";
 import { useT, tTopic } from "@/lib/i18n";
 import {
-  isOfferRevoked,
   isScheduleConnect,
-  isSessionOffered,
   type GenderPref,
   type Role,
   type SessionMode,
-  type SessionOfferedEvent,
 } from "@/lib/types";
 import { useAuth } from "@/store/auth";
+import { useListenerPresence } from "@/store/listenerPresence";
 import { useExitConfirm } from "@/lib/useExitConfirm";
 import { font, fonts, radius, spacing } from "@/theme";
 import { useTheme, useThemedStyles, type ThemedTokens } from "@/theme/ThemeProvider";
@@ -72,6 +68,13 @@ const GENDER_PREFS: { value: GenderPref; labelKey: string }[] = [
 // the user chose "I want to be there for someone", so Home should open on the
 // listener side instead of the seeker default.
 const START_SIDE_KEY = "hmo.startSide";
+
+// Approximate height of the pinned BottomTabs bar. The intake sheet sits in a
+// full-screen absolute overlay (which ignores the tab bar's flex slot), so we
+// pad its bottom by this much + the safe-area inset to lift the Find/Cancel
+// buttons clear of the tab bar. This screen isn't in a Tabs navigator, so there
+// is no useBottomTabBarHeight() to read; a constant is the correct fallback.
+const TAB_BAR_HEIGHT = 64;
 
 export default function HomeScreen() {
   const [mode, setMode] = useState<Role>("seeker");
@@ -254,6 +257,7 @@ function IntakeSheet({
   // screen; the ScrollView (flexShrink:1) then bounds inside it and scrolls, with
   // the action buttons pinned below.
   const windowHeight = useWindowDimensions().height;
+  const insets = useSafeAreaInsets();
   const [genderPref, setGenderPref] = useState<GenderPref>("any");
   const [topics, setTopics] = useState<string[]>([]);
   const [note, setNote] = useState("");
@@ -390,13 +394,23 @@ function IntakeSheet({
   };
 
   return (
-    <KeyboardAvoidingView style={styles.overlay} behavior="padding">
-      <View style={[styles.sheet, { maxHeight: windowHeight * 0.82 }]}>
+    // A plain View overlay (NOT KeyboardAvoidingView): as a full-screen absolute
+    // overlay the KAV mis-measured and collapsed the chips + broke two-way scroll.
+    // The inner ScrollView (flexShrink:1) bounds itself inside the maxHeight sheet,
+    // and automaticallyAdjustKeyboardInsets keeps the focused note field reachable.
+    <View style={styles.overlay}>
+      <View
+        style={[
+          styles.sheet,
+          { maxHeight: windowHeight * 0.82, paddingBottom: insets.bottom + TAB_BAR_HEIGHT },
+        ]}
+      >
         <ScrollView
           style={styles.sheetScroll}
           contentContainerStyle={styles.sheetContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
         >
           {/* Chat-first + pricing: chatting is free, a call is 50 for 30 min and
               only the listener can start it. */}
@@ -459,7 +473,7 @@ function IntakeSheet({
           />
         </View>
       </View>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -712,126 +726,21 @@ function ListenerAvailable() {
   const { t } = useT();
   const { colors } = useTheme();
   const styles = useThemedStyles(makeStyles);
-  const account = useAuth((s) => s.account);
-  const [online, setOnline] = useState(false);
+  // The online flag is now global (store): the incoming-offer machinery lives in
+  // <ListenerOfferHost/> (mounted at the app layout) and keys off this same flag,
+  // so an offer can surface on ANY screen, not only while this pane is mounted.
+  const online = useListenerPresence((s) => s.online);
+  const setOnline = useListenerPresence((s) => s.setOnline);
+  const hydrate = useListenerPresence((s) => s.hydrate);
   const [busy, setBusy] = useState(false);
-  const [offer, setOffer] = useState<SessionOfferedEvent | null>(null);
 
   // Hydrate the toggle from the server on mount so it reflects the real online
   // state and stays consistent across navigation (rather than resetting to
   // offline every time this pane mounts). If the endpoint isn't available yet we
   // just keep the offline default.
   useEffect(() => {
-    let alive = true;
-    void api
-      .getAvailability()
-      .then((r) => {
-        if (alive) setOnline(r.available);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const handleEvent = useCallback((data: unknown) => {
-    // A seeker is being offered to us; surface the accept/pass card with context.
-    if (isSessionOffered(data)) {
-      setOffer(data);
-      return;
-    }
-    // The pending offer is no longer valid (seeker cancelled / taken by another
-    // listener): dismiss the card so we don't accept a stale offer.
-    if (isOfferRevoked(data)) {
-      setOffer((cur) =>
-        cur && data.requestId && cur.requestId !== data.requestId ? cur : null,
-      );
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!online || !account) return;
-    let cancelled = false;
-    let dispose: (() => void) | null = null;
-    const channel = `user:${account.id}`;
-    (async () => {
-      try {
-        await realtime.connect();
-        if (!cancelled) dispose = realtime.subscribe(channel, handleEvent);
-      } catch {
-        /* connection retried by centrifuge */
-      }
-    })();
-    return () => {
-      cancelled = true;
-      dispose?.();
-    };
-  }, [online, account, handleEvent]);
-
-  // Poll fallback: realtime is the fast path, but a seeker can request in the
-  // brief window before our subscription establishes (user channels don't replay),
-  // so also poll for a pending offer while online.
-  useEffect(() => {
-    if (!online) return;
-    let stop = false;
-    const tick = async () => {
-      if (stop) return;
-      try {
-        const o = await api.pendingOffer();
-        if (o && o.request_id) {
-          setOffer(
-            (cur) =>
-              cur ?? {
-                type: "session.offered",
-                requestId: o.request_id as string,
-                mode: (o.mode as SessionMode) ?? "chat",
-                seekerAlias: o.seeker_alias ?? "Someone",
-                topics: o.topics,
-                genderPref: o.gender_pref,
-                intent: o.intent,
-                expiresInSec: o.expires_in_sec ?? 30,
-              },
-          );
-        }
-      } catch {
-        /* keep polling */
-      }
-    };
-    const id = setInterval(tick, 2000);
-    void tick();
-    return () => {
-      stop = true;
-      clearInterval(id);
-    };
-  }, [online]);
-
-  // Presence heartbeat: while online + foregrounded, ping every 15s so the server
-  // knows we're alive. Backgrounding stops the beats -> the server drops us within
-  // the presence TTL (so seekers never match a dead listener). If presence lapsed
-  // (e.g. long background), go back offline so the user re-announces.
-  useEffect(() => {
-    if (!online) return;
-    let stop = false;
-    const beat = async () => {
-      if (stop || AppState.currentState !== "active") return;
-      try {
-        const r = await api.heartbeat();
-        if (!r.available) setOnline(false);
-      } catch {
-        /* transient; next beat retries */
-      }
-    };
-    const id = setInterval(beat, 15000);
-    void beat();
-    const sub = AppState.addEventListener("change", (s) => {
-      if (s === "active") void beat();
-    });
-    return () => {
-      stop = true;
-      clearInterval(id);
-      sub.remove();
-    };
-  }, [online]);
+    void hydrate();
+  }, [hydrate]);
 
   const toggle = async (value: boolean) => {
     setBusy(true);
@@ -861,46 +770,8 @@ function ListenerAvailable() {
     }
   };
 
-  const accept = async () => {
-    if (!offer) return;
-    const current = offer;
-    setOffer(null);
-    try {
-      const res = await api.acceptOffer(current.requestId);
-      router.push({
-        pathname: "/(app)/session/[id]",
-        params: {
-          id: res.session.id,
-          mode: current.mode,
-          peer: res.listener_alias,
-        },
-      });
-    } catch (e) {
-      if (e instanceof ApiRequestError && e.code === "offer_gone") {
-        appAlert(t("listener.justMissed"), t("listener.justMissedBody"));
-      } else {
-        appAlert(
-          t("listener.couldNotAccept"),
-          e instanceof Error ? e.message : t("common.retry"),
-        );
-      }
-    }
-  };
-
-  const pass = async () => {
-    if (!offer) return;
-    const current = offer;
-    setOffer(null);
-    try {
-      await api.declineOffer(current.requestId);
-    } catch {
-      /* best-effort */
-    }
-  };
-
   return (
-    <>
-      <View style={styles.body}>
+    <View style={styles.body}>
         {/* Go online (mockup frame 6): a calm centered card with the serif
             status, a soft lead, and the green online toggle row. */}
         <View style={styles.availCard}>
@@ -928,62 +799,6 @@ function ListenerAvailable() {
           </View>
         </View>
       </View>
-
-      {/* Earnings + preferences now live only in the Profile hub (top-right),
-          so we don't duplicate them here. */}
-      {offer && <OfferCard offer={offer} onAccept={accept} onPass={pass} />}
-    </>
-  );
-}
-
-// OfferCard shows an incoming match with enough context for the listener to
-// accept knowing who they're about to support and why.
-function OfferCard({
-  offer,
-  onAccept,
-  onPass,
-}: {
-  offer: SessionOfferedEvent;
-  onAccept: () => void;
-  onPass: () => void;
-}) {
-  const { t } = useT();
-  const styles = useThemedStyles(makeStyles);
-  const topics = offer.topics?.length
-    ? offer.topics.join(", ")
-    : t("offer.something");
-  return (
-    <View style={styles.offerOverlay}>
-      <View style={styles.offerCard}>
-        <View style={styles.offerBadge}>
-          <Txt style={styles.offerBadgeGlyph}>💛</Txt>
-        </View>
-        <Txt variant="heading" style={styles.offerTitle}>
-          {t("listener.someoneWantsTalk")}
-        </Txt>
-        <Txt variant="muted" style={styles.offerLine}>
-          {t("offer.wants", {
-            name: offer.seekerAlias,
-            mode: offer.mode === "call" ? t("offer.modeCall") : t("offer.modeChat"),
-            topics,
-          })}
-        </Txt>
-        {!!offer.intent && (
-          <View style={styles.offerNote}>
-            <Txt style={styles.offerNoteText}>&ldquo;{offer.intent}&rdquo;</Txt>
-          </View>
-        )}
-        <View style={styles.offerActions}>
-          <Button label={t("listener.accept")} onPress={onAccept} style={styles.offerBtn} />
-          <Button
-            label={t("listener.pass")}
-            variant="ghost"
-            onPress={onPass}
-            style={styles.offerBtn}
-          />
-        </View>
-      </View>
-    </View>
   );
 }
 
@@ -1169,56 +984,9 @@ const makeStyles = (t: ThemedTokens) =>
     },
     chipOn: { borderColor: t.colors.primary, backgroundColor: t.colors.primaryDark },
     chipText: { color: t.colors.textMuted, fontSize: font.body },
-    chipTextOn: { color: t.colors.text, fontWeight: "700" },
-    // ---- Live offer popup (mockup frame 7): centered dimmed overlay + calm card ----
-    offerOverlay: {
-      position: "absolute",
-      top: 0,
-      left: 0,
-      right: 0,
-      bottom: 0,
-      backgroundColor: t.colors.overlay,
-      alignItems: "center",
-      justifyContent: "center",
-      padding: spacing.lg,
-    },
-    offerCard: {
-      width: "100%",
-      backgroundColor: t.colors.surface,
-      borderRadius: radius.xl,
-      borderWidth: 1,
-      borderColor: t.colors.borderSoft,
-      padding: spacing.lg,
-      alignItems: "center",
-      gap: spacing.sm,
-      ...t.elevation.lg,
-    },
-    offerBadge: {
-      width: 56,
-      height: 56,
-      borderRadius: radius.pill,
-      backgroundColor: t.colors.primarySoft,
-      alignItems: "center",
-      justifyContent: "center",
-      marginBottom: spacing.xs,
-    },
-    offerBadgeGlyph: { fontSize: 26 },
-    offerTitle: { textAlign: "center" },
-    offerLine: { lineHeight: 22, textAlign: "center" },
-    offerNote: {
-      alignSelf: "stretch",
-      padding: spacing.md,
-      borderRadius: radius.md,
-      backgroundColor: t.colors.bg,
-      borderWidth: 1,
-      borderColor: t.colors.border,
-    },
-    offerNoteText: { color: t.colors.text, fontStyle: "italic", textAlign: "center" },
-    offerActions: {
-      flexDirection: "row",
-      gap: spacing.sm,
-      alignSelf: "stretch",
-      marginTop: spacing.sm,
-    },
-    offerBtn: { flex: 1 },
+    // Selected chip sits on dark green (chipOn -> primaryDark); use the light
+    // on-primary color so the label stays high-contrast and readable.
+    chipTextOn: { color: t.colors.onPrimary, fontWeight: "700" },
+    // The live offer popup styles now live with the OfferCard in
+    // src/components/ListenerOfferHost.tsx (rendered globally).
   });
