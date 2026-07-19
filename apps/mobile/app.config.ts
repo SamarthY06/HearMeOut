@@ -80,6 +80,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       // Uses only standard/exempt encryption (HTTPS); auto-answers App Store
       // export-compliance so every build doesn't re-prompt.
       ITSAppUsesNonExemptEncryption: false,
+      // Permit cleartext http/ws to a LAN backend (192.168.x / *.local) for
+      // on-device local testing. Scoped to private/local addresses only, so it
+      // never weakens the production HTTPS path and is App Store safe.
+      NSAppTransportSecurity: {
+        NSAllowsLocalNetworking: true,
+      },
       NSMicrophoneUsageDescription:
         'Hear Me Out uses your microphone for anonymous voice calls.',
       NSCameraUsageDescription:
