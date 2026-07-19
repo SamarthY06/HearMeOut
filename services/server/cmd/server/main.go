@@ -536,12 +536,14 @@ func main() {
 // pushNotifier adapts *push.Pusher to the (accountID, title, body, data) Notifier
 // seam that the session and realtime packages define, so those packages never
 // import push (no import cycle). The pusher renders the title + body to every
-// device an account owns; data is reserved for future tap-through routing. The
-// call is best-effort inside the pusher, so this adapter never returns an error.
+// device an account owns, carrying the data payload for tap-through routing (a
+// data-bearing notification is sent high-priority so a backgrounded/killed app
+// still wakes for it). The call is best-effort inside the pusher, so this adapter
+// never returns an error.
 type pushNotifier struct{ p *push.Pusher }
 
-func (n pushNotifier) NotifyAccount(ctx context.Context, accountID uuid.UUID, title, body string, _ map[string]string) error {
-	n.p.NotifyAccount(ctx, accountID, push.Notification{Title: title, Body: body})
+func (n pushNotifier) NotifyAccount(ctx context.Context, accountID uuid.UUID, title, body string, data map[string]string) error {
+	n.p.NotifyAccount(ctx, accountID, push.Notification{Title: title, Body: body, Data: data})
 	return nil
 }
 

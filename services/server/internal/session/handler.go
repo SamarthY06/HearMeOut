@@ -61,8 +61,10 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /v1/sessions/{id}", h.authMW(http.HandlerFunc(h.get)))
 	mux.Handle("POST /v1/sessions/{id}/end", h.authMW(http.HandlerFunc(h.end)))
 	mux.Handle("POST /v1/sessions/{id}/call/start", h.authMW(http.HandlerFunc(h.startCall)))
+	mux.Handle("POST /v1/sessions/{id}/call/grant", h.authMW(http.HandlerFunc(h.grantCall)))
 	mux.Handle("POST /v1/sessions/{id}/call/decline", h.authMW(http.HandlerFunc(h.declineCall)))
 	mux.Handle("POST /v1/sessions/{id}/call/end", h.authMW(http.HandlerFunc(h.endCall)))
+	mux.Handle("POST /v1/sessions/{id}/leave", h.authMW(http.HandlerFunc(h.leave)))
 	mux.Handle("POST /v1/sessions/{id}/feedback", h.authMW(http.HandlerFunc(h.feedback)))
 	mux.Handle("GET /v1/connections", h.authMW(http.HandlerFunc(h.connections)))
 }
@@ -89,6 +91,10 @@ type feedbackBody struct {
 	Sentiment      string   `json:"sentiment"` // "up" | "down"
 	WouldReconnect bool     `json:"would_reconnect"`
 	Tags           []string `json:"tags,omitempty"`
+}
+
+type callGrantBody struct {
+	Granted bool `json:"granted"`
 }
 
 func (h *Handler) setAvailability(w http.ResponseWriter, r *http.Request) {
@@ -315,6 +321,46 @@ func (h *Handler) startCall(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// grantCall records the LISTENER's standing "let the seeker start a call
+// anytime" permission (body {"granted": bool}) and broadcasts call.grant so the
+// seeker's Call button appears/disappears. Listener-only (enforced in the
+// service); a seeker/non-member gets 403 forbidden.
+func (h *Handler) grantCall(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid session id")
+		return
+	}
+	var body callGrantBody
+	if !decode(w, r, &body) {
+		return
+	}
+	sess, err := h.svc.GrantCall(r.Context(), p.AccountID, id, body.Granted)
+	if err != nil {
+		writeSvcErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"session": sess})
+}
+
+// leave marks the caller as having stepped away from a chat thread: it posts a
+// "left" system chip + an offline presence on the session channel, without
+// ending the thread (async messaging continues). Member-only.
+func (h *Handler) leave(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.PrincipalFrom(r.Context())
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid session id")
+		return
+	}
+	if err := h.svc.Leave(r.Context(), p.AccountID, id); err != nil {
+		writeSvcErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // declineCall is the seeker tapping "Stay on chat" on a listener-initiated call:
 // it refunds the call hold, reverts the thread to chat, and returns the session.
 func (h *Handler) declineCall(w http.ResponseWriter, r *http.Request) {
@@ -418,6 +464,8 @@ func writeSvcErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusServiceUnavailable, "no_listeners", "no listeners available right now")
 	case errors.Is(err, ErrFilteredEmpty):
 		writeErr(w, http.StatusServiceUnavailable, "filtered_empty", "no listeners match your filters right now")
+	case errors.Is(err, ErrCallNotGranted):
+		writeErr(w, http.StatusForbidden, "call_not_granted", "the listener hasn't enabled calls in this chat yet")
 	case errors.Is(err, ErrInsufficientBalance):
 		writeErr(w, http.StatusPaymentRequired, "insufficient_balance", "add money to your wallet to continue")
 	case errors.Is(err, ErrWaitlisted):

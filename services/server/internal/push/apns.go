@@ -82,6 +82,14 @@ func (a *APNsSender) Notify(ctx context.Context, device devices.Device, notif No
 			"sound": "default",
 		},
 	}
+	// Ride the routing payload along as custom top-level keys (next to "aps") so a
+	// tap can deep-link the client (e.g. to a pending match offer), mirroring the
+	// data block the Android/FCM notification carries.
+	for k, v := range notif.Data {
+		if k != "aps" {
+			body[k] = v
+		}
+	}
 	n := &apns2.Notification{
 		DeviceToken: device.FCMToken,
 		Topic:       a.topic,

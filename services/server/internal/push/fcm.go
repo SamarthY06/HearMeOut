@@ -75,14 +75,7 @@ func (f *FCMSender) Notify(ctx context.Context, device devices.Device, n Notific
 	if device.Platform != "android" || device.FCMToken == "" {
 		return nil
 	}
-	msg := map[string]any{
-		"message": map[string]any{
-			"token":        device.FCMToken,
-			"notification": map[string]string{"title": n.Title, "body": n.Body},
-			"android":      map[string]any{"priority": "normal"},
-		},
-	}
-	body, err := json.Marshal(msg)
+	body, err := json.Marshal(buildFCMNotify(device.FCMToken, n))
 	if err != nil {
 		return fmt.Errorf("fcm: marshal notify: %w", err)
 	}
@@ -127,4 +120,26 @@ func buildFCMMessage(token string, p CallPush) map[string]any {
 			},
 		},
 	}
+}
+
+// buildFCMNotify assembles a visible tray notification. Like the incoming-call
+// message it carries a notification block (so a backgrounded/killed Android app
+// renders it in the system tray) and, when the notification has a routing Data
+// payload, the data alongside it plus high priority so the phone wakes promptly
+// and a tap can deep-link the client (e.g. straight to a pending match offer). A
+// bodiless notification (no Data) stays normal priority. Data values are strings.
+func buildFCMNotify(token string, n Notification) map[string]any {
+	priority := "normal"
+	if len(n.Data) > 0 {
+		priority = "high"
+	}
+	msg := map[string]any{
+		"token":        token,
+		"notification": map[string]string{"title": n.Title, "body": n.Body},
+		"android":      map[string]any{"priority": priority},
+	}
+	if len(n.Data) > 0 {
+		msg["data"] = n.Data
+	}
+	return map[string]any{"message": msg}
 }

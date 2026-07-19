@@ -53,8 +53,21 @@ export default function ConnectionsScreen() {
     })();
   }, []);
 
-  // Reconnect opens a chat with the pinned listener (unchanged matcher flow:
-  // request a session preferring them, then wait on the search screen).
+  // Open a connection like a messaging inbox: if a persistent thread already
+  // exists (session_id), jump straight into it. Only when there's no thread do we
+  // fall back to the matcher (request a session preferring them, then wait on the
+  // search screen) to (re)establish one.
+  const open = (c: Connection) => {
+    if (c.session_id) {
+      router.push({
+        pathname: "/(app)/session/[id]",
+        params: { id: c.session_id, mode: "chat", peer: c.listener_alias },
+      });
+      return;
+    }
+    void reconnect(c);
+  };
+
   const reconnect = async (c: Connection) => {
     try {
       const res = await api.requestSession("chat", {
@@ -96,7 +109,7 @@ export default function ConnectionsScreen() {
                 <Pressable
                   key={item.listener_id}
                   style={styles.row}
-                  onPress={() => reconnect(item)}
+                  onPress={() => open(item)}
                 >
                   <Avatar name={item.listener_alias} size={48} />
                   <View style={styles.rowBody}>
@@ -115,7 +128,9 @@ export default function ConnectionsScreen() {
                     </Txt>
                   </View>
                   <View style={styles.actionChip}>
-                    <Txt style={styles.actionLabel}>{t("conn.reconnect")}</Txt>
+                    <Txt style={styles.actionLabel}>
+                      {item.session_id ? t("conn.openChat") : t("conn.reconnect")}
+                    </Txt>
                   </View>
                 </Pressable>
               );

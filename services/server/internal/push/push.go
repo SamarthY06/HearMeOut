@@ -29,10 +29,15 @@ type Sender interface {
 }
 
 // Notification is a user-visible tray message (re-engagement pings, etc.) — a
-// title + body, unlike the silent high-priority CallPush.
+// title + body, unlike the silent high-priority CallPush. Data is an optional
+// routing payload delivered alongside the tray message (string values only) so a
+// tap can deep-link the client to the right place (e.g. a pending match offer);
+// when it is set the message is sent high-priority so a backgrounded/killed
+// Android app still wakes and renders it.
 type Notification struct {
-	Title string `json:"title"`
-	Body  string `json:"body"`
+	Title string            `json:"title"`
+	Body  string            `json:"body"`
+	Data  map[string]string `json:"data,omitempty"`
 }
 
 // Notifier delivers a visible tray notification to a single device. Implemented

@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/hearmeout/hearmeout/services/server/internal/profile"
@@ -199,6 +200,11 @@ func TestEscrow_ChatEscalatedToCallSettles(t *testing.T) {
 	if bal, _ := w.Balance(ctx, seeker); bal != 5000 {
 		t.Fatalf("seeker balance during chat = %d, want 5000", bal)
 	}
+	// The listener grants the seeker standing call permission (the "call anytime"
+	// toggle); a seeker may only start a call once granted.
+	if _, err := svc.GrantCall(ctx, listener, res.Session.ID, true); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
 	// Escalate to a call: the Rs 50 is held now.
 	if err := svc.StartCall(ctx, seeker, res.Session.ID); err != nil {
 		t.Fatalf("startcall: %v", err)
@@ -211,6 +217,60 @@ func TestEscrow_ChatEscalatedToCallSettles(t *testing.T) {
 	}
 	if bal, _ := w.Balance(ctx, listener); bal != 5000 {
 		t.Errorf("listener balance after escalated-call settle = %d, want 5000", bal)
+	}
+}
+
+// A double-tap (or any concurrent StartCall) on the same thread must hold the
+// fee exactly ONCE: without the per-session claim, each racing call held its own
+// escrow ref and setActiveCall kept only the last, stranding the earlier hold
+// forever. Guards the money fix for that race.
+func TestEscrow_ConcurrentStartCallHoldsOnce(t *testing.T) {
+	svc, w, pool := escrowSvc(t)
+	ctx := context.Background()
+	seeker := makeAccount(t, pool, "seeker", "Seek Er Race")
+	listener := makeAccount(t, pool, "listener", "List Ener Race")
+	_, _ = w.Topup(ctx, seeker, 10000, "pay_race") // ₹100: enough for TWO holds if the race leaked
+	_ = svc.SetAvailability(ctx, listener, true)
+
+	rr, err := svc.Request(ctx, seeker, "chat", "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	res, err := svc.Accept(ctx, listener, rr.RequestID)
+	if err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	svc.MarkEngaged(ctx, res.Session.ID, listener)
+	if _, err := svc.GrantCall(ctx, listener, res.Session.ID, true); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+
+	// Fire several StartCalls at once; exactly one should escalate + hold.
+	const n = 6
+	var wg sync.WaitGroup
+	wg.Add(n)
+	for i := 0; i < n; i++ {
+		go func() {
+			defer wg.Done()
+			_ = svc.StartCall(ctx, seeker, res.Session.ID)
+		}()
+	}
+	wg.Wait()
+
+	// Exactly one Rs 50 hold: balance is 10000 - 5000, not 10000 - 2*5000.
+	if bal, _ := w.Balance(ctx, seeker); bal != 5000 {
+		t.Fatalf("seeker balance after concurrent StartCall = %d, want 5000 (one hold)", bal)
+	}
+	// End settles that single hold to the listener and nothing is stranded: the
+	// seeker keeps the untouched ₹50, the listener gets exactly one ₹50.
+	if _, err := svc.End(ctx, seeker, res.Session.ID); err != nil {
+		t.Fatalf("end: %v", err)
+	}
+	if bal, _ := w.Balance(ctx, seeker); bal != 5000 {
+		t.Errorf("seeker balance after settle = %d, want 5000", bal)
+	}
+	if bal, _ := w.Balance(ctx, listener); bal != 5000 {
+		t.Errorf("listener balance after settle = %d, want 5000 (exactly one fee)", bal)
 	}
 }
 
@@ -233,6 +293,10 @@ func TestEscrow_ChatEscalationInsufficient(t *testing.T) {
 		t.Fatalf("accept: %v", err)
 	}
 	svc.MarkEngaged(ctx, res.Session.ID, listener)
+	// Granted, so the call gate passes and StartCall reaches the balance check.
+	if _, err := svc.GrantCall(ctx, listener, res.Session.ID, true); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
 	// Drain the wallet below the fee (e.g. spent on AI meanwhile).
 	if _, err := w.Charge(ctx, seeker, 200, "test", "drain", "drain:esc"); err != nil {
 		t.Fatalf("drain: %v", err)

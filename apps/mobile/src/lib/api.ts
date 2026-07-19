@@ -305,6 +305,19 @@ export const api = {
     request<{ session: SessionResult['session'] }>(`/v1/sessions/${id}/call/decline`, {
       method: 'POST',
     }),
+  // Listener grants / revokes a standing "call me anytime" permission for the
+  // seeker. Broadcasts a call.grant event so the seeker's Call button appears
+  // (granted:true) or hides (granted:false).
+  grantCall: (id: string, granted: boolean) =>
+    request<void>(`/v1/sessions/${id}/call/grant`, {
+      method: 'POST',
+      body: { granted },
+    }),
+  // Leave the chat WITHOUT ending the thread: the server posts a "left" system
+  // line to the peer and marks presence offline. Best-effort (fire-and-forget on
+  // exit); the thread stays open so either party can return and message.
+  leaveChat: (id: string) =>
+    request<void>(`/v1/sessions/${id}/leave`, { method: 'POST' }),
   submitFeedback: (
     sessionId: string,
     body: { sentiment: 'up' | 'down'; would_reconnect: boolean; tags?: string[] },

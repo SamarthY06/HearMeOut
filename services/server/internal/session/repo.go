@@ -26,14 +26,22 @@ type Session struct {
 	EndedAt     *time.Time `json:"ended_at,omitempty"`
 	DurationSec *int       `json:"duration_sec,omitempty"`
 	EngagedAt   *time.Time `json:"engaged_at,omitempty"`
+	// CallGrant is not persisted on the row; Get() sets it from the standing
+	// call-grant flag so the seeker's UI can hydrate its Call button on load
+	// (a nil pointer omits it from every other serialization).
+	CallGrant *bool `json:"call_grant,omitempty"`
 }
 
 // Connection is a past listener a seeker can reconnect with ("Your People").
+// SessionID is the id of the pair's most recent still-open (active) thread, so
+// the client reopens THAT persistent thread instead of re-running the matcher;
+// it is "" when no open thread exists (the client then falls back to a request).
 type Connection struct {
 	ListenerID    uuid.UUID `json:"listener_id"`
 	ListenerAlias string    `json:"listener_alias"`
 	LastSeen      time.Time `json:"last_seen"`
 	SessionCount  int       `json:"session_count"`
+	SessionID     string    `json:"session_id"`
 }
 
 // Repo persists sessions.
@@ -498,7 +506,12 @@ func (r *Repo) RecomputeListenerRating(ctx context.Context, listenerID uuid.UUID
 // recent first - the data behind the "Your People" reconnect map.
 func (r *Repo) Connections(ctx context.Context, seekerID uuid.UUID, limit int) ([]Connection, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT s.listener_id, COALESCE(p.alias,''), MAX(s.started_at) AS last_seen, COUNT(*)
+		`SELECT s.listener_id, COALESCE(p.alias,''), MAX(s.started_at) AS last_seen, COUNT(*),
+		        (SELECT a.id FROM sessions a
+		          WHERE a.seeker_id = $1 AND a.listener_id = s.listener_id
+		            AND a.status = 'active' AND a.mode <> 'ai'
+		          ORDER BY a.started_at DESC
+		          LIMIT 1) AS open_session_id
 		   FROM sessions s
 		   LEFT JOIN profiles p ON p.account_id = s.listener_id
 		  WHERE s.seeker_id=$1 AND s.listener_id <> $3
@@ -517,8 +530,12 @@ func (r *Repo) Connections(ctx context.Context, seekerID uuid.UUID, limit int) (
 	var out []Connection
 	for rows.Next() {
 		var c Connection
-		if err := rows.Scan(&c.ListenerID, &c.ListenerAlias, &c.LastSeen, &c.SessionCount); err != nil {
+		var openID *uuid.UUID
+		if err := rows.Scan(&c.ListenerID, &c.ListenerAlias, &c.LastSeen, &c.SessionCount, &openID); err != nil {
 			return nil, fmt.Errorf("repo: scan connection: %w", err)
+		}
+		if openID != nil {
+			c.SessionID = openID.String()
 		}
 		out = append(out, c)
 	}

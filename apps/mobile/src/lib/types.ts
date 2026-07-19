@@ -88,6 +88,11 @@ export interface Session {
   started_at: string;
   ended_at?: string | null;
   duration_sec?: number | null;
+  // Standing "let the seeker call anytime" grant. Optional: only present once the
+  // server exposes it on the session detail, so the chat can hydrate the toggle /
+  // the seeker's call button from the initial load rather than waiting for a live
+  // call.grant event.
+  call_grant?: boolean;
 }
 
 export interface SessionResult {
@@ -130,6 +135,10 @@ export interface Connection {
   listener_alias: string;
   last_seen: string;
   session_count: number;
+  // The existing persistent thread with this listener, if one exists. Non-empty
+  // means "open the chat" (reopen the thread like a messaging inbox); empty means
+  // there's no live thread, so fall back to re-matching.
+  session_id?: string;
 }
 
 // A chat entry. Most are normal text bubbles (kind absent / 'text'). A
@@ -138,7 +147,7 @@ export interface Connection {
 // 'system' entry is any other centered system note (e.g. the client-seeded
 // greeting, or a "wants to chat" line when a call is declined).
 export type MessageKind = 'text' | 'call_event' | 'system';
-export type CallEvent = 'call_started' | 'call_ended' | 'call_declined';
+export type CallEvent = 'call_started' | 'call_ended' | 'call_declined' | 'left';
 
 export interface ChatMessage {
   id: string;
@@ -295,6 +304,19 @@ export interface CallDeclinedEvent {
 
 export function isCallDeclined(e: unknown): e is CallDeclinedEvent {
   return (e as { type?: string })?.type === 'call.declined';
+}
+
+// Published on the session channel when the listener flips the standing
+// "let the seeker call me anytime" grant. granted:true reveals the seeker's Call
+// button; granted:false hides it again.
+export interface CallGrantEvent {
+  type: 'call.grant';
+  sessionId: string;
+  granted: boolean;
+}
+
+export function isCallGrant(e: unknown): e is CallGrantEvent {
+  return (e as { type?: string })?.type === 'call.grant';
 }
 
 // Peer presence on the session channel. state drives the chat header status line

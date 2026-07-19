@@ -34,6 +34,7 @@ import {
   isCallStarted,
   isCallEnded,
   isCallDeclined,
+  isCallGrant,
   isPresence,
   isSafetyNotice,
   isSessionTerminated,
@@ -142,9 +143,10 @@ export default function SessionScreen() {
   // stale closure) so the call.started handler routes correctly.
   const [amListener, setAmListener] = useState(false);
   const amListenerRef = useRef(false);
-  // Local-only "let the seeker call me anytime" grant. There is no server
-  // endpoint for a standing call permission yet, so this stays visual.
-  // TODO: wire to a grant-call-permission API once one exists.
+  // Standing "let the seeker call me anytime" grant. Shared truth for both sides:
+  // the listener toggles it (persisted via api.grantCall) and the seeker reads it
+  // to show / hide their Call button. Seeded from the session detail and kept in
+  // sync by live call.grant events.
   const [allowSeekerCall, setAllowSeekerCall] = useState(false);
   const seenIds = useRef<Set<string>>(new Set());
   // Set true right before an intentional call teardown (endCall/leave) so the
@@ -218,6 +220,12 @@ export default function SessionScreen() {
         const listener = session.listener_id === myId;
         amListenerRef.current = listener;
         setAmListener(listener);
+        // Hydrate the standing call grant from the detail when the server exposes
+        // it, so the toggle / seeker Call button reflects reality on load rather
+        // than waiting for a live call.grant event.
+        if (typeof session.call_grant === "boolean") {
+          setAllowSeekerCall(session.call_grant);
+        }
       } catch {
         /* default: treat as seeker (no call button) */
       }
@@ -298,6 +306,13 @@ export default function SessionScreen() {
             setIncomingCall(false);
             setCallState("idle");
             setMode("chat");
+            return;
+          }
+          if (isCallGrant(data)) {
+            // The listener flipped the standing call grant: reveal (granted:true)
+            // or hide (granted:false) the seeker's Call button. Both sides track
+            // this so the listener's toggle also reflects the server truth.
+            setAllowSeekerCall(data.granted);
             return;
           }
           addMessage(data as ChatMessage);
@@ -479,6 +494,51 @@ export default function SessionScreen() {
     }
   };
 
+  // Listener-only: flip the standing "call me anytime" grant. Update optimistically
+  // then persist; on failure revert so the toggle never lies about server state.
+  // The server broadcasts call.grant so the seeker's Call button appears / hides.
+  const toggleGrant = async () => {
+    const next = !allowSeekerCall;
+    setAllowSeekerCall(next);
+    try {
+      await api.grantCall(sessionId, next);
+    } catch {
+      setAllowSeekerCall(!next);
+    }
+  };
+
+  // Seeker-only: start a voice call once the listener has granted standing
+  // permission. Same escrow path the listener uses (ensureMic -> api.startCall ->
+  // mode=call). A 402 (no balance) routes to the top-up screen, matching the
+  // listener-escalated call flow, instead of dead-ending.
+  const startSeekerCall = async () => {
+    const mic = await ensureMicPermission();
+    if (!mic.granted) setMuted(true);
+    setCallState("connecting");
+    try {
+      await api.startCall(sessionId);
+      setMode("call");
+    } catch (e) {
+      setCallState("idle");
+      if (e instanceof ApiRequestError && e.code === "insufficient_balance") {
+        router.push({
+          pathname: "/(app)/insufficient-balance",
+          params: {
+            context: "call",
+            required_paise: String(e.requiredPaise ?? ""),
+            balance_paise: String(e.balancePaise ?? 0),
+            return_to: "home",
+          },
+        });
+        return;
+      }
+      appAlert(
+        t("session.callStartFail"),
+        e instanceof Error ? e.message : t("common.retry"),
+      );
+    }
+  };
+
   // Seeker accepts the listener's call invite: connect via the existing call
   // effect (flip mode) and dismiss the invite. Ask for the mic up front; a
   // denial still lets them join (muted) and retry in-call.
@@ -539,6 +599,9 @@ export default function SessionScreen() {
     } catch {
       /* best-effort */
     }
+    // Tell the server we left: it posts a "left the chat" system line to the peer
+    // and marks us offline in their header. Best-effort, never blocks leaving.
+    void api.leaveChat(sessionId).catch(() => {});
     router.replace("/(app)/home");
   }, [sessionId, router]);
 
@@ -780,6 +843,17 @@ export default function SessionScreen() {
                 </View>
               );
             }
+            // A peer leaving the thread rides the call-event path but reads as a
+            // plain "Left the chat" note, not a call chip (no phone icon).
+            if (item.kind === "call_event" && item.event === "left") {
+              return (
+                <View style={styles.sysChipRow}>
+                  <View style={styles.sysChip}>
+                    <Txt style={styles.sysChipText}>{t("session.chipLeft")}</Txt>
+                  </View>
+                </View>
+              );
+            }
             // System call event: a centered chip (e.g. "Call ended · 3:24")
             // instead of a left/right bubble.
             if (item.kind === "call_event") {
@@ -831,11 +905,8 @@ export default function SessionScreen() {
           // Listener controls (frame 8): grant standing call permission + start a
           // voice call now.
           <View style={styles.listenerControls}>
-            <Pressable
-              style={styles.grantRow}
-              onPress={() => setAllowSeekerCall((v) => !v)}
-            >
-              {/* No API for a standing call grant yet; kept local + visual. */}
+            <Pressable style={styles.grantRow} onPress={toggleGrant}>
+              {/* Persisted via api.grantCall; broadcasts call.grant to the seeker. */}
               <Txt style={styles.grantLabel}>
                 {t("session.grantCall", { peer })}
               </Txt>
@@ -848,11 +919,35 @@ export default function SessionScreen() {
               </View>
             </Pressable>
             {!ended && (
-              <Pressable style={styles.startCallBtn} onPress={startCall}>
+              <Pressable
+                style={[
+                  styles.startCallBtn,
+                  callState !== "idle" && styles.startCallBtnBusy,
+                ]}
+                onPress={startCall}
+                disabled={callState !== "idle"}
+              >
                 <Icon name="call" size={18} color={colors.onPrimary} />
                 <Txt style={styles.startCallLabel}>{t("session.call")}</Txt>
               </Pressable>
             )}
+          </View>
+        ) : allowSeekerCall && !ended ? (
+          // Seeker with a standing call grant: they can start a voice call now.
+          <View style={styles.listenerControls}>
+            <Pressable
+              style={[
+                styles.startCallBtn,
+                callState !== "idle" && styles.startCallBtnBusy,
+              ]}
+              onPress={startSeekerCall}
+              disabled={callState !== "idle"}
+            >
+              <Icon name="call" size={18} color={colors.onPrimary} />
+              <Txt style={styles.startCallLabel}>
+                {t("session.callPeer", { peer })}
+              </Txt>
+            </Pressable>
           </View>
         ) : (
           // Seeker note (frame 3): only the listener can start a call.
@@ -1270,6 +1365,9 @@ const makeStyles = (t: ThemedTokens) =>
       backgroundColor: t.colors.primary,
       ...t.elevation.sm,
     },
+    // Dimmed + untappable while a call is connecting so a double-tap can't fire
+    // two StartCalls (which would hold the fee twice server-side).
+    startCallBtnBusy: { opacity: 0.5 },
     startCallLabel: {
       color: t.colors.onPrimary,
       fontFamily: fonts.displaySemi,

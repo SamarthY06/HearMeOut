@@ -180,3 +180,56 @@ func (s *reqStore) getActiveCall(ctx context.Context, sessionID string) (activeC
 func (s *reqStore) clearActiveCall(ctx context.Context, sessionID string) {
 	_ = s.rdb.Del(ctx, activeCallPrefix+sessionID).Err()
 }
+
+// callGrantPrefix keys a listener's standing "let the seeker start calls anytime"
+// grant for a persistent thread. It gates the seeker-initiated StartCall path.
+const callGrantPrefix = "call_grant:"
+
+// callGrantTTL keeps a standing call grant alive well past any realistic async
+// thread lifetime, so the seeker's Call button doesn't silently disappear. The
+// grant is a convenience toggle (it never touches money), so a Redis flush losing
+// it just falls back to listener-only calls until the listener re-grants.
+const callGrantTTL = 30 * 24 * time.Hour
+
+// setCallGrant records (granted=true) or clears (granted=false) the standing
+// grant that lets the SEEKER start a voice call in this thread.
+func (s *reqStore) setCallGrant(ctx context.Context, sessionID string, granted bool) {
+	if granted {
+		_ = s.rdb.Set(ctx, callGrantPrefix+sessionID, "1", callGrantTTL).Err()
+		return
+	}
+	_ = s.rdb.Del(ctx, callGrantPrefix+sessionID).Err()
+}
+
+// callGranted reports whether the seeker currently holds a call grant for the
+// thread (best-effort: a Redis error reads as "not granted").
+func (s *reqStore) callGranted(ctx context.Context, sessionID string) bool {
+	n, err := s.rdb.Exists(ctx, callGrantPrefix+sessionID).Result()
+	return err == nil && n > 0
+}
+
+// callStartPrefix keys a short-lived lock that serializes the chat->call
+// escalation for a single thread.
+const callStartPrefix = "call_start:"
+
+// callStartTTL is a safety cap on the escalation lock so a crashed StartCall
+// (between the Hold and the release below) can't wedge the thread out of future
+// calls; it only needs to outlive one escalation round-trip.
+const callStartTTL = 20 * time.Second
+
+// claimCallStart elects the SINGLE StartCall that gets to escalate a chat thread
+// to a call. Concurrent taps (e.g. a seeker double-tapping "Call") each pass the
+// mode!="call" precondition, so this SETNX is the tiebreak that lets exactly one
+// of them hold the fee and flip the mode; the losers get false and MUST NOT hold.
+// The winner releases it as soon as the transition commits (releaseCallStart) so
+// a legitimate later call on the same thread isn't blocked; the TTL only guards a
+// mid-escalation crash. Redis error reads as "did not win" (fail-closed: never
+// double-holds).
+func (s *reqStore) claimCallStart(ctx context.Context, sessionID string) bool {
+	won, err := s.rdb.SetNX(ctx, callStartPrefix+sessionID, "1", callStartTTL).Result()
+	return err == nil && won
+}
+
+func (s *reqStore) releaseCallStart(ctx context.Context, sessionID string) {
+	_ = s.rdb.Del(ctx, callStartPrefix+sessionID).Err()
+}

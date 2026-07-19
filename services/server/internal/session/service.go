@@ -32,6 +32,10 @@ var (
 	// (e.g. a concrete gender preference) removed them all. Distinct from
 	// ErrNoListeners so the client can offer to relax the filter and retry.
 	ErrFilteredEmpty = errors.New("session: no listeners match the filters")
+	// ErrCallNotGranted means the seeker tried to start a call in a thread where
+	// the listener has not granted the standing "call anytime" permission
+	// (-> 403 call_not_granted). The listener can always start a call themselves.
+	ErrCallNotGranted = errors.New("session: seeker not granted call permission")
 )
 
 // InsufficientBalanceError enriches ErrInsufficientBalance with the amounts the
@@ -1210,7 +1214,33 @@ func (s *Service) StartCall(ctx context.Context, accountID, sessionID uuid.UUID)
 	if sess.Status != "active" {
 		return ErrSessionNotFound
 	}
+	// The listener can always start a call. A SEEKER may start one only when the
+	// listener has granted the standing "call anytime" permission for this thread
+	// (see GrantCall). The escrow below still holds the SEEKER's fee either way, so
+	// a seeker-initiated call follows the exact same hold/settle/refund path.
+	if accountID == sess.SeekerID && !s.reqs.callGranted(ctx, sessionID.String()) {
+		return ErrCallNotGranted
+	}
 	if sess.Mode != "call" {
+		// Serialize the chat->call escalation: two concurrent taps both see
+		// mode!="call" here, so without this lock each would Hold a distinct escrow
+		// ref and setActiveCall would keep only the last, stranding the first hold
+		// forever. The winner escalates; a loser treats it as "a call is already
+		// starting" (nil) so a double-tap is a harmless no-op, not a double charge.
+		if !s.reqs.claimCallStart(ctx, sessionID.String()) {
+			return nil
+		}
+		// Release as soon as this escalation resolves (success or rollback) so a
+		// legitimate later call on the same thread isn't blocked; the lock's TTL is
+		// only a crash backstop.
+		defer s.reqs.releaseCallStart(ctx, sessionID.String())
+		// Re-read under the claim: a racing StartCall may have escalated AND released
+		// between our initial snapshot (taken before the claim) and now, so our
+		// sess.Mode could be a stale "chat". Bail if the thread is already on a call
+		// so we never hold a second fee off the stale snapshot.
+		if fresh, ferr := s.repo.Get(ctx, sessionID); ferr == nil && fresh.Mode == "call" {
+			return nil
+		}
 		// Starting a paid call on a (free) chat thread: hold the fee now. Each call
 		// on a persistent thread is its own paid unit, so it gets its OWN escrow ref
 		// (call:<session>:<nano>) rather than the reused session id — that way a
@@ -1423,6 +1453,10 @@ func (s *Service) Get(ctx context.Context, accountID, sessionID uuid.UUID) (Resu
 		counterpart = sess.SeekerID
 	}
 	alias, _ := s.repo.AliasOf(ctx, counterpart)
+	// Hydrate the standing call grant so the seeker's Call button reflects the
+	// current permission on load (not only after a live call.grant event).
+	granted := s.reqs.callGranted(ctx, sessionID.String())
+	sess.CallGrant = &granted
 	return Result{Session: sess, ListenerAlias: alias}, nil
 }
 
@@ -1432,6 +1466,66 @@ func (s *Service) Connections(ctx context.Context, seekerID uuid.UUID, limit int
 		limit = 20
 	}
 	return s.repo.Connections(ctx, seekerID, limit)
+}
+
+// GrantCall records (or revokes) the LISTENER's standing "let the seeker start a
+// call anytime" permission for a thread, and publishes call.grant on the session
+// channel so the seeker's UI shows/hides its Call button. Only the listener may
+// set it (the seeker can't grant themselves call rights). It never touches money:
+// a seeker-initiated call still holds/settles the fee exactly like any other call
+// (see StartCall). Returns the session for the caller's view.
+func (s *Service) GrantCall(ctx context.Context, accountID, sessionID uuid.UUID, granted bool) (Session, error) {
+	sess, err := s.repo.Get(ctx, sessionID)
+	if err != nil {
+		return Session{}, err
+	}
+	if accountID != sess.ListenerID {
+		// Listener-only: a seeker (or a non-member) can't grant call rights.
+		return Session{}, ErrForbidden
+	}
+	s.reqs.setCallGrant(ctx, sessionID.String(), granted)
+	if s.notifier != nil {
+		payload, _ := json.Marshal(map[string]any{
+			"type":      "call.grant",
+			"sessionId": sessionID.String(),
+			"granted":   granted,
+		})
+		_ = s.notifier.Publish(ctx, "session:"+sessionID.String(), payload)
+	}
+	return sess, nil
+}
+
+// Leave marks that a participant stepped away from a chat thread WITHOUT ending
+// it (the thread stays open for async messaging). It publishes an "offline"
+// presence for the leaver on the thread's session channel (so the peer's chat
+// header updates) and posts a persistent "left" system chip into the thread (so
+// history shows someone stepped away). Only a member may leave. Idempotent: the
+// system chip dedupes on (session, event) and re-publishing presence is harmless.
+func (s *Service) Leave(ctx context.Context, accountID, sessionID uuid.UUID) error {
+	sess, err := s.repo.Get(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if accountID != sess.SeekerID && accountID != sess.ListenerID {
+		return ErrForbidden
+	}
+	// Presence offline for the leaver on THIS thread only (publishSessionPresence
+	// fans across every thread; a leave is per-conversation, so publish directly).
+	if s.notifier != nil {
+		payload, _ := json.Marshal(map[string]any{
+			"type":      "presence",
+			"state":     "offline",
+			"accountId": accountID.String(),
+			"lastSeen":  s.now().UTC().Format(time.RFC3339),
+		})
+		_ = s.notifier.Publish(ctx, "session:"+sessionID.String(), payload)
+	}
+	// Durable + live "left" chip. Reuses the call-event path (idempotent via the
+	// (session, event) dedup). Does NOT end/terminate the thread.
+	if s.callEvents != nil {
+		_ = s.callEvents.EmitCallEvent(ctx, sessionID, "left", 0)
+	}
+	return nil
 }
 
 // SubmitFeedback records a participant's post-session rating and, when the

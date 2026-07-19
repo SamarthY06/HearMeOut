@@ -116,11 +116,17 @@ function routeForData(router: Router, data: CallData | undefined): void {
   try {
     const type = data?.type;
     // incoming_call wakes the listener onto Home where the pending-offer poll
-    // surfaces the accept/pass card; session.offered is the match-offer push,
-    // and the global ListenerOfferHost surfaces its card on any screen (its
-    // on-active pendingOffer fetch shows it after a cold start). Both just need
-    // the app brought forward onto a valid screen.
-    if (type === 'incoming_call' || type === 'session.offered') {
+    // surfaces the accept/pass card; the offer pushes (session.offered and its
+    // aliases) are the match-offer, and the global ListenerOfferHost surfaces its
+    // card on any screen (its on-active pendingOffer fetch shows it after a cold
+    // start). All just need the app brought forward onto a valid screen; the host
+    // then fetches the pending offer and shows the accept card.
+    if (
+      type === 'incoming_call' ||
+      type === 'session.offered' ||
+      type === 'session.offer' ||
+      type === 'offer'
+    ) {
       router.push('/(app)/home');
       return;
     }
