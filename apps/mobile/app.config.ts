@@ -40,8 +40,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // 21 fixes the intake sheet layout (chips/scroll/hidden buttons), makes the
     // incoming-request popup global (any screen + notification tap), and uncrops
     // the companion avatars.
+    // 22 ships the async-thread batch (call-anytime grant + seeker call button,
+    // exit-chat note, People opens the existing thread, offer push carries its
+    // data block) and pins expo-camera to 56.0.7 (fixes an iOS launch crash), so
+    // it needs a native build rather than OTA.
     // versionName stays 1.0.0.
-    versionCode: 21,
+    versionCode: 22,
     // On EAS builds this resolves to the GOOGLE_SERVICES_JSON file secret (kept out
     // of git); locally it falls back to the on-disk file for dev.
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
@@ -72,9 +76,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // threads (matches Android versionCode 17). 9 keeps calls alive when
     // backgrounded (Android foreground service; iOS already had the audio
     // background mode) - matches Android versionCode 18.
+    // 10 ships the async-thread batch + expo-camera 56.0.7 fix (matches Android
+    // versionCode 22).
     // CFBundleShortVersionString (version '1.0.0') is what users see; buildNumber
     // is the internal, invisible counter.
-    buildNumber: '9',
+    buildNumber: '10',
     supportsTablet: false,
     infoPlist: {
       // Uses only standard/exempt encryption (HTTPS); auto-answers App Store
