@@ -39,16 +39,44 @@ from livekit.plugins import openai
 
 log = logging.getLogger("hmo.agent")
 
-# Default model is OpenAI's flagship realtime voice model gpt-realtime-2.1 (July
-# 2026) — the highest-capability / best-benchmarking speech-to-speech tier
-# (strongest realtime reasoning, instruction following, GPT-5-class audio
-# intelligence), on the same Realtime API. The cheaper/faster distilled-reasoning
-# tier (gpt-realtime-2.1-mini, ~3x lower audio cost) is selectable via AI_MODEL.
+# Default is gpt-realtime-2.1-mini: the faster, ~3x cheaper distilled tier on the
+# same Realtime API. We run the mini (not the flagship gpt-realtime-2.1) because
+# its ~25% lower latency means noticeably less dead air between turns on a live
+# voice call, which matters more here than the flagship's extra reasoning. The
+# flagship is still selectable via AI_MODEL=gpt-realtime-2.1 if wanted.
 # (Note: "GPT-Live" is OpenAI's consumer ChatGPT Voice product and is NOT
 # available over the API, so it can't be used here.)
-AI_MODEL = os.getenv("AI_MODEL", "gpt-realtime-2.1")
+AI_MODEL = os.getenv("AI_MODEL", "gpt-realtime-2.1-mini")
 # Text model used only to summarise the conversation for memory (cheap).
 SUMMARY_MODEL = os.getenv("AI_SUMMARY_MODEL", "gpt-4o-mini")
+
+
+def _turn_detection() -> dict:
+    """Explicit server-side VAD config for the Realtime model.
+
+    Without this the model runs on OpenAI's untuned default VAD, which on a live
+    call tends to (a) leave long silences before it realises you finished, and
+    (b) false-trigger on mid-sentence pauses, making it re-answer / repeat within
+    a turn. Default to semantic VAD (the model judges true end-of-turn, which is
+    far better at not cutting in on an emotional pause) with balanced eagerness.
+    All of it is env-tunable so we can iterate on prod without a code change.
+    """
+    mode = os.getenv("AI_VAD_MODE", "semantic")
+    if mode == "server":
+        return {
+            "type": "server_vad",
+            "threshold": float(os.getenv("AI_VAD_THRESHOLD", "0.5")),
+            "prefix_padding_ms": int(os.getenv("AI_VAD_PREFIX_MS", "300")),
+            "silence_duration_ms": int(os.getenv("AI_VAD_SILENCE_MS", "700")),
+            "create_response": True,
+            "interrupt_response": True,
+        }
+    return {
+        "type": "semantic_vad",
+        "eagerness": os.getenv("AI_VAD_EAGERNESS", "auto"),
+        "create_response": True,
+        "interrupt_response": True,
+    }
 
 HMO_API_URL = os.getenv("HMO_API_URL", "http://server:8080")
 AGENT_TOKEN = os.getenv("AGENT_INTERNAL_TOKEN", "")
@@ -459,6 +487,7 @@ async def entrypoint(ctx: JobContext) -> None:
             model=AI_MODEL,
             voice=cfg["voice"],
             modalities=["text", "audio"],
+            turn_detection=_turn_detection(),
             max_session_duration=max_session_sec,
         ),
     )
