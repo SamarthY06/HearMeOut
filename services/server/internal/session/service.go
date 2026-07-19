@@ -1451,6 +1451,10 @@ func (s *Service) Get(ctx context.Context, accountID, sessionID uuid.UUID) (Resu
 	counterpart := sess.ListenerID
 	if accountID == sess.ListenerID {
 		counterpart = sess.SeekerID
+		// The listener opened this thread: record presence so the ghost sweeper
+		// won't tear a chat down while they compose their first reply. Presence
+		// only, never engagement, so it can't make a call-ghosting listener paid.
+		s.repo.MarkListenerSeen(ctx, sessionID, accountID)
 	}
 	alias, _ := s.repo.AliasOf(ctx, counterpart)
 	// Hydrate the standing call grant so the seeker's Call button reflects the

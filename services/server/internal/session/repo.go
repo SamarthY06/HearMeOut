@@ -128,11 +128,17 @@ func (r *Repo) End(ctx context.Context, id uuid.UUID) (Session, error) {
 
 // GhostCandidates returns active sessions the listener never engaged in and that
 // started before cutoff — i.e. accept-then-ghost sessions ripe for auto-cleanup.
+// A CHAT the listener has actually opened (listener_seen_at set) is NOT a ghost:
+// they showed up and may still be composing their first reply, so we leave it be
+// (chat is free, nothing is stranded). CALL sessions are unaffected by presence:
+// a listener who accepts a call must truly connect (engaged_at) within the window
+// or the seeker's held fee is released here, exactly as before.
 func (r *Repo) GhostCandidates(ctx context.Context, cutoff time.Time) ([]Session, error) {
 	rows, err := r.pool.Query(ctx,
 		`SELECT id, seeker_id, listener_id, mode, status, intent, started_at, ended_at, duration_sec, engaged_at
 		   FROM sessions
 		  WHERE status='active' AND engaged_at IS NULL AND started_at < $1
+		    AND NOT (mode='chat' AND listener_seen_at IS NOT NULL)
 		  LIMIT 100`, cutoff)
 	if err != nil {
 		return nil, fmt.Errorf("repo: ghost candidates: %w", err)
@@ -161,6 +167,18 @@ func (r *Repo) MarkEngaged(ctx context.Context, sessionID, listenerID uuid.UUID)
 		return false, fmt.Errorf("repo: mark engaged: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// MarkListenerSeen stamps listener_seen_at the first time the LISTENER opens the
+// session (their client fetches it after accepting). This is presence only, NOT
+// engagement: it never affects settlement (see engaged_at). The ghost sweeper
+// reads it to avoid tearing down a chat while a present listener is still typing
+// their first reply. Idempotent; the listener_id guard means a seeker GET never
+// counts as the listener being present.
+func (r *Repo) MarkListenerSeen(ctx context.Context, sessionID, listenerID uuid.UUID) {
+	_, _ = r.pool.Exec(ctx,
+		`UPDATE sessions SET listener_seen_at = now()
+		  WHERE id=$1 AND listener_id=$2 AND listener_seen_at IS NULL`, sessionID, listenerID)
 }
 
 // IncrementGhostCount records that a listener accepted but failed to engage.

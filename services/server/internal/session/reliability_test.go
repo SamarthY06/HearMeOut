@@ -97,3 +97,72 @@ func TestSweepGhosts_SkipsEngaged(t *testing.T) {
 		t.Errorf("engaged session status = %q, want active (not swept)", status)
 	}
 }
+
+// A CHAT the listener has merely OPENED (presence, not engagement) must NOT be
+// swept: they showed up and may still be composing. Regression for the original
+// "connected then 'Listener didn't respond'" bug.
+func TestSweepGhosts_SkipsSeenChat(t *testing.T) {
+	pool, rdb := testDeps(t)
+	w := wallet.NewRepo(pool)
+	svc := NewService(NewRepo(pool), NewMatcher(rdb), profile.NewRepo(pool), &capturePub{})
+	svc.SetEscrow(w, 5000)
+	ctx := context.Background()
+
+	seeker := makeAccount(t, pool, "seeker", "Seen Seeker")
+	listener := makeAccount(t, pool, "listener", "Seen Listener")
+	_, _ = w.Topup(ctx, seeker, 5000, "pay_seen")
+	_ = svc.SetAvailability(ctx, listener, true)
+	rr, _ := svc.Request(ctx, seeker, "chat", "", nil, nil, nil)
+	res, _ := svc.Accept(ctx, listener, rr.RequestID)
+	// The listener opens the thread (client fetches it) but hasn't typed yet.
+	if _, err := svc.Get(ctx, listener, res.Session.ID); err != nil {
+		t.Fatalf("listener get: %v", err)
+	}
+	_, _ = pool.Exec(ctx, `UPDATE sessions SET started_at = now() - interval '120 seconds' WHERE id=$1`, res.Session.ID)
+
+	svc.SweepGhosts(ctx)
+
+	var status string
+	var engaged *time.Time
+	_ = pool.QueryRow(ctx, `SELECT status, engaged_at FROM sessions WHERE id=$1`, res.Session.ID).Scan(&status, &engaged)
+	if status != "active" {
+		t.Errorf("seen chat status = %q, want active (present listener not swept)", status)
+	}
+	// Presence must NOT have set engaged_at (that stays the money gate).
+	if engaged != nil {
+		t.Errorf("engaged_at must stay NULL on mere presence, got %v", engaged)
+	}
+}
+
+// Money safety: a CALL the listener merely opened but never engaged in must STILL
+// be swept and the seeker refunded. Presence never exempts a paid call, so a
+// call-ghosting listener can never be paid via this path.
+func TestSweepGhosts_CallSweptDespiteSeen(t *testing.T) {
+	pool, rdb := testDeps(t)
+	w := wallet.NewRepo(pool)
+	svc := NewService(NewRepo(pool), NewMatcher(rdb), profile.NewRepo(pool), &capturePub{})
+	svc.SetEscrow(w, 5000)
+	ctx := context.Background()
+
+	seeker := makeAccount(t, pool, "seeker", "CallGhost Seeker")
+	listener := makeAccount(t, pool, "listener", "CallGhost Listener")
+	_, _ = w.Topup(ctx, seeker, 5000, "pay_cg")
+	_ = svc.SetAvailability(ctx, listener, true)
+	rr, _ := svc.Request(ctx, seeker, "call", "", nil, nil, nil) // paid: fee held now
+	res, _ := svc.Accept(ctx, listener, rr.RequestID)
+	if _, err := svc.Get(ctx, listener, res.Session.ID); err != nil { // opened, but never connects
+		t.Fatalf("listener get: %v", err)
+	}
+	_, _ = pool.Exec(ctx, `UPDATE sessions SET started_at = now() - interval '120 seconds' WHERE id=$1`, res.Session.ID)
+
+	svc.SweepGhosts(ctx)
+
+	var status string
+	_ = pool.QueryRow(ctx, `SELECT status FROM sessions WHERE id=$1`, res.Session.ID).Scan(&status)
+	if status != "ended" {
+		t.Errorf("seen-but-unengaged CALL status = %q, want ended (still swept)", status)
+	}
+	if bal, _ := w.Balance(ctx, seeker); bal != 5000 {
+		t.Errorf("seeker balance after call ghost = %d, want 5000 (refunded, listener not paid)", bal)
+	}
+}
