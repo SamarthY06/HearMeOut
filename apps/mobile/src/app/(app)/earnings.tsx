@@ -5,7 +5,6 @@ import { appAlert } from '@/components/AppAlert';
 import { Button } from '@/components/Button';
 import { KeyboardAwareScrollView } from '@/components/KeyboardAwareScrollView';
 import { Screen } from '@/components/Screen';
-import { SegmentedControl } from '@/components/SegmentedControl';
 import { TextField } from '@/components/TextField';
 import { Txt } from '@/components/Text';
 import { api, ApiRequestError } from '@/lib/api';
@@ -72,15 +71,14 @@ export default function EarningsScreen() {
   );
 }
 
-// PayoutDetails: the listener's UPI, how often they're paid (weekly batch vs
-// instant), and the on-demand "Withdraw now". Money is already in their wallet
-// after each completed call; this is how it reaches their bank.
+// PayoutDetails: the listener's UPI id + the on-demand "Withdraw now". Money is
+// already in their wallet after each completed call; this is the single, no-fee
+// way to move it to their bank (no auto-pay / cadence to reason about).
 function PayoutDetails({ balancePaise, onChanged }: { balancePaise: number; onChanged: () => void }) {
   const { t } = useT();
   const styles = useThemedStyles(makeStyles);
   const [upi, setUpi] = useState('');
   const [saved, setSaved] = useState<string | null>(null);
-  const [cadence, setCadence] = useState<'weekly' | 'instant'>('weekly');
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -88,7 +86,6 @@ function PayoutDetails({ balancePaise, onChanged }: { balancePaise: number; onCh
     try {
       const p = await api.getPayout();
       setSaved(p.set && p.upi_id ? p.upi_id : null);
-      if (p.cadence === 'instant' || p.cadence === 'weekly') setCadence(p.cadence);
     } catch {
       /* ignore */
     }
@@ -108,15 +105,6 @@ function PayoutDetails({ balancePaise, onChanged }: { balancePaise: number; onCh
       appAlert(t('earn.couldNotSave'), e instanceof ApiRequestError ? e.message : t('earn.invalidUpi'));
     } finally {
       setBusy(false);
-    }
-  };
-
-  const changeCadence = async (c: 'weekly' | 'instant') => {
-    setCadence(c);
-    try {
-      await api.setPayoutCadence(c);
-    } catch {
-      /* best-effort */
     }
   };
 
@@ -160,23 +148,6 @@ function PayoutDetails({ balancePaise, onChanged }: { balancePaise: number; onCh
           <Txt variant="muted">{t('earn.upiId')}</Txt>
           <Txt style={styles.upiVal}>{saved}</Txt>
           <Button label={t('earn.changeUpi')} variant="ghost" onPress={() => setEditing(true)} />
-
-          <Txt variant="muted" style={styles.cadenceLabel}>
-            {t('earn.howOften')}
-          </Txt>
-          <SegmentedControl<'weekly' | 'instant'>
-            segments={[
-              { value: 'weekly', label: t('earn.weekly') },
-              { value: 'instant', label: t('earn.instant') },
-            ]}
-            value={cadence}
-            onChange={changeCadence}
-          />
-          <Txt variant="muted" style={styles.disclaimer}>
-            {cadence === 'weekly'
-              ? t('earn.weeklyDisclaimer')
-              : t('earn.instantDisclaimer')}
-          </Txt>
         </>
       ) : (
         <>
@@ -270,8 +241,6 @@ const makeStyles = (t: ThemedTokens) => StyleSheet.create({
   upiVal: { ...typography.heading, color: t.colors.primary },
   withdrawAmount: { marginTop: spacing.sm, fontWeight: '600' },
   withdraw: { marginTop: spacing.xs },
-  cadenceLabel: { marginTop: spacing.md, fontWeight: '600' },
-  disclaimer: { lineHeight: 18, marginTop: spacing.xs },
   minNote: { lineHeight: 18, marginTop: spacing.xs },
   devNote: { textAlign: 'center', marginTop: spacing.lg, lineHeight: 20 },
 });

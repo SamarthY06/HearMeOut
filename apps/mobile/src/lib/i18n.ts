@@ -412,9 +412,6 @@ const en: Dict = {
   "earn.whereePaid": "Where you get paid",
   "earn.upiId": "UPI ID",
   "earn.changeUpi": "Change UPI",
-  "earn.howOften": "How often?",
-  "earn.weekly": "Weekly (free)",
-  "earn.instant": "Instant",
   "earn.withdrawNow": "Withdraw now",
   "earn.yourUpi": "Your UPI ID",
   "earn.upiPlaceholder": "name@bank",
@@ -423,13 +420,9 @@ const en: Dict = {
   "earn.withdrawStarted": "Withdrawal started",
   "earn.couldNotWithdraw": "Could not withdraw",
   "earn.devNote":
-    "Each ₹50 a seeker pays lands in your wallet when the call ends. Choose how it reaches your bank below.",
-  "earn.weeklyDisclaimer":
-    "Weekly payouts are free, we batch everyone together once a week, so there’s no transfer fee.",
-  "earn.instantDisclaimer":
-    "Instant transfers reach you right away but may carry a small payout fee. Weekly is free.",
+    "Each ₹50 a seeker pays lands in your wallet when the call ends. Cash it out to your bank anytime below, no fees.",
   "earn.minNote":
-    "You can withdraw once you’ve earned ₹100. Or leave it on weekly, it pays out automatically.",
+    "You can withdraw to your bank once you’ve earned ₹100.",
   "earn.needUpiNote": "Save your UPI ID above to cash out to your bank.",
   "earn.invalidUpi": "Enter a valid UPI like name@bank",
   "earn.withdrawConfirmTitle": "Cash out to UPI?",
@@ -1148,9 +1141,6 @@ const hi: Dict = {
   "earn.whereePaid": "आपको भुगतान कहाँ मिलता है",
   "earn.upiId": "UPI ID",
   "earn.changeUpi": "UPI बदलें",
-  "earn.howOften": "कितनी बार?",
-  "earn.weekly": "साप्ताहिक (मुफ़्त)",
-  "earn.instant": "तुरंत",
   "earn.withdrawNow": "अभी निकालें",
   "earn.yourUpi": "आपकी UPI ID",
   "earn.upiPlaceholder": "name@bank",
@@ -1159,13 +1149,9 @@ const hi: Dict = {
   "earn.withdrawStarted": "निकासी शुरू हुई",
   "earn.couldNotWithdraw": "निकासी नहीं हो सकी",
   "earn.devNote":
-    "श्रोता जो हर ₹50 देता है, कॉल खत्म होते ही आपके वॉलेट में आ जाता है। नीचे चुनें कि यह आपके बैंक तक कैसे पहुँचे।",
-  "earn.weeklyDisclaimer":
-    "साप्ताहिक भुगतान मुफ़्त हैं, हम हफ़्ते में एक बार सबको एक साथ जोड़ते हैं, इसलिए कोई ट्रांसफ़र शुल्क नहीं लगता।",
-  "earn.instantDisclaimer":
-    "तुरंत ट्रांसफ़र आप तक फ़ौरन पहुँचते हैं पर उन पर थोड़ा भुगतान शुल्क लग सकता है। साप्ताहिक मुफ़्त है।",
+    "श्रोता जो हर ₹50 देता है, कॉल खत्म होते ही आपके वॉलेट में आ जाता है। नीचे कभी भी इसे अपने बैंक में निकालें, कोई शुल्क नहीं।",
   "earn.minNote":
-    "₹100 कमाने के बाद आप निकाल सकते हैं। या इसे साप्ताहिक पर रहने दें, यह अपने आप भुगतान हो जाता है।",
+    "₹100 कमाने के बाद आप अपने बैंक में निकाल सकते हैं।",
   "earn.needUpiNote": "बैंक में पैसे निकालने के लिए ऊपर अपनी UPI ID सेव करें।",
   "earn.invalidUpi": "name@bank जैसी एक मान्य UPI दर्ज करें",
   "earn.withdrawConfirmTitle": "UPI पर पैसे निकालें?",

@@ -35,8 +35,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // matcher/presence/report/keyboard/cash-out batch (hybrid fan-out matching,
     // gender filter fix, sticky online toggle, never-match on report, durable
     // chat history, keyboard auto-scroll everywhere, visible UPI cash-out).
+    // 20 simplifies payout to a single on-demand "Withdraw now" (drops the
+    // weekly/instant cadence toggle + the never-implemented fee copy).
     // versionName stays 1.0.0.
-    versionCode: 19,
+    versionCode: 20,
     // On EAS builds this resolves to the GOOGLE_SERVICES_JSON file secret (kept out
     // of git); locally it falls back to the on-disk file for dev.
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
