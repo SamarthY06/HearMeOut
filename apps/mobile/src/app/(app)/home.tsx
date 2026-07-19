@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import {
   BackHandler,
   Image,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -394,24 +395,26 @@ function IntakeSheet({
   };
 
   return (
-    // A plain View overlay (NOT KeyboardAvoidingView): as a full-screen absolute
-    // overlay the KAV mis-measured and collapsed the chips + broke two-way scroll.
-    // The inner ScrollView (flexShrink:1) bounds itself inside the maxHeight sheet,
-    // and automaticallyAdjustKeyboardInsets keeps the focused note field reachable.
-    <View style={styles.overlay}>
-      <View
-        style={[
-          styles.sheet,
-          { maxHeight: windowHeight * 0.82, paddingBottom: insets.bottom + TAB_BAR_HEIGHT },
-        ]}
-      >
-        <ScrollView
-          style={styles.sheetScroll}
-          contentContainerStyle={styles.sheetContent}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          automaticallyAdjustKeyboardInsets
-        >
+    // Present the sheet in a real Modal (its own window). As an in-tree absolute
+    // overlay the inner ScrollView would not scroll AT ALL (verified on device);
+    // inside a Modal a plain ScrollView scrolls normally. maxHeight caps the sheet
+    // at 82% of the screen and flexShrink bounds the ScrollView so its content
+    // scrolls, with the Find/Cancel row pinned below (clear of the tab bar).
+    <Modal
+      transparent
+      visible
+      animationType="slide"
+      statusBarTranslucent
+      onRequestClose={onClose}
+    >
+      <View style={styles.overlay}>
+        <View style={[styles.sheet, { maxHeight: windowHeight * 0.82 }]}>
+          <ScrollView
+            style={styles.sheetScroll}
+            contentContainerStyle={styles.sheetContent}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
           {/* Chat-first + pricing: chatting is free, a call is 50 for 30 min and
               only the listener can start it. */}
           <View style={styles.priceBox}>
@@ -458,22 +461,19 @@ function IntakeSheet({
             maxLength={280}
             multiline
           />
-        </ScrollView>
-
-        <View style={styles.sheetActions}>
-          <Button
-            label={t("intake.find")}
-            onPress={start}
-            loading={submitting}
-          />
-          <Button
-            label={t("common.cancel")}
-            onPress={onClose}
-            variant="ghost"
-          />
+          </ScrollView>
+          <View
+            style={[
+              styles.sheetActions,
+              { paddingBottom: insets.bottom + TAB_BAR_HEIGHT },
+            ]}
+          >
+            <Button label={t("intake.find")} onPress={start} loading={submitting} />
+            <Button label={t("common.cancel")} onPress={onClose} variant="ghost" />
+          </View>
         </View>
       </View>
-    </View>
+    </Modal>
   );
 }
 
@@ -969,6 +969,8 @@ const makeStyles = (t: ThemedTokens) =>
     // flexShrink lets the ScrollView bound its own frame inside the maxHeight
     // sheet (with the pinned action buttons below), so long intake content
     // actually scrolls instead of being clipped.
+    // Inside the Modal, flexShrink bounds the ScrollView within the maxHeight
+    // sheet so it scrolls, with the action row pinned below it.
     sheetScroll: { flexShrink: 1 },
     sheetContent: { gap: spacing.sm, paddingBottom: spacing.md },
     sheetSection: { marginTop: spacing.md },
