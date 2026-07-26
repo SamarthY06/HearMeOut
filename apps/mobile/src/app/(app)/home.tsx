@@ -72,8 +72,8 @@ const START_SIDE_KEY = "hmo.startSide";
 
 // Approximate height of the pinned BottomTabs bar. The intake sheet sits in a
 // full-screen absolute overlay (which ignores the tab bar's flex slot), so we
-// pad its bottom by this much + the safe-area inset to lift the Find/Cancel
-// buttons clear of the tab bar. This screen isn't in a Tabs navigator, so there
+// pad its bottom by this much + the safe-area inset to lift the Find-a-listener
+// button clear of the tab bar. This screen isn't in a Tabs navigator, so there
 // is no useBottomTabBarHeight() to read; a constant is the correct fallback.
 const TAB_BAR_HEIGHT = 64;
 
@@ -399,7 +399,7 @@ function IntakeSheet({
     // overlay the inner ScrollView would not scroll AT ALL (verified on device);
     // inside a Modal a plain ScrollView scrolls normally. maxHeight caps the sheet
     // at 82% of the screen and flexShrink bounds the ScrollView so its content
-    // scrolls, with the Find/Cancel row pinned below (clear of the tab bar).
+    // scrolls, with the Find-a-listener button pinned below (clear of the tab bar).
     <Modal
       transparent
       visible
@@ -407,8 +407,15 @@ function IntakeSheet({
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <View style={styles.overlay}>
-        <View style={[styles.sheet, { maxHeight: windowHeight * 0.82 }]}>
+      {/* Tapping the dimmed backdrop dismisses the sheet (there is no Cancel
+          button; on Android the back gesture also closes it via onRequestClose).
+          The inner Pressable swallows taps on the sheet so they don't bubble up
+          and close it. */}
+      <Pressable style={styles.overlay} onPress={onClose}>
+        <Pressable
+          style={[styles.sheet, { maxHeight: windowHeight * 0.82 }]}
+          onPress={() => {}}
+        >
           <ScrollView
             style={styles.sheetScroll}
             contentContainerStyle={styles.sheetContent}
@@ -469,10 +476,9 @@ function IntakeSheet({
             ]}
           >
             <Button label={t("intake.find")} onPress={start} loading={submitting} />
-            <Button label={t("common.cancel")} onPress={onClose} variant="ghost" />
           </View>
-        </View>
-      </View>
+        </Pressable>
+      </Pressable>
     </Modal>
   );
 }
