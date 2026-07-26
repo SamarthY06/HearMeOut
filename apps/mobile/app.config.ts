@@ -46,8 +46,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // it needs a native build rather than OTA.
     // 23 adds the intake-sheet cleanup (drop the redundant Cancel button, tap
     // outside to dismiss) on top of the 22 batch.
+    // 24 adds the listener-side conversations inbox (a listener's People tab now
+    // shows the seekers they've talked to, so they can reopen and reply).
     // versionName stays 1.0.0.
-    versionCode: 23,
+    versionCode: 24,
     // On EAS builds this resolves to the GOOGLE_SERVICES_JSON file secret (kept out
     // of git); locally it falls back to the on-disk file for dev.
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
@@ -80,9 +82,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // background mode) - matches Android versionCode 18.
     // 10 ships the async-thread batch + expo-camera 56.0.7 fix (matches Android
     // versionCode 22). 11 adds the intake-sheet cleanup (matches versionCode 23).
+    // 12 adds the listener-side conversations inbox (matches versionCode 24).
     // CFBundleShortVersionString (version '1.0.0') is what users see; buildNumber
     // is the internal, invisible counter.
-    buildNumber: '11',
+    buildNumber: '12',
     supportsTablet: false,
     infoPlist: {
       // Uses only standard/exempt encryption (HTTPS); auto-answers App Store
