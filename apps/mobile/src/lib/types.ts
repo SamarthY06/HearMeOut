@@ -139,6 +139,10 @@ export interface Connection {
   // means "open the chat" (reopen the thread like a messaging inbox); empty means
   // there's no live thread, so fall back to re-matching.
   session_id?: string;
+  // True when the current user is the LISTENER in this connection (the peer is a
+  // seeker they listened to). A listener cannot re-match a seeker, so when this is
+  // true and there is no session_id the thread has simply ended (no Reconnect).
+  as_listener?: boolean;
 }
 
 // A chat entry. Most are normal text bubbles (kind absent / 'text'). A

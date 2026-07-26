@@ -1464,12 +1464,14 @@ func (s *Service) Get(ctx context.Context, accountID, sessionID uuid.UUID) (Resu
 	return Result{Session: sess, ListenerAlias: alias}, nil
 }
 
-// Connections returns a seeker's reconnectable listeners.
-func (s *Service) Connections(ctx context.Context, seekerID uuid.UUID, limit int) ([]Connection, error) {
+// Connections returns the account's reconnectable conversations across both
+// roles: the listeners they've sought (as_listener false) and the seekers
+// they've listened to (as_listener true), unified and most-recent first.
+func (s *Service) Connections(ctx context.Context, accountID uuid.UUID, limit int) ([]Connection, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
-	return s.repo.Connections(ctx, seekerID, limit)
+	return s.repo.Connections(ctx, accountID, limit)
 }
 
 // GrantCall records (or revokes) the LISTENER's standing "let the seeker start a

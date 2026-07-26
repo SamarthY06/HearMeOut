@@ -65,6 +65,9 @@ export default function ConnectionsScreen() {
       });
       return;
     }
+    // A listener cannot re-match a seeker, so with no open thread there's nothing
+    // to reopen: the conversation has ended and the row is non-actionable.
+    if (c.as_listener) return;
     void reconnect(c);
   };
 
@@ -105,10 +108,14 @@ export default function ConnectionsScreen() {
           <View style={styles.rows}>
             {items.map((item) => {
               const rel = relTime(item.last_seen);
+              // Listener-side row with no open thread: the conversation has ended
+              // and there's no way to re-match, so the row is non-actionable.
+              const ended = item.as_listener && !item.session_id;
               return (
                 <Pressable
                   key={item.listener_id}
                   style={styles.row}
+                  disabled={ended}
                   onPress={() => open(item)}
                 >
                   <Avatar name={item.listener_alias} size={48} />
@@ -127,11 +134,17 @@ export default function ConnectionsScreen() {
                       {rel ? ` · ${rel}` : ""}
                     </Txt>
                   </View>
-                  <View style={styles.actionChip}>
-                    <Txt style={styles.actionLabel}>
-                      {item.session_id ? t("conn.openChat") : t("conn.reconnect")}
-                    </Txt>
-                  </View>
+                  {ended ? (
+                    <View style={styles.mutedChip}>
+                      <Txt style={styles.mutedLabel}>{t("conn.ended")}</Txt>
+                    </View>
+                  ) : (
+                    <View style={styles.actionChip}>
+                      <Txt style={styles.actionLabel}>
+                        {item.session_id ? t("conn.openChat") : t("conn.reconnect")}
+                      </Txt>
+                    </View>
+                  )}
                 </Pressable>
               );
             })}
@@ -208,6 +221,18 @@ const makeStyles = (t: ThemedTokens) =>
     },
     actionLabel: {
       color: t.colors.onPrimary,
+      fontSize: font.small,
+      fontFamily: fonts.bodySemi,
+    },
+    mutedChip: {
+      flexShrink: 0,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: radius.pill,
+      backgroundColor: t.colors.surfaceAlt,
+    },
+    mutedLabel: {
+      color: t.colors.textMuted,
       fontSize: font.small,
       fontFamily: fonts.bodySemi,
     },

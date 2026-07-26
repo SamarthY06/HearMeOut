@@ -380,12 +380,13 @@ const en: Dict = {
 
   // ---- connections ----
   "conn.title": "Your people",
-  "conn.lead": "Listeners you've talked with before.",
+  "conn.lead": "People you have talked with.",
   "conn.none": "No connections yet. They'll appear here after your first talk.",
   "conn.talk": "talk",
   "conn.talks": "talks",
   "conn.reconnect": "Reconnect",
   "conn.openChat": "Open chat",
+  "conn.ended": "Conversation ended",
   "conn.talkLater": "Talk later",
   "conn.unavailable": "{name} isn't available",
   "conn.unavailableBody": "They may be offline right now.",
@@ -1112,12 +1113,13 @@ const hi: Dict = {
 
   // ---- connections ----
   "conn.title": "आपके लोग",
-  "conn.lead": "वे श्रोता जिनसे आप पहले बात कर चुके हैं।",
+  "conn.lead": "वे लोग जिनसे आप बात कर चुके हैं।",
   "conn.none": "अभी कोई कनेक्शन नहीं। आपकी पहली बातचीत के बाद वे यहाँ दिखेंगे।",
   "conn.talk": "बातचीत",
   "conn.talks": "बातचीतें",
   "conn.reconnect": "फिर से जुड़ें",
   "conn.openChat": "चैट खोलें",
+  "conn.ended": "बातचीत समाप्त",
   "conn.talkLater": "बाद में बात करें",
   "conn.unavailable": "{name} उपलब्ध नहीं हैं",
   "conn.unavailableBody": "वे अभी ऑफ़लाइन हो सकते हैं।",

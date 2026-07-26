@@ -313,6 +313,99 @@ func TestConnections_ExcludesAIListener(t *testing.T) {
 	}
 }
 
+// TestConnections_BothRoles proves the unified endpoint returns conversations
+// from BOTH sides: the seeker sees the listener (as_listener false) and the
+// listener sees the seeker (as_listener true), each with a live session_id while
+// the thread is active. AI threads and never_match pairs are excluded on both
+// sides.
+func TestConnections_BothRoles(t *testing.T) {
+	pool, _ := testDeps(t)
+	ctx := context.Background()
+	repo := NewRepo(pool)
+
+	seeker := makeAccount(t, pool, "seeker", "Calm Seeker")
+	listener := makeAccount(t, pool, "listener", "Kind Listener")
+
+	// One ACTIVE human chat thread between them.
+	var activeID uuid.UUID
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO sessions (seeker_id, listener_id, mode, status)
+		 VALUES ($1,$2,'chat','active') RETURNING id`,
+		seeker, listener).Scan(&activeID); err != nil {
+		t.Fatalf("insert active session: %v", err)
+	}
+
+	// An AI thread for the seeker (must not surface as a human connection).
+	if _, _, err := repo.CreateAISession(ctx, seeker, uuid.Nil); err != nil {
+		t.Fatalf("create ai session: %v", err)
+	}
+
+	// A blocked (never_match) pair the listener also talked to must be excluded
+	// from BOTH accounts' views. Store canonically (a_id < b_id).
+	blockedSeeker := makeAccount(t, pool, "seeker", "Blocked Seeker")
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO sessions (seeker_id, listener_id, mode, status)
+		 VALUES ($1,$2,'chat','ended')`,
+		blockedSeeker, listener); err != nil {
+		t.Fatalf("insert blocked session: %v", err)
+	}
+	a, b := blockedSeeker, listener
+	if b.String() < a.String() {
+		a, b = b, a
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO never_match (a_id, b_id, reason) VALUES ($1,$2,'test')`, a, b); err != nil {
+		t.Fatalf("insert never_match: %v", err)
+	}
+
+	// Seeker's view: the listener appears, as_listener=false, live session_id.
+	seekerConns, err := repo.Connections(ctx, seeker, 20)
+	if err != nil {
+		t.Fatalf("seeker Connections: %v", err)
+	}
+	if len(seekerConns) != 1 {
+		t.Fatalf("seeker connections = %+v, want exactly 1 (listener; AI excluded)", seekerConns)
+	}
+	sc := seekerConns[0]
+	if sc.ListenerID != listener {
+		t.Errorf("seeker peer = %s, want listener %s", sc.ListenerID, listener)
+	}
+	if sc.AsListener {
+		t.Error("seeker-side row should have as_listener=false")
+	}
+	if sc.SessionID != activeID.String() {
+		t.Errorf("seeker session_id = %q, want active thread %s", sc.SessionID, activeID)
+	}
+
+	// Listener's view: the seeker appears, as_listener=true, live session_id. The
+	// blocked seeker (never_match) is excluded.
+	listenerConns, err := repo.Connections(ctx, listener, 20)
+	if err != nil {
+		t.Fatalf("listener Connections: %v", err)
+	}
+	if len(listenerConns) != 1 {
+		t.Fatalf("listener connections = %+v, want exactly 1 (seeker; blocked excluded)", listenerConns)
+	}
+	lc := listenerConns[0]
+	if lc.ListenerID != seeker {
+		t.Errorf("listener peer = %s, want seeker %s", lc.ListenerID, seeker)
+	}
+	if lc.ListenerAlias != "Calm Seeker" {
+		t.Errorf("listener peer alias = %q, want Calm Seeker", lc.ListenerAlias)
+	}
+	if !lc.AsListener {
+		t.Error("listener-side row should have as_listener=true")
+	}
+	if lc.SessionID != activeID.String() {
+		t.Errorf("listener session_id = %q, want active thread %s", lc.SessionID, activeID)
+	}
+	for _, c := range listenerConns {
+		if c.ListenerID == blockedSeeker {
+			t.Error("never_match blocked seeker leaked into listener connections")
+		}
+	}
+}
+
 type capturePub struct {
 	channels []string
 	datas    [][]byte

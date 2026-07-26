@@ -32,7 +32,12 @@ type Session struct {
 	CallGrant *bool `json:"call_grant,omitempty"`
 }
 
-// Connection is a past listener a seeker can reconnect with ("Your People").
+// Connection is a past conversation the account can reopen ("Your People"). It
+// covers BOTH roles: threads where the account was the seeker (peer = the
+// listener, AsListener false) and threads where the account was the listener
+// (peer = the seeker, AsListener true). The ListenerID/ListenerAlias fields
+// always hold the PEER (the other party), regardless of which side the account
+// was on, so the mobile can treat them uniformly.
 // SessionID is the id of the pair's most recent still-open (active) thread, so
 // the client reopens THAT persistent thread instead of re-running the matcher;
 // it is "" when no open thread exists (the client then falls back to a request).
@@ -42,6 +47,10 @@ type Connection struct {
 	LastSeen      time.Time `json:"last_seen"`
 	SessionCount  int       `json:"session_count"`
 	SessionID     string    `json:"session_id"`
+	// AsListener is false for rows where the account was the seeker (peer is the
+	// listener) and true for rows where the account was the listener (peer is the
+	// seeker). Lets the client label the thread and pick the reopen path.
+	AsListener bool `json:"as_listener"`
 }
 
 // Repo persists sessions.
@@ -520,26 +529,58 @@ func (r *Repo) RecomputeListenerRating(ctx context.Context, listenerID uuid.UUID
 	return nil
 }
 
-// Connections returns the distinct listeners a seeker has talked to, most
-// recent first - the data behind the "Your People" reconnect map.
-func (r *Repo) Connections(ctx context.Context, seekerID uuid.UUID, limit int) ([]Connection, error) {
+// Connections returns the account's reopenable conversations across BOTH roles,
+// most recent first - the data behind the "Your People" reconnect map. It unions
+// the threads where the account was the SEEKER (peer = the listener, as_listener
+// false) with the threads where the account was the LISTENER (peer = the seeker,
+// as_listener true), so a listener can reopen the seekers they've talked to just
+// as a seeker reopens their listeners. The AI system account and never_match
+// pairs are excluded on both sides; the peer's account id + alias populate the
+// listener_id/listener_alias fields regardless of side.
+func (r *Repo) Connections(ctx context.Context, accountID uuid.UUID, limit int) ([]Connection, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT s.listener_id, COALESCE(p.alias,''), MAX(s.started_at) AS last_seen, COUNT(*),
-		        (SELECT a.id FROM sessions a
-		          WHERE a.seeker_id = $1 AND a.listener_id = s.listener_id
-		            AND a.status = 'active' AND a.mode <> 'ai'
-		          ORDER BY a.started_at DESC
-		          LIMIT 1) AS open_session_id
-		   FROM sessions s
-		   LEFT JOIN profiles p ON p.account_id = s.listener_id
-		  WHERE s.seeker_id=$1 AND s.listener_id <> $3
-		    AND NOT EXISTS (
-		      SELECT 1 FROM never_match nm
-		       WHERE nm.a_id = LEAST(s.seeker_id, s.listener_id)
-		         AND nm.b_id = GREATEST(s.seeker_id, s.listener_id))
-		  GROUP BY s.listener_id, p.alias
+		`SELECT peer_id, peer_alias, last_seen, session_count, open_session_id, as_listener
+		   FROM (
+		     -- As SEEKER: the peer is the listener.
+		     SELECT s.listener_id AS peer_id, COALESCE(p.alias,'') AS peer_alias,
+		            MAX(s.started_at) AS last_seen, COUNT(*) AS session_count,
+		            (SELECT a.id FROM sessions a
+		              WHERE a.seeker_id = $1 AND a.listener_id = s.listener_id
+		                AND a.status = 'active' AND a.mode <> 'ai'
+		              ORDER BY a.started_at DESC
+		              LIMIT 1) AS open_session_id,
+		            false AS as_listener
+		       FROM sessions s
+		       LEFT JOIN profiles p ON p.account_id = s.listener_id
+		      WHERE s.seeker_id = $1 AND s.listener_id <> $3
+		        AND NOT EXISTS (
+		          SELECT 1 FROM never_match nm
+		           WHERE nm.a_id = LEAST(s.seeker_id, s.listener_id)
+		             AND nm.b_id = GREATEST(s.seeker_id, s.listener_id))
+		      GROUP BY s.listener_id, p.alias
+
+		     UNION ALL
+
+		     -- As LISTENER: the peer is the seeker (never AI threads).
+		     SELECT s.seeker_id AS peer_id, COALESCE(p.alias,'') AS peer_alias,
+		            MAX(s.started_at) AS last_seen, COUNT(*) AS session_count,
+		            (SELECT a.id FROM sessions a
+		              WHERE a.listener_id = $1 AND a.seeker_id = s.seeker_id
+		                AND a.status = 'active' AND a.mode <> 'ai'
+		              ORDER BY a.started_at DESC
+		              LIMIT 1) AS open_session_id,
+		            true AS as_listener
+		       FROM sessions s
+		       LEFT JOIN profiles p ON p.account_id = s.seeker_id
+		      WHERE s.listener_id = $1 AND s.mode <> 'ai' AND s.seeker_id <> $3
+		        AND NOT EXISTS (
+		          SELECT 1 FROM never_match nm
+		           WHERE nm.a_id = LEAST(s.seeker_id, s.listener_id)
+		             AND nm.b_id = GREATEST(s.seeker_id, s.listener_id))
+		      GROUP BY s.seeker_id, p.alias
+		   ) u
 		  ORDER BY last_seen DESC
-		  LIMIT $2`, seekerID, limit, aiListenerID)
+		  LIMIT $2`, accountID, limit, aiListenerID)
 	if err != nil {
 		return nil, fmt.Errorf("repo: connections: %w", err)
 	}
@@ -549,7 +590,7 @@ func (r *Repo) Connections(ctx context.Context, seekerID uuid.UUID, limit int) (
 	for rows.Next() {
 		var c Connection
 		var openID *uuid.UUID
-		if err := rows.Scan(&c.ListenerID, &c.ListenerAlias, &c.LastSeen, &c.SessionCount, &openID); err != nil {
+		if err := rows.Scan(&c.ListenerID, &c.ListenerAlias, &c.LastSeen, &c.SessionCount, &openID, &c.AsListener); err != nil {
 			return nil, fmt.Errorf("repo: scan connection: %w", err)
 		}
 		if openID != nil {
