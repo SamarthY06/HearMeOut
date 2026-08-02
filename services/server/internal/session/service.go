@@ -36,7 +36,15 @@ var (
 	// the listener has not granted the standing "call anytime" permission
 	// (-> 403 call_not_granted). The listener can always start a call themselves.
 	ErrCallNotGranted = errors.New("session: seeker not granted call permission")
+	// ErrListenerOnCall means a call could not start because the listener is
+	// already on another call (a different session). Returned BEFORE any escrow
+	// hold, so a rejected call moves no money (-> 409 listener_on_call).
+	ErrListenerOnCall = errors.New("session: listener is on another call")
 )
+
+// defaultMaxConcurrentChats caps how many active chat threads a listener holds
+// while staying matchable when no explicit cap is configured.
+const defaultMaxConcurrentChats = 3
 
 // InsufficientBalanceError enriches ErrInsufficientBalance with the amounts the
 // client needs to render its top-up screen ("you need ₹X, you have ₹Y"). It
@@ -140,6 +148,58 @@ type Service struct {
 	waveSizes     []int
 	waveWindowSec int
 	temperature   float64
+
+	// maxConcurrentChats caps how many active chat threads keep a listener in the
+	// pool (0 => defaultMaxConcurrentChats). A listener is on at most one call.
+	maxConcurrentChats int
+}
+
+// SetMaxConcurrentChats sets how many active chat threads a listener can hold and
+// still remain matchable. Values <= 0 keep the default.
+func (s *Service) SetMaxConcurrentChats(n int) {
+	if n > 0 {
+		s.maxConcurrentChats = n
+	}
+}
+
+// chatCap is the effective concurrent-chat cap.
+func (s *Service) chatCap() int {
+	if s.maxConcurrentChats > 0 {
+		return s.maxConcurrentChats
+	}
+	return defaultMaxConcurrentChats
+}
+
+// reconcileAvailability recomputes whether a listener belongs in the matcher pool
+// and applies it. Pool membership is DERIVED state, recomputed from the listener's
+// durable presence, live-call lock, and active-chat load on every event that can
+// change any of them. The rules are evaluated in order:
+//  1. durable is_online false  -> out of the pool (offline).
+//  2. on a live call           -> out of the pool (busy; one call at a time).
+//  3. active chats >= the cap   -> out of the pool (full).
+//  4. otherwise                 -> in the pool (matchable).
+//
+// It only manages pool membership; presence broadcasts are the caller's concern.
+// Best-effort per rule: a lookup error surfaces so the caller can log/ignore.
+func (s *Service) reconcileAvailability(ctx context.Context, listenerID uuid.UUID) error {
+	online, _, err := s.repo.OnlineStatus(ctx, listenerID)
+	if err != nil {
+		return err
+	}
+	if !online {
+		return s.matcher.SetUnavailable(ctx, listenerID)
+	}
+	if s.reqs.listenerOnCall(ctx, listenerID.String()) {
+		return s.matcher.SetUnavailable(ctx, listenerID)
+	}
+	n, err := s.repo.ActiveChatCount(ctx, listenerID)
+	if err != nil {
+		return err
+	}
+	if n >= s.chatCap() {
+		return s.matcher.SetUnavailable(ctx, listenerID)
+	}
+	return s.matcher.SetAvailable(ctx, listenerID, s.listenerPrefs(ctx, listenerID), s.now().Unix())
 }
 
 // SetWaveConfig tunes the hybrid wave matcher: the escalating fan-out sizes, the
@@ -274,11 +334,13 @@ func (s *Service) SetAvailability(ctx context.Context, listenerID uuid.UUID, ava
 	if s.admission != nil {
 		_ = s.admission.Admit(ctx, listenerID)
 	}
-	p := s.listenerPrefs(ctx, listenerID)
-	if err := s.matcher.SetAvailable(ctx, listenerID, p, s.now().Unix()); err != nil {
+	// Write durable truth FIRST so reconcile reads is_online=true, then let it
+	// decide pool membership: going online respects the busy/cap rules (a listener
+	// on a call, or already at their chat cap, stays out of the pool).
+	_ = s.repo.SetOnline(ctx, listenerID, true)
+	if err := s.reconcileAvailability(ctx, listenerID); err != nil {
 		return err
 	}
-	_ = s.repo.SetOnline(ctx, listenerID, true)
 	s.publishPresence(ctx, listenerID, "online")
 	s.publishSessionPresence(ctx, listenerID, "online")
 	return nil
@@ -705,10 +767,17 @@ func (s *Service) Accept(ctx context.Context, listenerID uuid.UUID, requestID st
 
 	// A native call session opens already on a call: record it as the in-progress
 	// call (escrow ref = the just-rekeyed session hold) so EndCall settles the
-	// right escrow. Chat sessions record their first call later, in StartCall.
+	// right escrow, and claim the listener's single call slot so a concurrent
+	// second seeker can't start another call on them. Chat sessions record their
+	// first call later, in StartCall.
 	if req.Mode == "call" {
 		s.reqs.setActiveCall(ctx, sess.ID.String(), activeCall{RefType: "session", RefID: sess.ID.String(), StartUnix: s.now().Unix()})
+		s.reqs.claimListenerCall(ctx, listenerID.String(), sess.ID.String())
 	}
+	// Pool membership is derived: recompute it now that a new session exists. A
+	// CHAT accept re-adds the listener while they are under the concurrent-chat
+	// cap; a CALL accept marks them busy (on a call) and out of the pool.
+	_ = s.reconcileAvailability(ctx, listenerID)
 
 	s.publishMatched(ctx, seekerID, sess, listenerAlias)
 
@@ -1124,7 +1193,12 @@ func (s *Service) End(ctx context.Context, accountID, sessionID uuid.UUID) (Sess
 			s.reqs.clearActiveCall(ctx, sessionID.String())
 		}
 	}
-	_ = s.SetAvailability(ctx, sess.ListenerID, true)
+	// The thread is gone: free the listener's call slot (a direct-call session
+	// ending here must release it, else they stay "busy" for the lock's TTL) and
+	// recompute pool membership under the cap/busy rules (ending a chat frees a
+	// slot). Replaces the old unconditional re-add so the derived rules apply.
+	s.reqs.releaseListenerCall(ctx, sess.ListenerID.String(), sessionID.String())
+	_ = s.reconcileAvailability(ctx, sess.ListenerID)
 	// Drop a "Call ended" chip into the thread when a voice call closes (WhatsApp
 	// style). Best-effort + idempotent, so it never blocks or double-posts.
 	if wasActive && ended.Status == "ended" && ended.Mode == "call" && s.callEvents != nil {
@@ -1181,7 +1255,10 @@ func (s *Service) TerminateForSafety(ctx context.Context, sessionID, offender uu
 			s.reqs.clearActiveCall(ctx, sessionID.String())
 		}
 	}
-	_ = s.SetAvailability(ctx, sess.ListenerID, true)
+	// Free the listener's call slot (if this session held one) and recompute pool
+	// membership: the terminated thread no longer counts toward the chat cap.
+	s.reqs.releaseListenerCall(ctx, sess.ListenerID.String(), sessionID.String())
+	_ = s.reconcileAvailability(ctx, sess.ListenerID)
 	if s.notifier != nil {
 		payload, _ := json.Marshal(map[string]any{
 			"type":       "session.terminated",
@@ -1241,6 +1318,15 @@ func (s *Service) StartCall(ctx context.Context, accountID, sessionID uuid.UUID)
 		if fresh, ferr := s.repo.Get(ctx, sessionID); ferr == nil && fresh.Mode == "call" {
 			return nil
 		}
+		// One call at a time: refuse if this listener is already on a call in a
+		// DIFFERENT session. Checked BEFORE any escrow Balance/Hold below, so a
+		// rejected second call moves NO money. Idempotent for this same session
+		// (a re-entry re-owns its own lock). The claim is released on every exit
+		// path that tears the call down (EndCall/DeclineCall/End/terminate) or on
+		// the SetMode rollback just below.
+		if !s.reqs.claimListenerCall(ctx, sess.ListenerID.String(), sessionID.String()) {
+			return ErrListenerOnCall
+		}
 		// Starting a paid call on a (free) chat thread: hold the fee now. Each call
 		// on a persistent thread is its own paid unit, so it gets its OWN escrow ref
 		// (call:<session>:<nano>) rather than the reused session id — that way a
@@ -1265,14 +1351,19 @@ func (s *Service) StartCall(ctx context.Context, accountID, sessionID uuid.UUID)
 			}
 		}
 		if err := s.repo.SetMode(ctx, sessionID, "call"); err != nil {
-			// Roll back the just-made hold so a failed escalation costs nothing.
+			// Roll back the just-made hold AND the call-slot claim so a failed
+			// escalation costs nothing and never wedges the listener out of calls.
 			if s.escrow != nil && s.fee > 0 {
 				_ = s.escrow.Release(ctx, "call", callRef)
 			}
+			s.reqs.releaseListenerCall(ctx, sess.ListenerID.String(), sessionID.String())
+			_ = s.reconcileAvailability(ctx, sess.ListenerID)
 			return err
 		}
 		// Record the in-progress call so EndCall settles this exact escrow.
 		s.reqs.setActiveCall(ctx, sessionID.String(), activeCall{RefType: "call", RefID: callRef, StartUnix: s.now().Unix()})
+		// On a call now: recompute pool membership (busy => out of the pool).
+		_ = s.reconcileAvailability(ctx, sess.ListenerID)
 		// A chat just escalated to a voice call: post a "Call started" chip into
 		// the thread. Best-effort + idempotent (once per session escalation).
 		if s.callEvents != nil {
@@ -1337,8 +1428,13 @@ func (s *Service) EndCall(ctx context.Context, accountID, sessionID uuid.UUID) (
 
 	// Revert to chat so the thread persists and messaging continues.
 	_ = s.repo.SetMode(ctx, sessionID, "chat")
-	// The listener is free again between calls, so put them back in the pool.
-	_ = s.SetAvailability(ctx, sess.ListenerID, true)
+	// The call is over: free the listener's call slot and recompute pool
+	// membership (the reverted chat now counts toward the cap; if they are under
+	// it they are matchable again). Then republish presence so peers' chat headers
+	// flip from "busy" back to "online".
+	s.reqs.releaseListenerCall(ctx, sess.ListenerID.String(), sessionID.String())
+	_ = s.reconcileAvailability(ctx, sess.ListenerID)
+	s.publishSessionPresence(ctx, sess.ListenerID, "online")
 	// Drop a "Call ended" chip into the thread (best-effort + idempotent).
 	if s.callEvents != nil {
 		_ = s.callEvents.EmitCallEvent(ctx, sessionID, "call_ended", dur)
@@ -1387,6 +1483,10 @@ func (s *Service) DeclineCall(ctx context.Context, sessionID, seekerID uuid.UUID
 		}
 	}
 	s.reqs.clearActiveCall(ctx, sessionID.String())
+	// The (aborted) call frees the listener's call slot: release it and recompute
+	// pool membership so the reverted chat thread applies the cap/busy rules.
+	s.reqs.releaseListenerCall(ctx, sess.ListenerID.String(), sessionID.String())
+	_ = s.reconcileAvailability(ctx, sess.ListenerID)
 
 	// Revert the thread to chat so messaging continues (StartCall flipped it).
 	_ = s.repo.SetMode(ctx, sessionID, "chat")
@@ -1531,6 +1631,9 @@ func (s *Service) Leave(ctx context.Context, accountID, sessionID uuid.UUID) err
 	if s.callEvents != nil {
 		_ = s.callEvents.EmitCallEvent(ctx, sessionID, "left", 0)
 	}
+	// A leave never changes the thread's active state, so pool membership should
+	// not move; recompute anyway (harmless) so any drift is corrected.
+	_ = s.reconcileAvailability(ctx, sess.ListenerID)
 	return nil
 }
 

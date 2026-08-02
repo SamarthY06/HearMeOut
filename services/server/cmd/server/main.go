@@ -186,6 +186,7 @@ func main() {
 	matcher := session.NewMatcher(rdb.Client)
 	sessionSvc := session.NewService(sessionRepo, matcher, profileRepo, ev)
 	sessionSvc.SetWaveConfig(cfg.MatchWaveSizes, cfg.MatchWaveWindowSec, cfg.MatchTemperature)
+	sessionSvc.SetMaxConcurrentChats(cfg.MaxConcurrentChats)
 	sessionHandler := session.NewHandler(sessionSvc, authMW, verifyGate, emailGate, profileRepo)
 	// Wallet escrow: hold the session fee at request, settle to the listener on
 	// end, release on no-match/cancel.

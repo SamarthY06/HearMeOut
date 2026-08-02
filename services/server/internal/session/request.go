@@ -233,3 +233,63 @@ func (s *reqStore) claimCallStart(ctx context.Context, sessionID string) bool {
 func (s *reqStore) releaseCallStart(ctx context.Context, sessionID string) {
 	_ = s.rdb.Del(ctx, callStartPrefix+sessionID).Err()
 }
+
+// listenerCallPrefix keys the ONE-CALL-AT-A-TIME lock: while set, the listener is
+// on a live call and cannot be pulled into a second one from a DIFFERENT session.
+// The value is the session id that owns the call so a re-start of the SAME call
+// is idempotent and only that session can release it. This is SEPARATE from the
+// per-session claimCallStart lock (which serializes double-taps on one thread);
+// this one serializes calls ACROSS a listener's threads.
+const listenerCallPrefix = "listener_call:"
+
+// listenerCallTTL is a crash backstop well past any real call, so a listener that
+// crashes mid-call is freed for future calls even if EndCall never runs.
+const listenerCallTTL = 6 * time.Hour
+
+// claimListenerCallScript sets the lock iff free, otherwise succeeds only when it
+// already holds THIS session (idempotent re-start). Returns 1 on win/own, 0 when
+// held by a DIFFERENT session.
+var claimListenerCallScript = redis.NewScript(`
+if redis.call('SETNX', KEYS[1], ARGV[1]) == 1 then
+  redis.call('EXPIRE', KEYS[1], ARGV[2])
+  return 1
+end
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return 1
+end
+return 0
+`)
+
+// claimListenerCall atomically claims the listener's single call slot for
+// sessionID. Returns true if it won the slot OR the slot already belongs to this
+// same session (idempotent). Returns false when a DIFFERENT session holds it, so
+// the caller must refuse the call (ErrListenerOnCall). A Redis error reads as
+// "did not win" (fail-closed: never lets a second concurrent call slip through).
+func (s *reqStore) claimListenerCall(ctx context.Context, listenerID, sessionID string) bool {
+	res, err := claimListenerCallScript.Run(ctx, s.rdb,
+		[]string{listenerCallPrefix + listenerID}, sessionID, int(listenerCallTTL.Seconds())).Int()
+	return err == nil && res == 1
+}
+
+// listenerOnCall reports whether the listener currently holds a live-call lock.
+// Best-effort: a Redis error reads as "not on a call".
+func (s *reqStore) listenerOnCall(ctx context.Context, listenerID string) bool {
+	n, err := s.rdb.Exists(ctx, listenerCallPrefix+listenerID).Result()
+	return err == nil && n > 0
+}
+
+// releaseListenerCallScript deletes the lock only if it still belongs to this
+// session (compare-and-del), so a release from one call never frees another.
+var releaseListenerCallScript = redis.NewScript(`
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`)
+
+// releaseListenerCall frees the listener's call slot iff it is held by sessionID.
+// Best-effort and self-scoped: it never deletes a lock owned by a different call.
+func (s *reqStore) releaseListenerCall(ctx context.Context, listenerID, sessionID string) {
+	_ = releaseListenerCallScript.Run(ctx, s.rdb,
+		[]string{listenerCallPrefix + listenerID}, sessionID).Err()
+}

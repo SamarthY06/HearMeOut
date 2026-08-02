@@ -466,6 +466,8 @@ func writeSvcErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusServiceUnavailable, "filtered_empty", "no listeners match your filters right now")
 	case errors.Is(err, ErrCallNotGranted):
 		writeErr(w, http.StatusForbidden, "call_not_granted", "the listener hasn't enabled calls in this chat yet")
+	case errors.Is(err, ErrListenerOnCall):
+		writeErr(w, http.StatusConflict, "listener_on_call", "This listener is on another call right now.")
 	case errors.Is(err, ErrInsufficientBalance):
 		writeErr(w, http.StatusPaymentRequired, "insufficient_balance", "add money to your wallet to continue")
 	case errors.Is(err, ErrWaitlisted):

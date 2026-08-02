@@ -215,6 +215,10 @@ func requestAndAccept(t *testing.T, svc *Service, ctx context.Context, seeker, l
 func TestSession_RequestEndReconnect(t *testing.T) {
 	pool, rdb := testDeps(t)
 	svc := NewService(NewRepo(pool), NewMatcher(rdb), nil, nil)
+	// Pin the concurrent-chat cap to 1 so a single accepted chat fills the pool:
+	// this test exercises the full-listener-not-matched and freed-on-end path
+	// (the multi-chat cap behaviour has its own test in concurrency_test.go).
+	svc.SetMaxConcurrentChats(1)
 	ctx := context.Background()
 
 	seeker := makeAccount(t, pool, "seeker", "Calm River 10")
@@ -236,7 +240,7 @@ func TestSession_RequestEndReconnect(t *testing.T) {
 		t.Errorf("status = %q, want active", res.Session.Status)
 	}
 
-	// listener now busy (claimed) -> a second seeker finds nobody
+	// listener now at the chat cap (1) -> a second seeker finds nobody
 	seeker2 := makeAccount(t, pool, "seeker", "Quiet Maple 30")
 	if _, err := svc.Request(ctx, seeker2, "chat", "", nil, nil, nil); err != ErrNoListeners {
 		t.Errorf("second request = %v, want ErrNoListeners", err)

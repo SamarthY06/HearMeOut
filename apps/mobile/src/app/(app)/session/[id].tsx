@@ -487,6 +487,15 @@ export default function SessionScreen() {
       setMode("call");
     } catch (e) {
       setCallState("idle");
+      // Already on another call with someone else: show the same friendly
+      // "not available" note instead of the generic start failure.
+      if (e instanceof ApiRequestError && e.code === "listener_on_call") {
+        appAlert(
+          t("session.listenerBusyTitle"),
+          t("session.listenerBusyBody", { peer }),
+        );
+        return;
+      }
       appAlert(
         t("session.callStartFail"),
         e instanceof Error ? e.message : t("common.retry"),
@@ -530,6 +539,16 @@ export default function SessionScreen() {
             return_to: "home",
           },
         });
+        return;
+      }
+      // The listener is already on another call: this isn't a balance or a
+      // generic failure, so show a friendly "try again later" note and keep the
+      // seeker in the chat rather than routing them anywhere.
+      if (e instanceof ApiRequestError && e.code === "listener_on_call") {
+        appAlert(
+          t("session.listenerBusyTitle"),
+          t("session.listenerBusyBody", { peer }),
+        );
         return;
       }
       appAlert(

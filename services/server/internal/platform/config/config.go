@@ -39,6 +39,9 @@ type Config struct {
 	MatchWaveSizes      []int
 	MatchWaveWindowSec  int
 	MatchTemperature    float64
+	// MaxConcurrentChats caps how many active CHAT threads a listener can hold
+	// while staying matchable (they can be on only one call at a time).
+	MaxConcurrentChats int
 	ModerationWorkers   int
 	RateLimitPerMin     int
 	RateLimitAuthPerMin int
@@ -146,6 +149,7 @@ func Load() (*Config, error) {
 		MatchWaveSizes:      getIntCSV("MATCH_WAVE_SIZES", []int{5, 10, 20}),
 		MatchWaveWindowSec:  getInt("MATCH_WAVE_WINDOW_SEC", 3),
 		MatchTemperature:    getFloat("MATCH_TEMPERATURE", 0.15),
+		MaxConcurrentChats:  getInt("MAX_CONCURRENT_CHATS", 3),
 		ModerationWorkers:   getInt("MODERATION_WORKERS", 4),
 		RateLimitPerMin:     getInt("RATE_LIMIT_PER_MIN", 120),
 		RateLimitAuthPerMin: getInt("RATE_LIMIT_AUTH_PER_MIN", 20),

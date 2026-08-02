@@ -272,6 +272,21 @@ func (r *Repo) OnlineListenerIDs(ctx context.Context) ([]uuid.UUID, error) {
 	return out, rows.Err()
 }
 
+// ActiveChatCount returns how many active CHAT threads a listener currently
+// holds. It backs the derived pool-membership rule: a listener stays matchable
+// until they reach the concurrent-chat cap. Call sessions are excluded (a
+// listener is on at most one call, tracked separately by the listener_call lock).
+func (r *Repo) ActiveChatCount(ctx context.Context, listenerID uuid.UUID) (int, error) {
+	var n int
+	err := r.pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM sessions
+		  WHERE listener_id = $1 AND mode = 'chat' AND status = 'active'`, listenerID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("repo: active chat count: %w", err)
+	}
+	return n, nil
+}
+
 // SaveFeedback upserts a participant's post-session rating. sentiment is +1
 // (helped) or -1 (didn't). One row per (session, rater).
 func (r *Repo) SaveFeedback(ctx context.Context, sessionID, raterID, rateeID uuid.UUID, sentiment int, wouldReconnect bool, tags []string) error {
