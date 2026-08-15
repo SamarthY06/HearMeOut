@@ -53,7 +53,8 @@ func (r *Repo) SetCadence(ctx context.Context, accountID uuid.UUID, cadence stri
 
 // Withdraw moves the listener's spendable wallet balance into a pending payout:
 // it debits the wallet via a 'payout' ledger entry and records a
-// listener_payouts row that the RazorpayX worker fulfils (Phase B). Atomic.
+// listener_payouts row that an operator settles manually (see payout_admin.go:
+// PendingPayouts / MarkPayoutPaid / RefundPayout). Atomic.
 // kind="instant" (on-demand, enforces the min) or "weekly" (batch, any balance).
 func (r *Repo) Withdraw(ctx context.Context, accountID uuid.UUID, kind string) (int64, error) {
 	var upi *string
@@ -130,8 +131,7 @@ func (r *Repo) SetUPI(ctx context.Context, accountID uuid.UUID, upi string) erro
 		 VALUES ($1,'upi',$2,false,now())
 		 ON CONFLICT (account_id) DO UPDATE
 		   SET method='upi', upi_id=EXCLUDED.upi_id, bank_account=NULL, bank_ifsc=NULL,
-		       bank_name=NULL, verified=false,
-		       razorpay_contact_id=NULL, razorpay_fund_account_id=NULL, updated_at=now()`,
+		       bank_name=NULL, verified=false, updated_at=now()`,
 		accountID, upi)
 	return err
 }

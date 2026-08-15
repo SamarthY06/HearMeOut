@@ -1,0 +1,131 @@
+package wallet
+
+import (
+	"context"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// earnerWithAlias creates a listener with a profile alias, `amount` withdrawable
+// earnings, and a UPI, then withdraws — leaving exactly one pending payout.
+func earnerWithAlias(t *testing.T, r *Repo, pool *pgxpool.Pool, alias string, amount int64) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	seeker := acct(t, pool, "seeker")
+	listener := acct(t, pool, "listener")
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO profiles (account_id, alias) VALUES ($1,$2)`, listener, alias); err != nil {
+		t.Fatalf("profile: %v", err)
+	}
+	if _, err := r.Topup(ctx, seeker, amount, "pay_"+uuid.NewString()); err != nil {
+		t.Fatalf("topup: %v", err)
+	}
+	sess := "sess_" + uuid.NewString()
+	if err := r.Hold(ctx, seeker, amount, "session", sess); err != nil {
+		t.Fatalf("hold: %v", err)
+	}
+	if err := r.Settle(ctx, "session", sess, listener); err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	if err := r.SetUPI(ctx, listener, "listener@okbank"); err != nil {
+		t.Fatalf("setUPI: %v", err)
+	}
+	if _, err := r.Withdraw(ctx, listener, "instant"); err != nil {
+		t.Fatalf("withdraw: %v", err)
+	}
+	return listener
+}
+
+// TestPendingPayouts_Lists surfaces a queued cash-out with the operator-facing
+// details (unmasked UPI, alias, amount).
+func TestPendingPayouts_Lists(t *testing.T) {
+	pool := deps(t)
+	r := NewRepo(pool)
+	ctx := context.Background()
+
+	listener := earnerWithAlias(t, r, pool, "Meera", 20000)
+	rows, err := r.PendingPayouts(ctx, 50)
+	if err != nil {
+		t.Fatalf("pending: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("pending count = %d, want 1", len(rows))
+	}
+	p := rows[0]
+	if p.ListenerID != listener.String() || p.ListenerAlias != "Meera" ||
+		p.AmountPaise != 20000 || p.UPIID != "listener@okbank" {
+		t.Fatalf("payout row = %+v, want listener=%s alias=Meera amount=20000 upi=listener@okbank", p, listener)
+	}
+}
+
+// TestMarkPayoutPaid settles a pending payout and is idempotent (a second mark
+// returns ErrPayoutNotPending and does not move money).
+func TestMarkPayoutPaid(t *testing.T) {
+	pool := deps(t)
+	r := NewRepo(pool)
+	ctx := context.Background()
+
+	listener := earnerWithAlias(t, r, pool, "Ravi", 15000)
+	rows, _ := r.PendingPayouts(ctx, 10)
+	id := uuid.MustParse(rows[0].ID)
+
+	if err := r.MarkPayoutPaid(ctx, id, "UTR123456"); err != nil {
+		t.Fatalf("mark paid: %v", err)
+	}
+	// No pending left; wallet stays debited (money was sent out of band).
+	if left, _ := r.PendingPayouts(ctx, 10); len(left) != 0 {
+		t.Fatalf("pending after paid = %d, want 0", len(left))
+	}
+	if bal, _ := r.Balance(ctx, listener); bal != 0 {
+		t.Fatalf("balance after paid = %d, want 0", bal)
+	}
+	// Reference stored + status terminal.
+	var status, ref string
+	_ = pool.QueryRow(ctx, `SELECT status, COALESCE(razorpay_payout_id,'') FROM listener_payouts WHERE id=$1`, id).Scan(&status, &ref)
+	if status != "paid" || ref != "UTR123456" {
+		t.Fatalf("row = (%s,%s), want (paid,UTR123456)", status, ref)
+	}
+	// Idempotent: a second mark is rejected.
+	if err := r.MarkPayoutPaid(ctx, id, "again"); err != ErrPayoutNotPending {
+		t.Fatalf("second mark = %v, want ErrPayoutNotPending", err)
+	}
+}
+
+// TestRefundPayout returns the earnings to the wallet and is idempotent.
+func TestRefundPayout(t *testing.T) {
+	pool := deps(t)
+	r := NewRepo(pool)
+	ctx := context.Background()
+
+	listener := earnerWithAlias(t, r, pool, "Sana", 18000)
+	rows, _ := r.PendingPayouts(ctx, 10)
+	id := uuid.MustParse(rows[0].ID)
+
+	if err := r.RefundPayout(ctx, id, "wrong upi"); err != nil {
+		t.Fatalf("refund: %v", err)
+	}
+	if bal, _ := r.Balance(ctx, listener); bal != 18000 {
+		t.Fatalf("balance after refund = %d, want 18000", bal)
+	}
+	// The refunded earnings are withdrawable again.
+	if wd, _ := r.WithdrawableBalance(ctx, listener); wd != 18000 {
+		t.Fatalf("withdrawable after refund = %d, want 18000", wd)
+	}
+	if left, _ := r.PendingPayouts(ctx, 10); len(left) != 0 {
+		t.Fatalf("pending after refund = %d, want 0", len(left))
+	}
+	var status string
+	_ = pool.QueryRow(ctx, `SELECT status FROM listener_payouts WHERE id=$1`, id).Scan(&status)
+	if status != "failed" {
+		t.Fatalf("status after refund = %s, want failed", status)
+	}
+	// Idempotent: a second refund is rejected (no double credit).
+	if err := r.RefundPayout(ctx, id, "again"); err != ErrPayoutNotPending {
+		t.Fatalf("second refund = %v, want ErrPayoutNotPending", err)
+	}
+	if bal, _ := r.Balance(ctx, listener); bal != 18000 {
+		t.Fatalf("balance after second refund = %d, want 18000 (no double credit)", bal)
+	}
+}

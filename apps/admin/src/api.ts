@@ -191,6 +191,18 @@ export interface LogEntry {
 export interface AdminSettings {
   transcription_enabled: boolean;
 }
+
+// A listener cash-out awaiting a manual UPI transfer by the operator. upi_id is
+// unmasked (operator needs it to pay); amount_paise is in paise (÷100 for ₹).
+export interface PendingPayout {
+  id: string;
+  listener_id: string;
+  listener_alias: string;
+  amount_paise: number;
+  upi_id: string;
+  kind: string;
+  created_at: string;
+}
 export interface SystemInfo {
   started_at: string;
   uptime_sec: number;
@@ -241,6 +253,17 @@ export const api = {
   mfaEnable: (otp: string) =>
     req<{ enabled: boolean }>('/v1/admin/mfa/enable', { method: 'POST', body: JSON.stringify({ otp }) }),
   mfaDisable: () => req<{ enabled: boolean }>('/v1/admin/mfa/disable', { method: 'POST' }),
+  payouts: () => req<{ payouts: PendingPayout[] }>('/v1/admin/payouts'),
+  markPayoutPaid: (id: string, reference: string) =>
+    req<{ status: string }>(`/v1/admin/payouts/${id}/paid`, {
+      method: 'POST',
+      body: JSON.stringify({ reference }),
+    }),
+  refundPayout: (id: string, reason: string) =>
+    req<{ status: string }>(`/v1/admin/payouts/${id}/refund`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
   getSettings: () => req<AdminSettings>('/v1/admin/settings'),
   setTranscription: (enabled: boolean) =>
     req<AdminSettings>('/v1/admin/settings/transcription', {

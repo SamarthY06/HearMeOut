@@ -8,6 +8,7 @@ const NAV = [
   { to: '/flags', label: 'Safety flags', end: false },
   { to: '/reports', label: 'User reports', end: false },
   { to: '/verifications', label: 'Verifications', end: false },
+  { to: '/payouts', label: 'Payouts', end: false },
   { to: '/audit', label: 'Audit log', end: false },
   { to: '/settings', label: 'Settings', end: false },
 ];

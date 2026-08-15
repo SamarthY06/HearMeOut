@@ -221,23 +221,6 @@ func main() {
 		rzpClient = payments.NewClient(cfg.RazorpayKeyID, cfg.RazorpayKeySecret, cfg.RazorpayBaseURL)
 	}
 	paymentsHandler := payments.NewHandler(payments.NewRepo(pool.Pool), rzpClient, walletRepo, cfg.RazorpayWebhookSec, authMW)
-	// RazorpayX payouts (money-out). Inert unless a source account number is set,
-	// so a top-up-only deploy never attempts a transfer. When configured, the
-	// worker fulfils pending payouts and the /razorpayx webhook settles results
-	// (falling back to the shared webhook secret if a separate one isn't set).
-	if cfg.RazorpayXAccountNumber != "" && cfg.RazorpayKeyID != "" && cfg.RazorpayKeySecret != "" {
-		xClient := payments.NewXClient(cfg.RazorpayKeyID, cfg.RazorpayKeySecret, cfg.RazorpayXAccountNumber, cfg.RazorpayBaseURL)
-		walletRepo.SetPayoutGateway(xClient)
-		xWebhookSec := cfg.RazorpayXWebhookSec
-		if xWebhookSec == "" {
-			xWebhookSec = cfg.RazorpayWebhookSec
-		}
-		paymentsHandler.SetPayoutWebhook(walletRepo, xWebhookSec)
-		go runPayoutFulfillmentWorker(ctx, walletRepo, logger)
-		logger.Info("RazorpayX payouts enabled")
-	} else {
-		logger.Info("RazorpayX payouts inert (no source account configured)")
-	}
 	// Sticky presence: rebuild the Redis matching pool from the durable is_online
 	// flag so a Redis flush/restart doesn't drop every online listener out of
 	// matching. Best-effort; a transient failure just leaves the lazy cache cold.
@@ -501,6 +484,9 @@ func main() {
 	// listener verification. Reuses the same FCM/APNs pusher as incoming calls;
 	// best-effort, so a push failure never fails the admin decision.
 	adminHandler.SetNotifier(pusher)
+	// Manual listener cash-outs: the operator pays pending withdrawals by hand
+	// (UPI) and records paid/refunded from the admin console.
+	adminHandler.SetPayouts(walletRepo)
 	// Google operator sign-in: reuse the shared Google ID-token verifier (audience
 	// = GOOGLE_WEB_CLIENT_ID). Gated by the ADMIN_EMAILS allowlist; empty = closed.
 	if googleVerifier != nil && len(cfg.AdminEmails) > 0 {
@@ -568,9 +554,9 @@ func (n pushNotifier) NotifyAccount(ctx context.Context, accountID uuid.UUID, ti
 // runAdmissionWorker periodically promotes the waitlist to keep the active-seeker
 // pool at capacity until ctx is cancelled.
 // runWeeklyPayoutWorker batches payouts for listeners on the weekly cadence.
-// Ticks daily and runs the batch ~weekly (the batch itself only pays listeners
-// with a positive balance + UPI set). The actual bank transfer (RazorpayX) is
-// fulfilled from the pending payout records in Phase B.
+// Ticks daily and runs the batch ~weekly (the batch itself only queues listeners
+// with a positive balance + UPI set). The queued payouts are then paid out by an
+// operator manually from the admin console (see wallet.PendingPayouts).
 func runWeeklyPayoutWorker(ctx context.Context, repo *wallet.Repo, logger *slog.Logger) {
 	t := time.NewTicker(24 * time.Hour)
 	defer t.Stop()
@@ -591,29 +577,6 @@ func runWeeklyPayoutWorker(ctx context.Context, repo *wallet.Repo, logger *slog.
 			}
 			if n > 0 {
 				logger.Info("weekly payouts queued", "count", n)
-			}
-		}
-	}
-}
-
-// runPayoutFulfillmentWorker drives pending payouts through RazorpayX on a short
-// tick. Each pending withdrawal is claimed atomically, so this is safe to run
-// alongside the weekly batch. Only started when RazorpayX is configured.
-func runPayoutFulfillmentWorker(ctx context.Context, repo *wallet.Repo, logger *slog.Logger) {
-	t := time.NewTicker(30 * time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			n, err := repo.RunPayoutFulfillment(ctx, 20)
-			if err != nil {
-				logger.Warn("payout fulfilment tick failed", "err", err)
-				continue
-			}
-			if n > 0 {
-				logger.Info("payouts fulfilled", "count", n)
 			}
 		}
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/hearmeout/hearmeout/services/server/internal/auth/social"
 	"github.com/hearmeout/hearmeout/services/server/internal/push"
 	"github.com/hearmeout/hearmeout/services/server/internal/settings"
+	"github.com/hearmeout/hearmeout/services/server/internal/wallet"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -22,6 +23,14 @@ import (
 // verification-decision notifications (the admin action still succeeds).
 type Notifier interface {
 	NotifyAccount(ctx context.Context, accountID uuid.UUID, n push.Notification)
+}
+
+// PayoutStore lists and settles manual listener cash-outs (implemented by
+// *wallet.Repo). Optional on the Handler; nil disables the payout routes.
+type PayoutStore interface {
+	PendingPayouts(ctx context.Context, limit int) ([]wallet.PendingPayout, error)
+	MarkPayoutPaid(ctx context.Context, id uuid.UUID, reference string) error
+	RefundPayout(ctx context.Context, id uuid.UUID, reason string) error
 }
 
 type ctxKey int
@@ -57,6 +66,10 @@ type Handler struct {
 	// decision. Optional; nil disables decision notifications (best-effort either
 	// way — a push failure never fails the admin action).
 	notifier Notifier
+
+	// payouts lists + settles manual listener cash-outs. Optional; nil disables
+	// the /v1/admin/payouts routes.
+	payouts PayoutStore
 }
 
 // NewHandler builds the admin handler.
@@ -87,6 +100,9 @@ func (h *Handler) SetSettings(repo *settings.Repo) { h.settings = repo }
 // verification was approved or rejected. Optional; nil leaves decisions silent.
 func (h *Handler) SetNotifier(n Notifier) { h.notifier = n }
 
+// SetPayouts wires the manual listener cash-out store used by the payout routes.
+func (h *Handler) SetPayouts(s PayoutStore) { h.payouts = s }
+
 // RegisterRoutes mounts admin routes. Login is public (rate-limited); everything
 // else requires a valid admin token. All responses carry hardening headers.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
@@ -106,6 +122,9 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/admin/listeners/{id}/reject", h.mw(h.rejectListener))
 	mux.Handle("POST /v1/admin/accounts/{id}/suspend", h.mw(h.suspendAccount))
 	mux.Handle("POST /v1/admin/accounts/{id}/unsuspend", h.mw(h.unsuspendAccount))
+	mux.Handle("GET /v1/admin/payouts", h.mw(h.pendingPayouts))
+	mux.Handle("POST /v1/admin/payouts/{id}/paid", h.mw(h.markPayoutPaid))
+	mux.Handle("POST /v1/admin/payouts/{id}/refund", h.mw(h.refundPayout))
 	mux.Handle("GET /v1/admin/settings", h.mw(h.getSettings))
 	mux.Handle("PUT /v1/admin/settings/transcription", h.mw(h.setTranscription))
 	mux.Handle("GET /v1/admin/audit", h.mw(h.auditLog))
@@ -342,6 +361,83 @@ func (h *Handler) reports(w http.ResponseWriter, r *http.Request) {
 		reps = []Report{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"reports": reps})
+}
+
+// pendingPayouts lists listener cash-outs awaiting a manual UPI transfer.
+func (h *Handler) pendingPayouts(w http.ResponseWriter, r *http.Request) {
+	if h.payouts == nil {
+		writeErr(w, http.StatusServiceUnavailable, "unavailable", "payouts are not configured")
+		return
+	}
+	rows, err := h.payouts.PendingPayouts(r.Context(), 200)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not load payouts")
+		return
+	}
+	if rows == nil {
+		rows = []wallet.PendingPayout{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"payouts": rows})
+}
+
+// markPayoutPaid records that the operator sent the money for a pending payout.
+func (h *Handler) markPayoutPaid(w http.ResponseWriter, r *http.Request) {
+	if h.payouts == nil {
+		writeErr(w, http.StatusServiceUnavailable, "unavailable", "payouts are not configured")
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid payout id")
+		return
+	}
+	var body struct {
+		Reference string `json:"reference"` // optional UTR / txn id
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&body)
+	if err := h.payouts.MarkPayoutPaid(r.Context(), id, strings.TrimSpace(body.Reference)); err != nil {
+		if errors.Is(err, wallet.ErrPayoutNotPending) {
+			writeErr(w, http.StatusConflict, "not_pending", "this payout was already settled")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "internal", "could not update payout")
+		return
+	}
+	p := principal(r.Context())
+	h.repo.Audit(r.Context(), p.ID, "payout_paid", id.String(), clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"status": "paid"})
+}
+
+// refundPayout cancels a pending payout and returns the earnings to the wallet.
+func (h *Handler) refundPayout(w http.ResponseWriter, r *http.Request) {
+	if h.payouts == nil {
+		writeErr(w, http.StatusServiceUnavailable, "unavailable", "payouts are not configured")
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid payout id")
+		return
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&body)
+	reason := strings.TrimSpace(body.Reason)
+	if reason == "" {
+		reason = "refunded by operator"
+	}
+	if err := h.payouts.RefundPayout(r.Context(), id, reason); err != nil {
+		if errors.Is(err, wallet.ErrPayoutNotPending) {
+			writeErr(w, http.StatusConflict, "not_pending", "this payout was already settled")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "internal", "could not refund payout")
+		return
+	}
+	p := principal(r.Context())
+	h.repo.Audit(r.Context(), p.ID, "payout_refund", id.String(), clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"status": "refunded"})
 }
 
 func (h *Handler) resolveReport(w http.ResponseWriter, r *http.Request) {

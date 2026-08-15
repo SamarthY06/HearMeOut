@@ -241,3 +241,12 @@ input:focus { outline: none; border-color: var(--primary-light); box-shadow: 0 0
 .mfa-setup p { margin: 0; }
 .secret { display: inline-block; font-size: 18px; letter-spacing: 2px; background: #fff; border: 1px solid var(--border);
   padding: 10px 14px; border-radius: 8px; font-family: ui-monospace, monospace; word-break: break-all; }
+
+/* --- Payouts --- */
+.table-wrap { overflow-x: auto; margin-top: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.table-wrap .table th:first-child, .table-wrap .table th:last-child { border-radius: 0; }
+.table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.table .strong { font-weight: 700; }
+.table .actions-col { text-align: right; white-space: nowrap; }
+.table td.actions-col button { margin-left: 6px; }
+button.sm { padding: 5px 10px; font-size: 12px; }
