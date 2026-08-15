@@ -34,10 +34,20 @@ const (
 const uniqueViolation = "23505"
 
 // Repo is the wallet data layer.
-type Repo struct{ pool *pgxpool.Pool }
+type Repo struct {
+	pool *pgxpool.Pool
+	// payoutGW fulfils pending payouts via RazorpayX. nil (no source account
+	// configured) keeps money-out inert: withdrawals still queue but nothing is
+	// transferred, so a top-up-only deploy never moves money out.
+	payoutGW PayoutGateway
+}
 
 // NewRepo builds a wallet Repo.
 func NewRepo(pool *pgxpool.Pool) *Repo { return &Repo{pool: pool} }
+
+// SetPayoutGateway wires the RazorpayX payout gateway. Called once at startup
+// when a source account is configured; leaving it unset keeps payouts inert.
+func (r *Repo) SetPayoutGateway(g PayoutGateway) { r.payoutGW = g }
 
 // Balance returns an account's spendable balance in paise (0 if no wallet yet).
 func (r *Repo) Balance(ctx context.Context, accountID uuid.UUID) (int64, error) {

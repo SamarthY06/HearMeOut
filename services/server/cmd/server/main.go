@@ -221,6 +221,23 @@ func main() {
 		rzpClient = payments.NewClient(cfg.RazorpayKeyID, cfg.RazorpayKeySecret, cfg.RazorpayBaseURL)
 	}
 	paymentsHandler := payments.NewHandler(payments.NewRepo(pool.Pool), rzpClient, walletRepo, cfg.RazorpayWebhookSec, authMW)
+	// RazorpayX payouts (money-out). Inert unless a source account number is set,
+	// so a top-up-only deploy never attempts a transfer. When configured, the
+	// worker fulfils pending payouts and the /razorpayx webhook settles results
+	// (falling back to the shared webhook secret if a separate one isn't set).
+	if cfg.RazorpayXAccountNumber != "" && cfg.RazorpayKeyID != "" && cfg.RazorpayKeySecret != "" {
+		xClient := payments.NewXClient(cfg.RazorpayKeyID, cfg.RazorpayKeySecret, cfg.RazorpayXAccountNumber, cfg.RazorpayBaseURL)
+		walletRepo.SetPayoutGateway(xClient)
+		xWebhookSec := cfg.RazorpayXWebhookSec
+		if xWebhookSec == "" {
+			xWebhookSec = cfg.RazorpayWebhookSec
+		}
+		paymentsHandler.SetPayoutWebhook(walletRepo, xWebhookSec)
+		go runPayoutFulfillmentWorker(ctx, walletRepo, logger)
+		logger.Info("RazorpayX payouts enabled")
+	} else {
+		logger.Info("RazorpayX payouts inert (no source account configured)")
+	}
 	// Sticky presence: rebuild the Redis matching pool from the durable is_online
 	// flag so a Redis flush/restart doesn't drop every online listener out of
 	// matching. Best-effort; a transient failure just leaves the lazy cache cold.
@@ -574,6 +591,29 @@ func runWeeklyPayoutWorker(ctx context.Context, repo *wallet.Repo, logger *slog.
 			}
 			if n > 0 {
 				logger.Info("weekly payouts queued", "count", n)
+			}
+		}
+	}
+}
+
+// runPayoutFulfillmentWorker drives pending payouts through RazorpayX on a short
+// tick. Each pending withdrawal is claimed atomically, so this is safe to run
+// alongside the weekly batch. Only started when RazorpayX is configured.
+func runPayoutFulfillmentWorker(ctx context.Context, repo *wallet.Repo, logger *slog.Logger) {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			n, err := repo.RunPayoutFulfillment(ctx, 20)
+			if err != nil {
+				logger.Warn("payout fulfilment tick failed", "err", err)
+				continue
+			}
+			if n > 0 {
+				logger.Info("payouts fulfilled", "count", n)
 			}
 		}
 	}
