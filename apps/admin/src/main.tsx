@@ -14,6 +14,7 @@ import { Reports } from './pages/Reports';
 import { Audit } from './pages/Audit';
 import { Settings } from './pages/Settings';
 import { Payouts } from './pages/Payouts';
+import { Payments } from './pages/Payments';
 import './styles.css';
 
 const router = createBrowserRouter([
@@ -33,6 +34,7 @@ const router = createBrowserRouter([
       { path: 'flags', element: <Flags /> },
       { path: 'reports', element: <Reports /> },
       { path: 'verifications', element: <Verifications /> },
+      { path: 'payments', element: <Payments /> },
       { path: 'payouts', element: <Payouts /> },
       { path: 'audit', element: <Audit /> },
       { path: 'settings', element: <Settings /> },

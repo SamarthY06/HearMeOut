@@ -98,6 +98,49 @@ type Report struct {
 }
 
 // Reports returns the user-report queue (open-first when openOnly).
+// PaymentRow is a wallet top-up (money-in) for the admin Payments view. Alias is
+// the payer's pseudonym; the Razorpay ids let an operator cross-check the
+// gateway dashboard.
+type PaymentRow struct {
+	ID                string    `json:"id"`
+	AccountID         string    `json:"account_id"`
+	Alias             string    `json:"alias"`
+	AmountPaise       int64     `json:"amount_paise"`
+	Status            string    `json:"status"` // created | paid | failed
+	RazorpayOrderID   string    `json:"razorpay_order_id"`
+	RazorpayPaymentID string    `json:"razorpay_payment_id"`
+	CreatedAt         time.Time `json:"created_at"`
+}
+
+// RecentPayments lists the most recent wallet top-ups (paid first-class, but
+// created/failed are shown too so an operator can see attempts). Newest first.
+func (r *Repo) RecentPayments(ctx context.Context, limit int) ([]PaymentRow, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := r.pool.Query(ctx,
+		`SELECT pi.id, pi.account_id, COALESCE(pr.alias,''), pi.amount_paise, pi.status,
+		        COALESCE(pi.razorpay_order_id,''), COALESCE(pi.razorpay_payment_id,''), pi.created_at
+		   FROM payment_intents pi
+		   LEFT JOIN profiles pr ON pr.account_id = pi.account_id
+		  ORDER BY pi.created_at DESC
+		  LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("admin: payments: %w", err)
+	}
+	defer rows.Close()
+	var out []PaymentRow
+	for rows.Next() {
+		var p PaymentRow
+		if err := rows.Scan(&p.ID, &p.AccountID, &p.Alias, &p.AmountPaise, &p.Status,
+			&p.RazorpayOrderID, &p.RazorpayPaymentID, &p.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 func (r *Repo) Reports(ctx context.Context, openOnly bool, limit int) ([]Report, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100

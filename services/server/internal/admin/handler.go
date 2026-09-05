@@ -122,6 +122,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/admin/listeners/{id}/reject", h.mw(h.rejectListener))
 	mux.Handle("POST /v1/admin/accounts/{id}/suspend", h.mw(h.suspendAccount))
 	mux.Handle("POST /v1/admin/accounts/{id}/unsuspend", h.mw(h.unsuspendAccount))
+	mux.Handle("GET /v1/admin/payments", h.mw(h.payments))
 	mux.Handle("GET /v1/admin/payouts", h.mw(h.pendingPayouts))
 	mux.Handle("POST /v1/admin/payouts/{id}/paid", h.mw(h.markPayoutPaid))
 	mux.Handle("POST /v1/admin/payouts/{id}/refund", h.mw(h.refundPayout))
@@ -361,6 +362,19 @@ func (h *Handler) reports(w http.ResponseWriter, r *http.Request) {
 		reps = []Report{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"reports": reps})
+}
+
+// payments lists recent wallet top-ups (money-in) for operator visibility.
+func (h *Handler) payments(w http.ResponseWriter, r *http.Request) {
+	rows, err := h.repo.RecentPayments(r.Context(), 100)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not load payments")
+		return
+	}
+	if rows == nil {
+		rows = []PaymentRow{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"payments": rows})
 }
 
 // pendingPayouts lists listener cash-outs awaiting a manual UPI transfer.
