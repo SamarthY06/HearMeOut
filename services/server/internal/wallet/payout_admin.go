@@ -119,3 +119,118 @@ func (r *Repo) RefundPayout(ctx context.Context, id uuid.UUID, reason string) er
 	}
 	return tx.Commit(ctx)
 }
+
+// EarningOwed is a listener's unpaid, un-requested earnings for the admin
+// "earnings owed" view. UPIID is "" when they haven't set one (can't be paid
+// yet). WithdrawablePaise already nets settle_in earnings against prior payouts
+// and never exceeds the wallet balance, so it excludes anything already moved
+// into a pending payout.
+type EarningOwed struct {
+	ListenerID        string `json:"listener_id"`
+	Alias             string `json:"alias"`
+	UPIID             string `json:"upi_id"`
+	WithdrawablePaise int64  `json:"withdrawable_paise"`
+}
+
+// earningsOwedSQL lists listeners with positive withdrawable earnings. Shared by
+// the admin view and the bulk-queue action.
+const earningsOwedSQL = `
+	SELECT a.id, COALESCE(pr.alias,''), COALESCE(pm.upi_id,''),
+	       GREATEST(0, LEAST(
+	         COALESCE(w.balance_paise,0),
+	         COALESCE(earn.total,0) - COALESCE(pay.total,0)
+	       )) AS withdrawable
+	  FROM accounts a
+	  JOIN wallets w ON w.account_id = a.id
+	  LEFT JOIN profiles pr ON pr.account_id = a.id
+	  LEFT JOIN listener_payout_methods pm ON pm.account_id = a.id
+	  LEFT JOIN (SELECT account_id, SUM(amount_paise) total FROM wallet_ledger WHERE kind='settle_in' GROUP BY account_id) earn ON earn.account_id = a.id
+	  LEFT JOIN (SELECT account_id, -SUM(amount_paise) total FROM wallet_ledger WHERE kind='payout' GROUP BY account_id) pay ON pay.account_id = a.id
+	 WHERE COALESCE(earn.total,0) > 0
+	   AND GREATEST(0, LEAST(COALESCE(w.balance_paise,0), COALESCE(earn.total,0) - COALESCE(pay.total,0))) > 0
+	 ORDER BY withdrawable DESC`
+
+// EarningsOwed lists listeners with unpaid, un-requested earnings (newest-owed
+// first). Listeners without a UPI are included with UPIID="" so the operator can
+// see they are owed money but can't be paid until they add one.
+func (r *Repo) EarningsOwed(ctx context.Context, limit int) ([]EarningOwed, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 500
+	}
+	rows, err := r.pool.Query(ctx, earningsOwedSQL+` LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []EarningOwed
+	for rows.Next() {
+		var e EarningOwed
+		if err := rows.Scan(&e.ListenerID, &e.Alias, &e.UPIID, &e.WithdrawablePaise); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// PayEarnings records that the operator paid a listener their current
+// withdrawable earnings by hand (UPI/bank). Atomic: it debits the earnings via a
+// 'payout' ledger entry and records a listener_payouts row already marked paid.
+// reference is an optional UTR. Returns the amount paid. The wallet is locked for
+// the computation so a concurrent listener Withdraw can't cause a double-pay
+// (withdrawable already nets prior payouts, including pending ones).
+func (r *Repo) PayEarnings(ctx context.Context, listenerID uuid.UUID, reference string) (int64, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	var bal, earned, paidOut int64
+	if err := tx.QueryRow(ctx, `SELECT balance_paise FROM wallets WHERE account_id=$1 FOR UPDATE`, listenerID).Scan(&bal); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, ErrNothingToPayout
+		}
+		return 0, err
+	}
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(amount_paise),0) FROM wallet_ledger WHERE account_id=$1 AND kind='settle_in'`, listenerID).Scan(&earned); err != nil {
+		return 0, err
+	}
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(-SUM(amount_paise),0) FROM wallet_ledger WHERE account_id=$1 AND kind='payout'`, listenerID).Scan(&paidOut); err != nil {
+		return 0, err
+	}
+	net := earned - paidOut
+	if net < 0 {
+		net = 0
+	}
+	if net > bal {
+		net = bal
+	}
+	if net <= 0 {
+		return 0, ErrNothingToPayout
+	}
+
+	var upi *string
+	err = tx.QueryRow(ctx, `SELECT upi_id FROM listener_payout_methods WHERE account_id=$1`, listenerID).Scan(&upi)
+	if errors.Is(err, pgx.ErrNoRows) || upi == nil || *upi == "" {
+		return 0, ErrNoPayoutMethod
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	idem := "manual_payout:" + listenerID.String() + ":" + uuid.NewString()
+	if _, err := moveTx(ctx, tx, listenerID, kindPayout, -net, "payout", idem, idem); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO listener_payouts (listener_id, amount_paise, status, upi_id, kind, razorpay_payout_id, processed_at)
+		 VALUES ($1,$2,'paid',$3,'manual',NULLIF($4,''),now())`,
+		listenerID, net, *upi, reference); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return net, nil
+}

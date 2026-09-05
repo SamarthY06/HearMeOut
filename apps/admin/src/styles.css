@@ -251,3 +251,4 @@ input:focus { outline: none; border-color: var(--primary-light); box-shadow: 0 0
 .table td.actions-col button { margin-left: 6px; }
 button.sm { padding: 5px 10px; font-size: 12px; }
 .tag.ok { background: var(--green-soft); color: var(--primary-dark); border: 1px solid var(--primary-light); }
+.subhead { font-size: 15px; font-weight: 700; color: var(--primary-dark); margin: 18px 0 6px; }

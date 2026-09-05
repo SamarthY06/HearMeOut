@@ -204,6 +204,14 @@ export interface PaymentRow {
   created_at: string;
 }
 
+// A listener owed money they haven't requested yet (admin 'earnings owed' view).
+export interface EarningOwed {
+  listener_id: string;
+  alias: string;
+  upi_id: string;
+  withdrawable_paise: number;
+}
+
 // A listener cash-out awaiting a manual UPI transfer by the operator. upi_id is
 // unmasked (operator needs it to pay); amount_paise is in paise (÷100 for ₹).
 export interface PendingPayout {
@@ -267,6 +275,12 @@ export const api = {
   mfaDisable: () => req<{ enabled: boolean }>('/v1/admin/mfa/disable', { method: 'POST' }),
   payments: () => req<{ payments: PaymentRow[] }>('/v1/admin/payments'),
   payouts: () => req<{ payouts: PendingPayout[] }>('/v1/admin/payouts'),
+  earnings: () => req<{ earnings: EarningOwed[] }>('/v1/admin/earnings'),
+  payEarnings: (listenerId: string, reference: string) =>
+    req<{ paid_paise: number }>(`/v1/admin/earnings/${listenerId}/paid`, {
+      method: 'POST',
+      body: JSON.stringify({ reference }),
+    }),
   markPayoutPaid: (id: string, reference: string) =>
     req<{ status: string }>(`/v1/admin/payouts/${id}/paid`, {
       method: 'POST',

@@ -31,6 +31,8 @@ type PayoutStore interface {
 	PendingPayouts(ctx context.Context, limit int) ([]wallet.PendingPayout, error)
 	MarkPayoutPaid(ctx context.Context, id uuid.UUID, reference string) error
 	RefundPayout(ctx context.Context, id uuid.UUID, reason string) error
+	EarningsOwed(ctx context.Context, limit int) ([]wallet.EarningOwed, error)
+	PayEarnings(ctx context.Context, listenerID uuid.UUID, reference string) (int64, error)
 }
 
 type ctxKey int
@@ -123,6 +125,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/admin/accounts/{id}/suspend", h.mw(h.suspendAccount))
 	mux.Handle("POST /v1/admin/accounts/{id}/unsuspend", h.mw(h.unsuspendAccount))
 	mux.Handle("GET /v1/admin/payments", h.mw(h.payments))
+	mux.Handle("GET /v1/admin/earnings", h.mw(h.earningsOwed))
+	mux.Handle("POST /v1/admin/earnings/{id}/paid", h.mw(h.payEarnings))
 	mux.Handle("GET /v1/admin/payouts", h.mw(h.pendingPayouts))
 	mux.Handle("POST /v1/admin/payouts/{id}/paid", h.mw(h.markPayoutPaid))
 	mux.Handle("POST /v1/admin/payouts/{id}/refund", h.mw(h.refundPayout))
@@ -375,6 +379,57 @@ func (h *Handler) payments(w http.ResponseWriter, r *http.Request) {
 		rows = []PaymentRow{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"payments": rows})
+}
+
+// earningsOwed lists listeners with unpaid, un-requested earnings so an operator
+// can decide when to bulk-pay them.
+func (h *Handler) earningsOwed(w http.ResponseWriter, r *http.Request) {
+	if h.payouts == nil {
+		writeErr(w, http.StatusServiceUnavailable, "unavailable", "payouts are not configured")
+		return
+	}
+	rows, err := h.payouts.EarningsOwed(r.Context(), 500)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not load earnings")
+		return
+	}
+	if rows == nil {
+		rows = []wallet.EarningOwed{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"earnings": rows})
+}
+
+// payEarnings records that the operator paid a listener their current earnings by
+// hand (debits the earnings + records a paid payout in one step).
+func (h *Handler) payEarnings(w http.ResponseWriter, r *http.Request) {
+	if h.payouts == nil {
+		writeErr(w, http.StatusServiceUnavailable, "unavailable", "payouts are not configured")
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", "invalid listener id")
+		return
+	}
+	var body struct {
+		Reference string `json:"reference"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&body)
+	amt, err := h.payouts.PayEarnings(r.Context(), id, strings.TrimSpace(body.Reference))
+	if err != nil {
+		switch {
+		case errors.Is(err, wallet.ErrNothingToPayout):
+			writeErr(w, http.StatusConflict, "nothing_to_pay", "this listener has no unpaid earnings")
+		case errors.Is(err, wallet.ErrNoPayoutMethod):
+			writeErr(w, http.StatusBadRequest, "no_payout_method", "this listener has not set a UPI yet")
+		default:
+			writeErr(w, http.StatusInternalServerError, "internal", "could not record payment")
+		}
+		return
+	}
+	p := principal(r.Context())
+	h.repo.Audit(r.Context(), p.ID, "earnings_paid", id.String(), clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"paid_paise": amt})
 }
 
 // pendingPayouts lists listener cash-outs awaiting a manual UPI transfer.
