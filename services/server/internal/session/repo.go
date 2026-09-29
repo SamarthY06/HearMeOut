@@ -505,10 +505,18 @@ func (r *Repo) IncrementAccepted(ctx context.Context, listenerID uuid.UUID) erro
 }
 
 // AffinityListeners returns the set of listener ids a seeker would reconnect with
-// (from past outcomes) — used to boost relationship continuity in ranking.
+// (from past outcomes) — used to boost relationship continuity in ranking. It is
+// capped to the affinityLimit most recently reconnect-rated distinct listeners so
+// a long history can't bloat every seek; idx_outcomes_affinity_recent (0034)
+// serves the lookup.
 func (r *Repo) AffinityListeners(ctx context.Context, seekerID uuid.UUID) (map[uuid.UUID]bool, error) {
+	const affinityLimit = 50
 	rows, err := r.pool.Query(ctx,
-		`SELECT DISTINCT listener_id FROM outcomes WHERE seeker_id=$1 AND would_reconnect=true`, seekerID)
+		`SELECT listener_id FROM outcomes
+		 WHERE seeker_id=$1 AND would_reconnect=true
+		 GROUP BY listener_id
+		 ORDER BY max(created_at) DESC, listener_id
+		 LIMIT $2`, seekerID, affinityLimit)
 	if err != nil {
 		return nil, fmt.Errorf("repo: affinity: %w", err)
 	}

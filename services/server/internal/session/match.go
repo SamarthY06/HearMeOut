@@ -3,12 +3,15 @@
 package session
 
 import (
+	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
 	"math"
 	"math/rand"
+	"slices"
 	"sort"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
@@ -97,12 +100,17 @@ const (
 // Matcher manages the pool of available (online) listeners in Redis, indexed by
 // their languages/topics/gender so seekers can be ranked by preference.
 type Matcher struct {
-	rdb redis.UniversalClient
+	rdb   redis.UniversalClient
+	cache *prefsCache
+
+	// onLoad, when set, observes the size of every prefs HMGET batch. Test-only
+	// hook for asserting how many candidates a seek actually loads.
+	onLoad func(n int)
 }
 
 // NewMatcher builds a Matcher.
 func NewMatcher(rdb redis.UniversalClient) *Matcher {
-	return &Matcher{rdb: rdb}
+	return &Matcher{rdb: rdb, cache: newPrefsCache(prefsCacheCap)}
 }
 
 // SetAvailable adds a listener to the pool with their match attributes. A zero
@@ -193,7 +201,9 @@ func (m *Matcher) presentIDs(ctx context.Context) ([]string, error) {
 	return m.rdb.ZRange(ctx, availableSetKey, 0, -1).Result()
 }
 
-// Candidates loads online listeners (with prefs), excluding one account.
+// Candidates loads every online listener (with prefs), excluding one account.
+// This is the exact, unbounded load; the seek hot path should prefer
+// CandidatesFor, which bounds the load on a large pool.
 func (m *Matcher) Candidates(ctx context.Context, exclude uuid.UUID, _ int64) ([]Candidate, error) {
 	all, err := m.presentIDs(ctx)
 	if err != nil {
@@ -206,8 +216,18 @@ func (m *Matcher) Candidates(ctx context.Context, exclude uuid.UUID, _ int64) ([
 			ids = append(ids, id)
 		}
 	}
+	return m.loadCandidates(ctx, ids)
+}
+
+// loadCandidates HMGETs the prefs for a batch of listener ids and parses them
+// through the prefs cache. An id with no prefs row keeps zero Prefs and an
+// unparseable id is skipped, matching the historical Candidates behaviour.
+func (m *Matcher) loadCandidates(ctx context.Context, ids []string) ([]Candidate, error) {
 	if len(ids) == 0 {
 		return nil, nil
+	}
+	if m.onLoad != nil {
+		m.onLoad(len(ids))
 	}
 	raws, err := m.rdb.HMGet(ctx, prefsHashKey, ids...).Result()
 	if err != nil {
@@ -221,11 +241,266 @@ func (m *Matcher) Candidates(ctx context.Context, exclude uuid.UUID, _ int64) ([
 		}
 		var p Prefs
 		if s, ok := raws[i].(string); ok {
-			_ = json.Unmarshal([]byte(s), &p)
+			p, _ = m.parsePrefs(s)
 		}
 		out = append(out, Candidate{ID: uid, Prefs: p})
 	}
 	return out, nil
+}
+
+// Bounded candidate loading. A small pool is loaded whole (exactly the old
+// behaviour, so small-pool matching is unchanged). A large pool is loaded as a
+// uniform random superset sized to cover many waves, so seek cost stays flat as
+// the online pool grows instead of scaling linearly with it.
+const (
+	// candidateFullLoadMax is the floor on the sample size: a pool at or below it
+	// is always loaded and scored in full, as before.
+	candidateFullLoadMax = 200
+	// candidateSampleWaves sizes the random superset as this many of the largest
+	// wave (20 x 20 = 400 with the default 5/10/20 fan-out), about a minute of
+	// continuous ringing at the 3s wave window before the order runs dry.
+	candidateSampleWaves = 20
+	// candidateMinEligibleWaves is the floor of hard-filter survivors a sample
+	// must yield (5 x 20 = 100 by default). A narrow filter (gender, language,
+	// blocks) that leaves fewer than this in the sample triggers a top-up scan of
+	// the rest of the pool, so a filter can never hide an eligible listener that a
+	// full load would have found.
+	candidateMinEligibleWaves = 5
+	// prefsCacheCap bounds the parsed-prefs cache (entries).
+	prefsCacheCap = 4096
+)
+
+// candidateSampleSize is the random-superset size for a given largest wave:
+// max(candidateFullLoadMax, candidateSampleWaves x maxWave).
+func candidateSampleSize(maxWave int) int {
+	return max(candidateFullLoadMax, candidateSampleWaves*maxWave)
+}
+
+// MaxWaveSize is the largest fan-out in a wave-size schedule (the default
+// schedule when sizes is empty), which is what CandidatesFor sizes its sample by.
+func MaxWaveSize(sizes []int) int {
+	if len(sizes) == 0 {
+		sizes = defaultWaveSizes
+	}
+	mx := 1
+	for _, n := range sizes {
+		mx = max(mx, n)
+	}
+	return mx
+}
+
+// CandidatesFor is the bounded seek-path load. It returns online listeners
+// (excluding req.Exclude) for the caller to hard-filter and rank as before:
+//   - a pool of at most candidateSampleSize(maxWave) members is loaded whole,
+//     identical to Candidates;
+//   - a larger pool is loaded as a uniform random sample of that size
+//     (ZRANDMEMBER), plus every online listener in include and req.Affinity,
+//     which are always loaded whether or not the sample drew them;
+//   - if fewer than candidateMinEligibleWaves x maxWave loaded listeners pass
+//     the hard filters, it tops up by scanning the rest of the pool until that
+//     floor is met or the pool is exhausted. So whenever it yields no eligible
+//     listener the entire pool was loaded, and the caller's filtered_empty vs
+//     no_listeners distinction is exactly what a full load would give.
+//
+// It does not filter; maxWave <= 0 uses the default wave schedule.
+func (m *Matcher) CandidatesFor(ctx context.Context, req MatchRequest, include []uuid.UUID, maxWave int, now int64) ([]Candidate, error) {
+	if maxWave <= 0 {
+		maxWave = MaxWaveSize(nil)
+	}
+	sampleN := candidateSampleSize(maxWave)
+	total, err := m.rdb.ZCard(ctx, availableSetKey).Result()
+	if err != nil {
+		return nil, err
+	}
+	if total <= int64(sampleN) {
+		return m.Candidates(ctx, req.Exclude, now)
+	}
+
+	excludeStr := req.Exclude.String()
+	seen := make(map[string]bool, sampleN+len(include)+len(req.Affinity))
+	ids := make([]string, 0, sampleN+len(include)+len(req.Affinity))
+	add := func(id string) {
+		if id == excludeStr || seen[id] {
+			return
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+
+	// Forced members first: explicitly preferred and affinity listeners are always
+	// considered, provided they are online right now.
+	forced := make([]string, 0, len(include)+len(req.Affinity))
+	for _, id := range include {
+		forced = append(forced, id.String())
+	}
+	for id, ok := range req.Affinity {
+		if ok {
+			forced = append(forced, id.String())
+		}
+	}
+	if len(forced) > 0 {
+		online, err := m.onlineAmong(ctx, forced)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range online {
+			add(id)
+		}
+	}
+
+	sample, err := m.rdb.ZRandMember(ctx, availableSetKey, sampleN).Result()
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range sample {
+		add(id)
+	}
+	out, err := m.loadCandidates(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+
+	need := candidateMinEligibleWaves * maxWave
+	eligible := 0
+	for _, c := range out {
+		if passesHardFilters(req, c) {
+			eligible++
+		}
+	}
+	// Top-up: the sample was too thin after hard filters. Walk the rest of the
+	// pool in sample-sized chunks until the floor is met or the pool runs out.
+	var cursor uint64
+	for eligible < need {
+		keys, next, err := m.rdb.ZScan(ctx, availableSetKey, cursor, "", int64(sampleN)).Result()
+		if err != nil {
+			return nil, err
+		}
+		batch := make([]string, 0, len(keys)/2)
+		for i := 0; i < len(keys); i += 2 { // ZSCAN yields member, score pairs
+			id := keys[i]
+			if id == excludeStr || seen[id] {
+				continue
+			}
+			seen[id] = true
+			batch = append(batch, id)
+		}
+		more, err := m.loadCandidates(ctx, batch)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range more {
+			if passesHardFilters(req, c) {
+				eligible++
+			}
+		}
+		out = append(out, more...)
+		cursor = next
+		if cursor == 0 {
+			break
+		}
+	}
+	return out, nil
+}
+
+// onlineAmong returns the subset of ids currently in the pool, in input order.
+func (m *Matcher) onlineAmong(ctx context.Context, ids []string) ([]string, error) {
+	pipe := m.rdb.Pipeline()
+	cmds := make([]*redis.FloatCmd, len(ids))
+	for i, id := range ids {
+		cmds[i] = pipe.ZScore(ctx, availableSetKey, id)
+	}
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		return nil, err
+	}
+	out := make([]string, 0, len(ids))
+	for i, c := range cmds {
+		if c.Err() == nil {
+			out = append(out, ids[i])
+		}
+	}
+	return out, nil
+}
+
+// parsePrefs decodes a raw prefs JSON string through the bounded cache. ok is
+// false when the JSON is malformed; p then holds whatever decoded (as a plain
+// json.Unmarshal would leave it) and nothing is cached.
+func (m *Matcher) parsePrefs(raw string) (Prefs, bool) {
+	if m.cache != nil {
+		if p, hit := m.cache.get(raw); hit {
+			return p, true
+		}
+	}
+	var p Prefs
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		return p, false
+	}
+	if m.cache != nil {
+		m.cache.put(raw, p)
+	}
+	return p, true
+}
+
+// clonePrefs copies the slice fields so no caller can mutate a cached value.
+func clonePrefs(p Prefs) Prefs {
+	p.Langs = slices.Clone(p.Langs)
+	p.Topics = slices.Clone(p.Topics)
+	return p
+}
+
+// prefsCache is a goroutine-safe LRU of raw prefs JSON -> parsed Prefs, so
+// repeated seeks over the same pool skip re-unmarshalling identical strings. The
+// raw string is the whole key, so any prefs change (a new AvailAt stamp, a new
+// rating) is simply a different entry and a stale value is never served.
+type prefsCache struct {
+	mu  sync.Mutex
+	cap int
+	ll  *list.List // front = most recently used
+	m   map[string]*list.Element
+}
+
+type prefsEntry struct {
+	raw string
+	p   Prefs
+}
+
+func newPrefsCache(capacity int) *prefsCache {
+	return &prefsCache{cap: capacity, ll: list.New(), m: make(map[string]*list.Element, capacity)}
+}
+
+// get returns a private copy of the cached Prefs for raw.
+func (c *prefsCache) get(raw string) (Prefs, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, ok := c.m[raw]
+	if !ok {
+		return Prefs{}, false
+	}
+	c.ll.MoveToFront(el)
+	return clonePrefs(el.Value.(*prefsEntry).p), true
+}
+
+// put stores a private copy of p for raw, evicting the least recently used
+// entry when full.
+func (c *prefsCache) put(raw string, p Prefs) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.m[raw]; ok {
+		c.ll.MoveToFront(el)
+		return
+	}
+	c.m[raw] = c.ll.PushFront(&prefsEntry{raw: raw, p: clonePrefs(p)})
+	for c.ll.Len() > c.cap {
+		old := c.ll.Back()
+		c.ll.Remove(old)
+		delete(c.m, old.Value.(*prefsEntry).raw)
+	}
+}
+
+// size reports the number of cached entries.
+func (c *prefsCache) size() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ll.Len()
 }
 
 // Get returns one listener's denormalised prefs (found=false when they aren't in
@@ -238,8 +513,8 @@ func (m *Matcher) Get(ctx context.Context, listenerID uuid.UUID) (Prefs, bool, e
 	if err != nil {
 		return Prefs{}, false, err
 	}
-	var p Prefs
-	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+	p, ok := m.parsePrefs(raw)
+	if !ok {
 		return Prefs{}, false, nil
 	}
 	return p, true, nil
