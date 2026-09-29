@@ -51,8 +51,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // 25 ships multi-chat matching (a listener holds several chats at once but is
     // matched to only one live call at a time; a second caller is politely
     // rejected with listener_on_call so they can schedule over chat).
+    // 26 opens the session when a seeker's cancel loses to a listener's accept
+    // (server now returns already_matched instead of refunding a live call).
     // versionName stays 1.0.0.
-    versionCode: 25,
+    versionCode: 26,
     // On EAS builds this resolves to the GOOGLE_SERVICES_JSON file secret (kept out
     // of git); locally it falls back to the on-disk file for dev.
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
@@ -89,7 +91,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // 13 ships multi-chat matching, one live call at a time (matches versionCode 25).
     // CFBundleShortVersionString (version '1.0.0') is what users see; buildNumber
     // is the internal, invisible counter.
-    buildNumber: '13',
+    // 14 opens the session when a cancel loses to an accept (matches versionCode 26).
+    buildNumber: '14',
     supportsTablet: false,
     infoPlist: {
       // Uses only standard/exempt encryption (HTTPS); auto-answers App Store
