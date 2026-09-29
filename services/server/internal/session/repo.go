@@ -509,6 +509,21 @@ func (r *Repo) IncrementOffered(ctx context.Context, listenerID uuid.UUID) error
 	return err
 }
 
+// IncrementOfferedMany bumps offered_count for a whole offer wave in one
+// statement (replaces one UPDATE per listener on the seek hot path).
+func (r *Repo) IncrementOfferedMany(ctx context.Context, listenerIDs []uuid.UUID) error {
+	if len(listenerIDs) == 0 {
+		return nil
+	}
+	ids := make([]string, len(listenerIDs))
+	for i, id := range listenerIDs {
+		ids[i] = id.String()
+	}
+	_, err := r.pool.Exec(ctx,
+		`UPDATE listeners SET offered_count = offered_count + 1, updated_at = now() WHERE account_id = ANY($1::uuid[])`, ids)
+	return err
+}
+
 func (r *Repo) IncrementAccepted(ctx context.Context, listenerID uuid.UUID) error {
 	_, err := r.pool.Exec(ctx,
 		`UPDATE listeners SET accepted_count = accepted_count + 1, updated_at = now() WHERE account_id = $1`, listenerID)

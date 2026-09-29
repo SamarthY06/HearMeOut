@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -540,13 +541,6 @@ func (s *Service) preferredOrder(ctx context.Context, seekerID, preferred uuid.U
 // ErrFilteredEmpty when online listeners exist but a concrete gender preference
 // removed them all (the client can then relax it), or ErrNoListeners otherwise.
 func (s *Service) autoMatchOrder(ctx context.Context, seekerID uuid.UUID, langs, topics []string, genderPref string) ([]string, error) {
-	cands, err := s.matcher.Candidates(ctx, seekerID, s.now().Unix())
-	if err != nil {
-		return nil, err
-	}
-	if len(cands) == 0 {
-		return nil, ErrNoListeners // nobody online
-	}
 	// Relationship continuity: boost listeners this seeker would reconnect with.
 	affinity, _ := s.repo.AffinityListeners(ctx, seekerID)
 	// Safety: never match a listener the seeker has blocked (or vice versa).
@@ -555,6 +549,19 @@ func (s *Service) autoMatchOrder(ctx context.Context, seekerID uuid.UUID, langs,
 		blocked, _ = s.blocks.Blocked(ctx, seekerID)
 	}
 	mreq := MatchRequest{Langs: langs, Topics: topics, GenderPref: genderPref, Exclude: seekerID, Affinity: affinity, Blocked: blocked}
+
+	// Bounded, filter-aware candidate loading: small pools load whole (identical
+	// to a full scan); large pools load a random sample plus every online
+	// affinity listener, topped up until enough pass the hard filters. When few or
+	// none pass, the whole pool is loaded, so the filtered_empty check below still
+	// sees every online listener.
+	cands, err := s.matcher.CandidatesFor(ctx, mreq, nil, MaxWaveSize(s.waveSizes), s.now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	if len(cands) == 0 {
+		return nil, ErrNoListeners // nobody online
+	}
 
 	eligible := make([]Candidate, 0, len(cands))
 	ids := make([]uuid.UUID, 0, len(cands))
@@ -634,12 +641,28 @@ func (s *Service) dispatchWave(ctx context.Context, req *matchReq) error {
 			return err
 		}
 		s.reqs.markActive(ctx, req.ID)
+		ids := make([]uuid.UUID, 0, len(reserved))
 		for _, idStr := range reserved {
 			if lid, e := uuid.Parse(idStr); e == nil {
-				_ = s.repo.IncrementOffered(ctx, lid) // reliability: acceptance-rate denominator
-				s.publishOffer(ctx, req, lid)
+				ids = append(ids, lid)
 			}
 		}
+		// Reliability: the acceptance-rate denominator, one statement per wave.
+		_ = s.repo.IncrementOfferedMany(ctx, ids)
+		// Publish the wave's offers concurrently (bounded by the wave size). A seek
+		// then costs one publish round-trip instead of one per listener, so a slow
+		// Centrifugo can't stretch a single seek to wave size x its timeout while it
+		// holds pool connections. Still waits, so every offer is out before the
+		// request returns; publishOffer only reads req, so this is race-free.
+		var wg sync.WaitGroup
+		for _, lid := range ids {
+			wg.Add(1)
+			go func(lid uuid.UUID) {
+				defer wg.Done()
+				s.publishOffer(ctx, req, lid)
+			}(lid)
+		}
+		wg.Wait()
 		return nil
 	}
 
@@ -961,11 +984,19 @@ func (s *Service) Sweep(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	// One MGET round-trip per batch instead of a GET per active request, so a
+	// sweep stays well inside its 3s tick at thousands of in-flight searches. A
+	// transport error skips this tick (retried next) rather than unmarking every
+	// request it failed to read.
+	reqs, err := s.reqs.getMany(ctx, ids)
+	if err != nil {
+		return
+	}
 	now := s.now().Unix()
-	for _, id := range ids {
-		req, err := s.reqs.get(ctx, id)
-		if err != nil {
-			s.reqs.unmarkActive(ctx, id)
+	for i, id := range ids {
+		req := reqs[i]
+		if req == nil {
+			s.reqs.unmarkActive(ctx, id) // expired or undecodable
 			continue
 		}
 		if req.Status != "offered" && req.Status != "searching" {

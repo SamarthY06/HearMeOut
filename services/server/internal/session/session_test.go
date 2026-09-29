@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -410,12 +411,17 @@ func TestConnections_BothRoles(t *testing.T) {
 	}
 }
 
+// capturePub records publishes. Guarded by a mutex because a wave's offers are
+// published concurrently.
 type capturePub struct {
+	mu       sync.Mutex
 	channels []string
 	datas    [][]byte
 }
 
 func (c *capturePub) Publish(_ context.Context, channel string, data json.RawMessage) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.channels = append(c.channels, channel)
 	c.datas = append(c.datas, data)
 	return nil

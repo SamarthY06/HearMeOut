@@ -104,6 +104,37 @@ func (s *reqStore) save(ctx context.Context, r *matchReq) error {
 	return s.rdb.Set(ctx, reqKeyPrefix+r.ID, raw, reqKeyTTL).Err()
 }
 
+// getMany reads many requests with batched MGETs, aligned with ids: a missing or
+// undecodable record maps to nil. A transport error aborts the whole read so the
+// caller can retry, instead of mistaking a Redis blip for "request gone".
+func (s *reqStore) getMany(ctx context.Context, ids []string) ([]*matchReq, error) {
+	out := make([]*matchReq, len(ids))
+	const batch = 500
+	for start := 0; start < len(ids); start += batch {
+		end := min(start+batch, len(ids))
+		keys := make([]string, 0, end-start)
+		for _, id := range ids[start:end] {
+			keys = append(keys, reqKeyPrefix+id)
+		}
+		vals, err := s.rdb.MGet(ctx, keys...).Result()
+		if err != nil {
+			return nil, fmt.Errorf("reqstore: mget: %w", err)
+		}
+		for i, v := range vals {
+			raw, ok := v.(string)
+			if !ok {
+				continue // missing key
+			}
+			var r matchReq
+			if err := json.Unmarshal([]byte(raw), &r); err != nil {
+				continue
+			}
+			out[start+i] = &r
+		}
+	}
+	return out, nil
+}
+
 func (s *reqStore) get(ctx context.Context, id string) (*matchReq, error) {
 	raw, err := s.rdb.Get(ctx, reqKeyPrefix+id).Bytes()
 	if errors.Is(err, redis.Nil) {

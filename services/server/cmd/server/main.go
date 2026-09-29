@@ -250,6 +250,10 @@ func main() {
 		rzpClient = payments.NewClient(cfg.RazorpayKeyID, cfg.RazorpayKeySecret, cfg.RazorpayBaseURL)
 	}
 	paymentsHandler := payments.NewHandler(payments.NewRepo(pool.Pool), rzpClient, walletRepo, cfg.RazorpayWebhookSec, authMW)
+	// Backstop for a Razorpay webhook that marked an intent paid but failed before
+	// the wallet credit landed (and Razorpay's retries ran out): re-drives the
+	// idempotent credit for any paid intent that still has none.
+	background("payments-reconciler", func(ctx context.Context) { paymentsHandler.RunReconciler(ctx, time.Minute) })
 	// Sticky presence: rebuild the Redis matching pool from the durable is_online
 	// flag so a Redis flush/restart doesn't drop every online listener out of
 	// matching. Best-effort; a transient failure just leaves the lazy cache cold.
