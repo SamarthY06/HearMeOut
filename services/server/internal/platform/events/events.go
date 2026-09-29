@@ -25,8 +25,23 @@ func New(baseURL, apiKey string) *Client {
 	return &Client{
 		baseURL: baseURL,
 		apiKey:  apiKey,
-		http:    &http.Client{Timeout: 5 * time.Second},
+		http:    &http.Client{Timeout: 5 * time.Second, Transport: newTransport()},
 	}
+}
+
+// newTransport returns a pooled transport tuned for a high rate of small
+// requests to ONE host (Centrifugo). The default transport keeps only 2 idle
+// conns per host, so bursts of publishes open and tear down TCP conns and leak
+// FDs into TIME_WAIT. MaxConnsPerHost bounds total conns; extra requests wait for
+// a free conn within the client's 5s timeout.
+func newTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConns = 100
+	t.MaxIdleConnsPerHost = 100
+	t.MaxConnsPerHost = 32
+	t.IdleConnTimeout = 90 * time.Second
+	t.TLSHandshakeTimeout = 10 * time.Second
+	return t
 }
 
 // Publication is a single message read from channel history.

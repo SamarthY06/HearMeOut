@@ -47,6 +47,69 @@ type Options struct {
 	MetricsToken string
 	// Register mounts application routes on the mux (optional).
 	Register func(mux *http.ServeMux)
+
+	// ReadTimeout / WriteTimeout / IdleTimeout override the server-wide defaults
+	// below (zero = default). See New for why the defaults are safe.
+	ReadTimeout  time.Duration
+	WriteTimeout time.Duration
+	IdleTimeout  time.Duration
+	// UploadPaths are request paths (exact match) that carry large bodies from
+	// phones on slow links, e.g. the listener liveness video. Their read and write
+	// deadlines are pushed out to UploadTimeout (default 5m) per request.
+	UploadPaths   []string
+	UploadTimeout time.Duration
+}
+
+// Server-wide timeout defaults. Every JSON route caps its body at <= 1 MiB and
+// the slowest synchronous handler work is an outbound call bounded by its own
+// client timeout (moderation scan ANALYSIS_TIMEOUT_SEC 30s, Razorpay 15s, FCM
+// 10s), so 120s for reading the request and for handling + writing the response
+// leaves wide headroom while still reaping stalled or slowloris connections.
+// There are no long-poll or streaming routes (realtime goes through Centrifugo)
+// and verification media is served to operators via presigned object-store URLs,
+// not proxied. The only large request bodies are the verification uploads
+// (selfie <= 6 MiB, liveness video <= 12 MiB): 12 MiB in 120s needs ~0.8 Mbit/s,
+// which a weak mobile uplink may not sustain, so those paths get UploadTimeout.
+const (
+	defaultReadTimeout   = 120 * time.Second
+	defaultWriteTimeout  = 120 * time.Second
+	defaultIdleTimeout   = 120 * time.Second
+	defaultUploadTimeout = 5 * time.Minute // 12 MiB at ~330 kbit/s
+)
+
+func orDefault(d, def time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return def
+}
+
+// uploadDeadlineMiddleware extends the connection read and write deadlines for
+// upload paths. It must wrap the raw ResponseWriter (outermost) so
+// http.ResponseController reaches the underlying connection.
+func uploadDeadlineMiddleware(paths []string, timeout time.Duration, logger *slog.Logger) middleware {
+	set := make(map[string]struct{}, len(paths))
+	for _, p := range paths {
+		set[p] = struct{}{}
+	}
+	return func(next http.Handler) http.Handler {
+		if len(set) == 0 {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := set[r.URL.Path]; ok {
+				rc := http.NewResponseController(w)
+				deadline := time.Now().Add(timeout)
+				if err := rc.SetReadDeadline(deadline); err != nil && logger != nil {
+					logger.Warn("upload read deadline not extended", "path", r.URL.Path, "err", err)
+				}
+				if err := rc.SetWriteDeadline(deadline); err != nil && logger != nil {
+					logger.Warn("upload write deadline not extended", "path", r.URL.Path, "err", err)
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // Server wraps an http.Server with our router and lifecycle helpers.
@@ -76,6 +139,9 @@ func New(opts Options) *Server {
 		// Rate limit outermost (after recover) so abusive traffic is shed early.
 		mws = append([]middleware{recoverMiddleware(opts.Logger), opts.RateLimiter.Middleware()}, mws[1:]...)
 	}
+	// Upload deadline extension sits outermost so it sees the raw ResponseWriter.
+	mws = append([]middleware{uploadDeadlineMiddleware(opts.UploadPaths,
+		orDefault(opts.UploadTimeout, defaultUploadTimeout), opts.Logger)}, mws...)
 	handler := chain(mux, mws...)
 
 	return &Server{
@@ -83,6 +149,9 @@ func New(opts Options) *Server {
 			Addr:              opts.Addr,
 			Handler:           handler,
 			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       orDefault(opts.ReadTimeout, defaultReadTimeout),
+			WriteTimeout:      orDefault(opts.WriteTimeout, defaultWriteTimeout),
+			IdleTimeout:       orDefault(opts.IdleTimeout, defaultIdleTimeout),
 		},
 		logger:   opts.Logger,
 		shutdown: opts.ShutdownTimeout,
@@ -183,3 +252,7 @@ func (w *statusWriter) WriteHeader(code int) {
 	w.status = code
 	w.ResponseWriter.WriteHeader(code)
 }
+
+// Unwrap lets http.ResponseController reach the underlying writer (deadlines,
+// flush) through this wrapper.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

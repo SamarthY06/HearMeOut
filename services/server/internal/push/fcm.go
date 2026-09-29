@@ -32,7 +32,7 @@ func NewFCMSender(ctx context.Context, credentialsJSON []byte, projectID string)
 		return nil, fmt.Errorf("fcm: credentials: %w", err)
 	}
 	client := &http.Client{
-		Transport: &oauth2.Transport{Source: creds.TokenSource, Base: http.DefaultTransport},
+		Transport: &oauth2.Transport{Source: creds.TokenSource, Base: newFCMTransport()},
 		Timeout:   10 * time.Second,
 	}
 	return &FCMSender{
@@ -40,6 +40,21 @@ func NewFCMSender(ctx context.Context, credentialsJSON []byte, projectID string)
 		endpoint:  fmt.Sprintf("https://fcm.googleapis.com/v1/projects/%s/messages:send", projectID),
 		projectID: projectID,
 	}, nil
+}
+
+// newFCMTransport returns a pooled transport for fcm.googleapis.com. The default
+// transport keeps only 2 idle conns per host, so a push burst re-dials TCP + TLS
+// per request and churns FDs. MaxConnsPerHost bounds total conns (FCM speaks
+// HTTP/2, so most traffic multiplexes onto a few); the client's 10s timeout
+// still bounds each request, including time spent waiting for a conn.
+func newFCMTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConns = 100
+	t.MaxIdleConnsPerHost = 100
+	t.MaxConnsPerHost = 32
+	t.IdleConnTimeout = 90 * time.Second
+	t.TLSHandshakeTimeout = 10 * time.Second
+	return t
 }
 
 // Send delivers the call push to an Android device. Non-Android or token-less

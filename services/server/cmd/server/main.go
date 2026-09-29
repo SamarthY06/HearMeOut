@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
+	"sync"
 	"syscall"
 	"time"
 
@@ -44,6 +47,7 @@ import (
 	"github.com/hearmeout/hearmeout/services/server/internal/verification"
 	"github.com/hearmeout/hearmeout/services/server/internal/waitlist"
 	"github.com/hearmeout/hearmeout/services/server/internal/wallet"
+	"github.com/redis/go-redis/v9"
 )
 
 func main() {
@@ -64,7 +68,24 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := db.New(ctx, cfg.DatabaseURL)
+	// Background loops (sweeper, workers, moderation pools) run on bgCtx, which
+	// is cancelled only AFTER srv.Start returns, i.e. after the HTTP server has
+	// drained in-flight requests on SIGINT/SIGTERM. Requests finishing during
+	// the drain can still rely on the sweeper and queue consumers; bgWG then
+	// lets the loops exit before the deferred pool/redis Close.
+	bgCtx, cancelBg := context.WithCancel(context.Background())
+	defer cancelBg()
+	var bgWG sync.WaitGroup
+	background := func(name string, fn func(context.Context)) {
+		bgWG.Go(func() { superviseLoop(bgCtx, name, logger, fn) })
+	}
+
+	pool, err := db.NewWithOptions(ctx, cfg.DatabaseURL, db.PoolOptions{
+		MaxConns:        clampInt32(cfg.DBMaxConns),
+		MinConns:        clampInt32(cfg.DBMinConns),
+		MaxConnLifetime: cfg.DBMaxConnLifetime,
+		MaxConnIdleTime: cfg.DBMaxConnIdle,
+	})
 	if err != nil {
 		logger.Error("database connection failed", "err", err)
 		os.Exit(1)
@@ -77,6 +98,14 @@ func main() {
 		os.Exit(1)
 	}
 	defer rdb.Close()
+	// Dedicated Redis client for the moderation stream queues. Every queue
+	// worker parks a connection in a blocking XREADGROUP (up to 2s per loop), so
+	// 2 pools x ModerationWorkers would otherwise pin most of the shared client's
+	// pool (go-redis default 10 x GOMAXPROCS, ~20 on a 2 vCPU host) and starve
+	// the hot path (rate limiter, presence, matching). Sized for one conn per
+	// worker plus headroom for enqueues from request handlers.
+	queueRDB := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, PoolSize: 2*cfg.ModerationWorkers + 16})
+	defer queueRDB.Close()
 
 	// --- modules ---
 	authSvc := auth.NewService(
@@ -200,7 +229,7 @@ func main() {
 	// Payout endpoints are listener-only: gate register/cadence/withdraw with the
 	// same verified-listener capability that gates going available.
 	payoutHandler := wallet.NewPayoutHandler(walletRepo, authMW, profileRepo)
-	go runWeeklyPayoutWorker(ctx, walletRepo, logger)
+	background("weekly-payouts", func(ctx context.Context) { runWeeklyPayoutWorker(ctx, walletRepo, logger) })
 	sessionSvc.SetEscrow(walletRepo, int64(cfg.SessionFeePaise))
 	sessionSvc.SetGhostWindow(time.Duration(cfg.GhostWindowSec) * time.Second)
 	// Server-side consent enforcement: seek requires the seeker agreement,
@@ -212,7 +241,7 @@ func main() {
 	waitlistSvc := waitlist.NewService(waitlist.NewRepo(pool.Pool), cfg.WaitlistEnabled)
 	sessionSvc.SetAdmission(waitlistSvc)
 	if cfg.WaitlistEnabled {
-		go runAdmissionWorker(ctx, waitlistSvc, logger)
+		background("waitlist-admission", func(ctx context.Context) { runAdmissionWorker(ctx, waitlistSvc, logger) })
 	}
 	// Razorpay top-ups: order creation (when keys are set) + a signature-verified
 	// webhook that credits the wallet.
@@ -229,13 +258,13 @@ func main() {
 	}
 	// Background dispatch sweeper: escalate timed-out offer waves and fail requests
 	// that exhaust their deadline.
-	go sessionSvc.RunSweeper(context.Background(), 3*time.Second)
+	background("session-sweeper", func(ctx context.Context) { sessionSvc.RunSweeper(ctx, 3*time.Second) })
 
 	// Scheduling: agree a future time, then a worker prompts both parties to
 	// connect via the normal reconnect flow at that time (push deferred to FCM).
 	scheduleSvc := schedule.NewService(schedule.NewRepo(pool.Pool), ev, nil)
 	scheduleHandler := schedule.NewHandler(scheduleSvc, authMW)
-	go scheduleSvc.RunWorker(context.Background(), 20*time.Second)
+	background("schedule-worker", func(ctx context.Context) { scheduleSvc.RunWorker(ctx, 20*time.Second) })
 
 	// Reports + blocks: user safety reporting; blocks are excluded from matching.
 	reportsSvc := reports.NewService(reports.NewRepo(pool.Pool), sessionRepo)
@@ -337,7 +366,7 @@ func main() {
 	// so a slow-but-alive scan is never reclaimed and run twice (handlers aren't
 	// idempotent — double terminate/flag/notice). 3x the analysis timeout.
 	modMinIdle := time.Duration(cfg.AnalysisTimeoutSec*3) * time.Second
-	modQueue := queue.New(rdb.Client, "moderation:chat", "moderators", &queue.Options{Batch: 32, MinIdle: modMinIdle})
+	modQueue := queue.New(queueRDB, "moderation:chat", "moderators", &queue.Options{Batch: 32, MinIdle: modMinIdle})
 	asyncMod := realtime.NewAsyncModerator(modQueue, safetyScanner, sessionSvc, ev, safetyRepo, logger)
 	// Give the scanner recent conversation context (last 10 msgs) so it catches
 	// intent/PII that spans messages.
@@ -346,9 +375,12 @@ func main() {
 	})
 	realtimeSvc.SetAsyncModeration(asyncMod)
 	for i := 0; i < cfg.ModerationWorkers; i++ {
-		go func(n int) {
-			_ = asyncMod.Run(context.Background(), fmt.Sprintf("mod-%d", n))
-		}(i)
+		name := fmt.Sprintf("mod-%d", i)
+		background(name, func(ctx context.Context) {
+			if err := asyncMod.Run(ctx, name); err != nil && ctx.Err() == nil {
+				logger.Warn("chat moderation worker exited", "worker", name, "err", err)
+			}
+		})
 	}
 	realtimeHandler := realtime.NewHandler(realtimeSvc, authMW)
 
@@ -405,6 +437,9 @@ func main() {
 		}
 	}
 	pusher := push.NewPusher(devicesRepo, pushSender, logger)
+	// Bound concurrent tray-notification fan-outs; excess pushes are shed
+	// (best-effort) instead of piling up goroutines, HTTP requests and FDs.
+	pusher.SetMaxInFlight(cfg.PushMaxInFlight)
 	// Wake a user's phone (backgrounded/killed app) on the match + new-message
 	// events, reusing the same FCM/APNs pusher as incoming calls. The session and
 	// realtime packages define their own tiny Notifier seam (no push import); this
@@ -428,12 +463,15 @@ func main() {
 	transcriptSvc := transcript.NewService(transcriptRepo, safetyScanner, safetyRepo, ev, sessionSvc)
 	// Move transcript moderation off the ingest path too, onto its own worker pool
 	// so the analysis plane's POSTs stay fast under call load.
-	transcriptModQueue := queue.New(rdb.Client, "moderation:transcript", "transcript-mods", &queue.Options{Batch: 32, MinIdle: modMinIdle})
+	transcriptModQueue := queue.New(queueRDB, "moderation:transcript", "transcript-mods", &queue.Options{Batch: 32, MinIdle: modMinIdle})
 	transcriptSvc.SetAsyncModeration(transcriptModQueue)
 	for i := 0; i < cfg.ModerationWorkers; i++ {
-		go func(n int) {
-			_ = transcriptModQueue.Run(context.Background(), fmt.Sprintf("tmod-%d", n), transcriptSvc.HandleModerationJob)
-		}(i)
+		name := fmt.Sprintf("tmod-%d", i)
+		background(name, func(ctx context.Context) {
+			if err := transcriptModQueue.Run(ctx, name, transcriptSvc.HandleModerationJob); err != nil && ctx.Err() == nil {
+				logger.Warn("transcript moderation worker exited", "worker", name, "err", err)
+			}
+		})
 	}
 	transcriptHandler := transcript.NewHandler(transcriptSvc, cfg.AnalysisIngestToken)
 	if cfg.AnalysisIngestToken != "" {
@@ -501,6 +539,10 @@ func main() {
 		ShutdownTimeout: cfg.ShutdownTimeout,
 		RateLimiter:     httpserver.NewRateLimiter(rdb.Client, cfg.RateLimitPerMin, cfg.RateLimitAuthPerMin, cfg.TrustProxy),
 		MetricsToken:    cfg.MetricsToken,
+		// Verification media uploads (selfie <= 6 MiB, liveness video <= 12 MiB)
+		// get a longer per-request deadline than the server-wide 120s so weak
+		// mobile uplinks can finish.
+		UploadPaths: []string{"/v1/me/verification/selfie", "/v1/me/verification/liveness"},
 		ReadinessChecks: map[string]httpserver.ReadinessCheck{
 			"postgres": pool.HealthCheck,
 			"redis":    rdb.HealthCheck,
@@ -534,7 +576,93 @@ func main() {
 		logger.Error("server exited with error", "err", err)
 		os.Exit(1)
 	}
+	// HTTP has drained; now stop the background loops and give them a bounded
+	// window to finish their current tick before the pool and redis close.
+	cancelBg()
+	if !waitTimeout(&bgWG, cfg.ShutdownTimeout) {
+		logger.Warn("background loops did not stop within the shutdown timeout")
+	}
 	logger.Info("server stopped cleanly")
+}
+
+// clampInt32 converts a config int to int32 for pgxpool, saturating instead of
+// wrapping on absurd values (<= 0 falls back to the pool default).
+func clampInt32(n int) int32 {
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if n < 0 {
+		return 0
+	}
+	return int32(n)
+}
+
+// waitTimeout waits for wg up to d and reports whether it finished.
+func waitTimeout(wg *sync.WaitGroup, d time.Duration) bool {
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
+// Supervisor backoff between restarts of a background loop that panicked or
+// returned early: starts at superviseMinBackoff and doubles up to the cap.
+const (
+	superviseMinBackoff = time.Second
+	superviseMaxBackoff = 30 * time.Second
+)
+
+// superviseLoop runs fn until ctx is done. A panic inside fn is recovered and
+// logged with its stack instead of crashing the process, and fn is restarted
+// after a backoff (1s doubling to 30s; reset once a run lasts longer than the
+// cap). fn returning before ctx is done is also treated as a failure and
+// restarted, since every supervised loop is meant to run for the process life.
+func superviseLoop(ctx context.Context, name string, logger *slog.Logger, fn func(context.Context)) {
+	superviseLoopBackoff(ctx, name, logger, fn, superviseMinBackoff, superviseMaxBackoff)
+}
+
+func superviseLoopBackoff(ctx context.Context, name string, logger *slog.Logger, fn func(context.Context), minBackoff, maxBackoff time.Duration) {
+	backoff := minBackoff
+	for ctx.Err() == nil {
+		started := time.Now()
+		panicked := runRecovered(ctx, name, logger, fn)
+		if ctx.Err() != nil {
+			return
+		}
+		if !panicked && logger != nil {
+			logger.Warn("background loop returned early, restarting", "loop", name)
+		}
+		if time.Since(started) > maxBackoff {
+			backoff = minBackoff // it ran healthily for a while; restart quickly
+		}
+		t := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		backoff = min(backoff*2, maxBackoff)
+	}
+}
+
+// runRecovered calls fn and reports whether it panicked.
+func runRecovered(ctx context.Context, name string, logger *slog.Logger, fn func(context.Context)) (panicked bool) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			panicked = true
+			if logger != nil {
+				logger.Error("background loop panicked, restarting", "loop", name,
+					"panic", fmt.Sprint(rec), "stack", string(debug.Stack()))
+			}
+		}
+	}()
+	fn(ctx)
+	return false
 }
 
 // pushNotifier adapts *push.Pusher to the (accountID, title, body, data) Notifier

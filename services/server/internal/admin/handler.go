@@ -769,18 +769,85 @@ func writeErr(w http.ResponseWriter, code int, errCode, msg string) {
 
 // rateLimiter is a tiny per-IP fixed-window limiter for the login route, to
 // blunt brute-force / credential-stuffing without external infra.
+//
+// allow only prunes the key it is asked about, so IPs that hit once and never
+// return would stay in the map forever. A janitor goroutine (started lazily on
+// the first allow, stopped by stop) sweeps every window and deletes keys whose
+// timestamps have all aged out, bounding memory to the IPs seen in one window.
 type rateLimiter struct {
 	mu     sync.Mutex
 	hits   map[string][]time.Time
 	max    int
 	window time.Duration
+
+	janitorOnce sync.Once
+	stopOnce    sync.Once
+	stopCh      chan struct{} // guarded by mu; created on first start or stop
 }
 
 func newRateLimiter() *rateLimiter {
 	return &rateLimiter{hits: map[string][]time.Time{}, max: 10, window: time.Minute}
 }
 
+// stopChan returns the (lazily created) stop channel.
+func (l *rateLimiter) stopChan() chan struct{} {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.stopCh == nil {
+		l.stopCh = make(chan struct{})
+	}
+	return l.stopCh
+}
+
+// startJanitor launches the sweep loop. If stop already ran, the loop exits at once.
+func (l *rateLimiter) startJanitor() {
+	if l.window <= 0 {
+		return // nothing ever ages out; NewTicker would panic
+	}
+	stop := l.stopChan()
+	go func() {
+		t := time.NewTicker(l.window)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case now := <-t.C:
+				l.sweep(now)
+			}
+		}
+	}()
+}
+
+// stop ends the janitor goroutine. Safe to call more than once, or before any allow.
+func (l *rateLimiter) stop() {
+	ch := l.stopChan()
+	l.stopOnce.Do(func() { close(ch) })
+}
+
+// sweep deletes every key whose timestamps are all outside the window ending at
+// now. Keys with any in-window hit are left untouched, so allow's decisions
+// are identical with or without the janitor.
+func (l *rateLimiter) sweep(now time.Time) {
+	cutoff := now.Add(-l.window)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for key, ts := range l.hits {
+		fresh := false
+		for _, t := range ts {
+			if t.After(cutoff) {
+				fresh = true
+				break
+			}
+		}
+		if !fresh {
+			delete(l.hits, key)
+		}
+	}
+}
+
 func (l *rateLimiter) allow(key string) bool {
+	l.janitorOnce.Do(l.startJanitor)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
