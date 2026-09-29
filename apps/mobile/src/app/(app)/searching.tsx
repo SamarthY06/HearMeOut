@@ -8,7 +8,7 @@ import { appAlert } from '@/components/AppAlert';
 import { BreathingOrb } from '@/components/BreathingOrb';
 import { Button } from '@/components/Button';
 import { Txt } from '@/components/Text';
-import { api } from '@/lib/api';
+import { api, ApiRequestError } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import { realtime } from '@/lib/realtime';
 import { isMatchFailed, isSessionMatched, type SessionMode } from '@/lib/types';
@@ -143,14 +143,28 @@ export default function SearchingScreen() {
   }, [requestId, goToSession, promptExpand]);
 
   const cancel = useCallback(async () => {
-    done.current = true;
     try {
       if (requestId) await api.cancelRequest(requestId);
-    } catch {
-      /* best-effort */
+    } catch (e) {
+      // A listener accepted in the same instant: the server keeps that match (the
+      // call is starting and its fee is committed), so take the seeker into the
+      // session rather than home, where they'd miss a call they are paying for.
+      if (e instanceof ApiRequestError && e.code === 'already_matched' && requestId) {
+        try {
+          const v = await api.getRequest(requestId);
+          if (v.status === 'matched' && v.session_id) {
+            goToSession(v.session_id, v.listener_alias ?? 'Someone');
+            return;
+          }
+        } catch {
+          /* fall through to home */
+        }
+      }
+      /* otherwise best-effort */
     }
+    done.current = true;
     router.replace('/(app)/home');
-  }, [requestId, router]);
+  }, [requestId, router, goToSession]);
 
   // Android hardware back must cancel the pending request (same as the Cancel
   // button), otherwise the request stays live server-side and a listener can
