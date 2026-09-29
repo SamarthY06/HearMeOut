@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -40,6 +41,10 @@ var (
 	// already on another call (a different session). Returned BEFORE any escrow
 	// hold, so a rejected call moves no money (-> 409 listener_on_call).
 	ErrListenerOnCall = errors.New("session: listener is on another call")
+
+	// ErrAlreadyMatched is returned when a seeker cancels a search that a
+	// listener has already accepted: the call is starting, nothing to cancel.
+	ErrAlreadyMatched = errors.New("session: request already matched")
 )
 
 // defaultMaxConcurrentChats caps how many active chat threads a listener holds
@@ -681,14 +686,21 @@ func (s *Service) releaseOutstanding(ctx context.Context, req *matchReq, revoke 
 // offers, releases a held call fee (money safety for async timeouts), records the
 // terminal state, and publishes match.failed with the given reason.
 func (s *Service) failRequest(ctx context.Context, req *matchReq, reason string) {
+	// Own the request's outcome first. If an Accept already won (a listener said
+	// yes moments before the deadline), failing now would refund the seeker while
+	// that listener delivers the paid call for free, so the accept owns it. A
+	// Redis error also backs off; the sweeper retries on its next tick.
+	if won, err := s.reqs.claimForMatch(ctx, req.ID); err != nil || !won {
+		return
+	}
 	s.releaseOutstanding(ctx, req, true)
 	req.Status = "failed"
 	req.FailReason = reason
 	req.Outstanding = nil
 	_ = s.reqs.save(ctx, req)
 	s.reqs.unmarkActive(ctx, req.ID)
-	if s.escrow != nil && s.fee > 0 && req.Mode == "call" {
-		_ = s.escrow.Release(ctx, "request", req.ID)
+	if req.Mode == "call" {
+		s.resolveEscrow(ctx, "request", req.ID, uuid.Nil, false)
 	}
 	s.publishFailed(ctx, req, reason)
 }
@@ -723,6 +735,7 @@ func (s *Service) Accept(ctx context.Context, listenerID uuid.UUID, requestID st
 
 	seekerID, err := uuid.Parse(req.SeekerID)
 	if err != nil {
+		s.reqs.releaseMatchClaim(ctx, req.ID)
 		_ = s.SetAvailability(ctx, listenerID, true)
 		return Result{}, err
 	}
@@ -732,8 +745,39 @@ func (s *Service) Accept(ctx context.Context, listenerID uuid.UUID, requestID st
 	}
 	sess, err := s.repo.Create(ctx, seekerID, listenerID, req.Mode, intent)
 	if err != nil {
+		// Drop the single-winner claim too, else the request wedges (every later
+		// Accept sees it taken) until its deadline sweeper fails it.
+		s.reqs.releaseMatchClaim(ctx, req.ID)
 		_ = s.SetAvailability(ctx, listenerID, true) // roll back the claim
 		return Result{}, err
+	}
+
+	// A native call session opens already on a call. Fund and record it BEFORE
+	// the match becomes visible to anyone: first the in-progress call record (so
+	// EndCall can find the hold), then move the seeker's held fee from the
+	// request onto the session. If either fails the call must not run (it would
+	// be unfunded or unsettleable), so abort this accept cleanly and leave the
+	// request to the next listener. Chat is free and holds nothing.
+	if req.Mode == "call" {
+		if err := s.reqs.setActiveCall(ctx, sess.ID.String(), activeCall{RefType: "session", RefID: sess.ID.String(), StartUnix: s.now().Unix()}); err != nil {
+			s.abortAccept(ctx, sess.ID, req.ID, listenerID)
+			return Result{}, err
+		}
+		if s.escrow != nil && s.fee > 0 {
+			if err := s.escrow.Rekey(ctx, "request", req.ID, "session", sess.ID.String()); err != nil {
+				// ErrNoEscrow means the request's hold is already gone: never
+				// deliver a paid call for free.
+				s.reqs.clearActiveCall(ctx, sess.ID.String())
+				s.abortAccept(ctx, sess.ID, req.ID, listenerID)
+				if errors.Is(err, wallet.ErrNoEscrow) {
+					return Result{}, ErrOfferGone
+				}
+				return Result{}, err
+			}
+		}
+		// Claim the listener's single call slot so a concurrent second seeker
+		// can't start another call on them.
+		s.reqs.claimListenerCall(ctx, listenerID.String(), sess.ID.String())
 	}
 
 	// First-accept-wins: cancel every sibling offer in this wave. Free their
@@ -758,22 +802,6 @@ func (s *Service) Accept(ctx context.Context, listenerID uuid.UUID, requestID st
 	s.reqs.unmarkActive(ctx, req.ID)
 	_ = s.matcher.Release(ctx, listenerID, req.ID)
 	_ = s.repo.IncrementAccepted(ctx, listenerID) // reliability: acceptance-rate numerator
-
-	// Re-key the held fee from the request onto the live session so settlement
-	// can find it on resolve/end.
-	if s.escrow != nil && s.fee > 0 {
-		_ = s.escrow.Rekey(ctx, "request", req.ID, "session", sess.ID.String())
-	}
-
-	// A native call session opens already on a call: record it as the in-progress
-	// call (escrow ref = the just-rekeyed session hold) so EndCall settles the
-	// right escrow, and claim the listener's single call slot so a concurrent
-	// second seeker can't start another call on them. Chat sessions record their
-	// first call later, in StartCall.
-	if req.Mode == "call" {
-		s.reqs.setActiveCall(ctx, sess.ID.String(), activeCall{RefType: "session", RefID: sess.ID.String(), StartUnix: s.now().Unix()})
-		s.reqs.claimListenerCall(ctx, listenerID.String(), sess.ID.String())
-	}
 	// Pool membership is derived: recompute it now that a new session exists. A
 	// CHAT accept re-adds the listener while they are under the concurrent-chat
 	// cap; a CALL accept marks them busy (on a call) and out of the pool.
@@ -891,6 +919,25 @@ func (s *Service) Cancel(ctx context.Context, seekerID uuid.UUID, requestID stri
 	if req.SeekerID != seekerID.String() {
 		return ErrForbidden
 	}
+	switch req.Status {
+	case "cancelled", "failed":
+		return nil // already over: a second cancel is a harmless no-op
+	case "matched":
+		return ErrAlreadyMatched
+	}
+	// Own the outcome before touching money. Exactly one of Accept / Cancel / the
+	// sweeper's failRequest can win this claim, so a cancel can never refund the
+	// fee of a call a listener has just accepted.
+	won, err := s.reqs.claimForMatch(ctx, req.ID)
+	if err != nil {
+		return err
+	}
+	if !won {
+		if cur, gerr := s.reqs.get(ctx, req.ID); gerr == nil && (cur.Status == "failed" || cur.Status == "cancelled") {
+			return nil
+		}
+		return ErrAlreadyMatched
+	}
 	// Free + dismiss every offer still ringing for this abandoned search.
 	s.releaseOutstanding(ctx, req, true)
 	req.Status = "cancelled"
@@ -898,8 +945,8 @@ func (s *Service) Cancel(ctx context.Context, seekerID uuid.UUID, requestID stri
 	_ = s.reqs.save(ctx, req)
 	s.reqs.unmarkActive(ctx, req.ID)
 	// Return the held fee to the seeker's wallet (no session happened).
-	if s.escrow != nil && s.fee > 0 {
-		_ = s.escrow.Release(ctx, "request", req.ID)
+	if req.Mode == "call" {
+		s.resolveEscrow(ctx, "request", req.ID, uuid.Nil, false)
 	}
 	return nil
 }
@@ -975,13 +1022,15 @@ func (s *Service) SweepGhosts(ctx context.Context) {
 
 // ghostSession ends one un-engaged session and applies the ghost consequences.
 func (s *Service) ghostSession(ctx context.Context, sess Session) {
-	ended, err := s.repo.End(ctx, sess.ID)
-	if err != nil || ended.Status != "ended" {
-		return
+	ended, flipped, err := s.repo.End(ctx, sess.ID)
+	if err != nil || !flipped {
+		return // already ended by someone else: they own the teardown + counters
 	}
-	if s.escrow != nil && s.fee > 0 {
-		_ = s.escrow.Release(ctx, "session", sess.ID.String())
-	}
+	// Refund the seeker. A direct call holds under ("session", id) but a chat
+	// escalated to a call holds under its recorded ("call", ...) ref, so resolve
+	// the active call as well as the session ref (the other is a no-op).
+	s.resolveActiveCall(ctx, ended)
+	s.resolveEscrow(ctx, "session", sess.ID.String(), uuid.Nil, false)
 	_ = s.repo.IncrementGhostCount(ctx, sess.ListenerID)
 	// The listener was unresponsive — take them offline (durable + pool) until
 	// they re-announce availability.
@@ -1010,6 +1059,7 @@ func (s *Service) publishGhosted(ctx context.Context, sess Session) {
 func (s *Service) RunSweeper(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	ticks := 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -1017,6 +1067,14 @@ func (s *Service) RunSweeper(ctx context.Context, interval time.Duration) {
 		case <-t.C:
 			s.Sweep(ctx)
 			s.SweepGhosts(ctx)
+			ticks++
+			if ticks%escrowReconcileEvery == 0 {
+				if n, err := s.ReconcileEscrows(ctx); err != nil {
+					slog.Warn("session: escrow reconcile failed", "err", err)
+				} else if n > 0 {
+					slog.Warn("session: reconciled stranded escrows", "count", n)
+				}
+			}
 		}
 	}
 }
@@ -1162,36 +1220,27 @@ func (s *Service) End(ctx context.Context, accountID, sessionID uuid.UUID) (Sess
 	}
 	// Whether this call is the one that transitions the session to ended (guards
 	// the call-event chip so a double end / already-ended read never re-posts it).
-	wasActive := sess.Status == "active"
-	ended, err := s.repo.End(ctx, sessionID)
+	ended, flipped, err := s.repo.End(ctx, sessionID)
 	if err != nil {
 		return Session{}, err
 	}
-	if ended.Status == "ended" {
+	// Only the caller that actually ended the session runs the one-shot teardown
+	// (outcome, reliability counters, fee). A concurrent second End sees
+	// flipped=false and skips it, so counters are never double-applied; the fee
+	// moves are idempotent regardless, and any that fail are re-driven by
+	// ReconcileEscrows.
+	if flipped {
 		// Capture the outcome (the moat data) for every ended session.
-		_ = s.repo.RecordOutcome(ctx, sessionID, sess.SeekerID, sess.ListenerID, sess.EngagedAt != nil, ended.DurationSec, sess.Mode)
-		// Settle/refund the live call's escrow using the tracked activeCall ref.
-		// A DIRECT call holds under ("session", id); a chat escalated to a call
-		// holds under a ("call", ...) ref, so we must settle the RECORDED ref, not
-		// a hardcoded ("session"). A pure chat (or an already-settled call) has no
-		// activeCall, so escrow is skipped. Clear the key so nothing dangles.
-		ac, hasCall := s.reqs.getActiveCall(ctx, sessionID.String())
-		if sess.EngagedAt != nil {
-			// The listener showed up — count the session and settle the fee to them.
-			_ = s.repo.IncrementSessionCount(ctx, sess.ListenerID)
-			if hasCall && s.escrow != nil && s.fee > 0 {
-				_ = s.escrow.Settle(ctx, ac.RefType, ac.RefID, sess.ListenerID)
-			}
+		_ = s.repo.RecordOutcome(ctx, sessionID, sess.SeekerID, sess.ListenerID, ended.EngagedAt != nil, ended.DurationSec, sess.Mode)
+		if ended.EngagedAt != nil {
+			_ = s.repo.IncrementSessionCount(ctx, sess.ListenerID) // the listener showed up
 		} else {
-			// Accepted but never engaged (ghost): refund the seeker, mark a ghost.
-			if hasCall && s.escrow != nil && s.fee > 0 {
-				_ = s.escrow.Release(ctx, ac.RefType, ac.RefID)
-			}
-			_ = s.repo.IncrementGhostCount(ctx, sess.ListenerID)
+			_ = s.repo.IncrementGhostCount(ctx, sess.ListenerID) // accepted, never engaged
 		}
-		if hasCall {
-			s.reqs.clearActiveCall(ctx, sessionID.String())
-		}
+		// Settle (engaged) or refund (ghost) the live call's fee via its RECORDED
+		// ref: a direct call holds under ("session", id), a chat escalated to a
+		// call under ("call", ...). A pure chat has no active call: nothing moves.
+		s.resolveActiveCall(ctx, ended)
 	}
 	// The thread is gone: free the listener's call slot (a direct-call session
 	// ending here must release it, else they stay "busy" for the lock's TTL) and
@@ -1201,7 +1250,7 @@ func (s *Service) End(ctx context.Context, accountID, sessionID uuid.UUID) (Sess
 	_ = s.reconcileAvailability(ctx, sess.ListenerID)
 	// Drop a "Call ended" chip into the thread when a voice call closes (WhatsApp
 	// style). Best-effort + idempotent, so it never blocks or double-posts.
-	if wasActive && ended.Status == "ended" && ended.Mode == "call" && s.callEvents != nil {
+	if flipped && ended.Mode == "call" && s.callEvents != nil {
 		_ = s.callEvents.EmitCallEvent(ctx, sessionID, "call_ended", durationOrZero(ended.DurationSec))
 	}
 	return ended, nil
@@ -1230,8 +1279,7 @@ func (s *Service) TerminateForSafety(ctx context.Context, sessionID, offender uu
 	if err != nil {
 		return err
 	}
-	wasActive := sess.Status == "active"
-	ended, err := s.repo.End(ctx, sessionID)
+	ended, flipped, err := s.repo.End(ctx, sessionID)
 	if err != nil {
 		return err
 	}
@@ -1242,17 +1290,9 @@ func (s *Service) TerminateForSafety(ctx context.Context, sessionID, offender uu
 	// already-ended session is a no-op (never double-settles); a chat thread has
 	// no active call, so hasCall is false and escrow is untouched. Always clear
 	// the activeCall key so nothing dangles.
-	if wasActive {
-		if ac, hasCall := s.reqs.getActiveCall(ctx, sessionID.String()); hasCall {
-			if s.escrow != nil && s.fee > 0 {
-				if sess.EngagedAt != nil {
-					_ = s.escrow.Settle(ctx, ac.RefType, ac.RefID, sess.ListenerID)
-					_ = s.repo.IncrementSessionCount(ctx, sess.ListenerID)
-				} else {
-					_ = s.escrow.Release(ctx, ac.RefType, ac.RefID)
-				}
-			}
-			s.reqs.clearActiveCall(ctx, sessionID.String())
+	if flipped {
+		if hadCall := s.resolveActiveCall(ctx, ended); hadCall && ended.EngagedAt != nil {
+			_ = s.repo.IncrementSessionCount(ctx, sess.ListenerID)
 		}
 	}
 	// Free the listener's call slot (if this session held one) and recompute pool
@@ -1271,7 +1311,7 @@ func (s *Service) TerminateForSafety(ctx context.Context, sessionID, offender uu
 	}
 	// If safety terminated a live voice call, record the call end in the thread
 	// too (audit + peer history). Best-effort + idempotent.
-	if wasActive && ended.Mode == "call" && s.callEvents != nil {
+	if flipped && ended.Mode == "call" && s.callEvents != nil {
 		_ = s.callEvents.EmitCallEvent(ctx, sessionID, "call_ended", durationOrZero(ended.DurationSec))
 	}
 	return nil
@@ -1360,8 +1400,17 @@ func (s *Service) StartCall(ctx context.Context, accountID, sessionID uuid.UUID)
 			_ = s.reconcileAvailability(ctx, sess.ListenerID)
 			return err
 		}
-		// Record the in-progress call so EndCall settles this exact escrow.
-		s.reqs.setActiveCall(ctx, sessionID.String(), activeCall{RefType: "call", RefID: callRef, StartUnix: s.now().Unix()})
+		// Record the in-progress call so EndCall settles this exact escrow. If the
+		// record can't be written EndCall could never find this hold, so undo the
+		// whole escalation (refund, back to chat, free the call slot) instead of
+		// running a call whose fee would be stranded.
+		if err := s.reqs.setActiveCall(ctx, sessionID.String(), activeCall{RefType: "call", RefID: callRef, StartUnix: s.now().Unix()}); err != nil {
+			s.resolveEscrow(ctx, "call", callRef, uuid.Nil, false)
+			_ = s.repo.SetMode(ctx, sessionID, "chat")
+			s.reqs.releaseListenerCall(ctx, sess.ListenerID.String(), sessionID.String())
+			_ = s.reconcileAvailability(ctx, sess.ListenerID)
+			return err
+		}
 		// On a call now: recompute pool membership (busy => out of the pool).
 		_ = s.reconcileAvailability(ctx, sess.ListenerID)
 		// A chat just escalated to a voice call: post a "Call started" chip into
@@ -1407,24 +1456,25 @@ func (s *Service) EndCall(ctx context.Context, accountID, sessionID uuid.UUID) (
 	}
 
 	dur := 0
-	ac, hasCall := s.reqs.getActiveCall(ctx, sessionID.String())
+	// Atomically TAKE the active-call record: when both parties hang up at once
+	// only one caller gets it, so the fee is resolved and the session counted
+	// exactly once; the other just runs the idempotent chat revert below.
+	ac, hasCall := s.reqs.takeActiveCall(ctx, sessionID.String())
 	if hasCall && ac.StartUnix > 0 {
 		if d := s.now().Unix() - ac.StartUnix; d > 0 {
 			dur = int(d)
 		}
 	}
 	// Settle this call's escrow: pay the listener if they engaged (showed up),
-	// otherwise refund the seeker. Best-effort; a wallet hiccup never blocks the
-	// call teardown.
-	if s.escrow != nil && s.fee > 0 && hasCall {
-		if sess.EngagedAt != nil {
-			_ = s.escrow.Settle(ctx, ac.RefType, ac.RefID, sess.ListenerID)
+	// otherwise refund the seeker. Retried and never blocks teardown; if it still
+	// fails, ReconcileEscrows re-drives the same decision.
+	if hasCall {
+		engaged := sess.EngagedAt != nil
+		s.resolveEscrow(ctx, ac.RefType, ac.RefID, sess.ListenerID, engaged)
+		if engaged && s.escrow != nil && s.fee > 0 {
 			_ = s.repo.IncrementSessionCount(ctx, sess.ListenerID)
-		} else {
-			_ = s.escrow.Release(ctx, ac.RefType, ac.RefID)
 		}
 	}
-	s.reqs.clearActiveCall(ctx, sessionID.String())
 
 	// Revert to chat so the thread persists and messaging continues.
 	_ = s.repo.SetMode(ctx, sessionID, "chat")
@@ -1667,4 +1717,149 @@ func (s *Service) SubmitFeedback(ctx context.Context, sessionID, raterID uuid.UU
 		_ = s.repo.MergeFeedbackOutcome(ctx, sessionID, sentiment > 0, wouldReconnect, resolved)
 	}
 	return nil
+}
+
+// resolveEscrow settles one held fee to the listener (settle=true) or refunds it
+// to the seeker. Teardown must never silently drop a money move, nor let a
+// client hanging up cancel it midway, so this runs detached from the caller's
+// context (bounded), retries transient faults, and treats "already resolved" or
+// "no such hold" as done (Settle/Release are idempotent). If it still fails the
+// fee stays held and ReconcileEscrows re-drives the same decision later.
+func (s *Service) resolveEscrow(ctx context.Context, refType, refID string, listener uuid.UUID, settle bool) {
+	if s.escrow == nil || s.fee <= 0 {
+		return
+	}
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if settle {
+			err = s.escrow.Settle(wctx, refType, refID, listener)
+		} else {
+			err = s.escrow.Release(wctx, refType, refID)
+		}
+		if err == nil || errors.Is(err, wallet.ErrNoEscrow) {
+			return
+		}
+		if wctx.Err() != nil {
+			break
+		}
+		time.Sleep(time.Duration(50*(attempt+1)) * time.Millisecond)
+	}
+	slog.Error("session: escrow resolution failed, reconciler will retry",
+		"err", err, "ref_type", refType, "ref_id", refID, "settle", settle)
+}
+
+// resolveActiveCall settles (engaged) or refunds the session's in-progress call,
+// if it has one, by the same engaged rule every teardown uses, and removes the
+// record. Reports whether there was a call.
+func (s *Service) resolveActiveCall(ctx context.Context, sess Session) bool {
+	ac, has := s.reqs.takeActiveCall(ctx, sess.ID.String())
+	if !has {
+		return false
+	}
+	s.resolveEscrow(ctx, ac.RefType, ac.RefID, sess.ListenerID, sess.EngagedAt != nil)
+	return true
+}
+
+// abortAccept undoes an Accept that won the request but could not safely start
+// its session: it deletes the never-shown session row, drops the single-winner
+// claim so the request can still be matched (or cancelled / failed) by someone
+// else, and returns the listener to the pool.
+func (s *Service) abortAccept(ctx context.Context, sessionID uuid.UUID, requestID string, listenerID uuid.UUID) {
+	if err := s.repo.Abort(ctx, sessionID); err != nil {
+		slog.Error("session: abort accept: delete session", "err", err, "session", sessionID)
+	}
+	s.reqs.releaseMatchClaim(ctx, requestID)
+	_ = s.SetAvailability(ctx, listenerID, true)
+}
+
+// escrowReconcileGrace is how old a held fee must be before the reconciler may
+// touch it. It comfortably exceeds a request's whole lifetime (the 120s deadline
+// plus escalation) and any teardown; live calls are skipped explicitly (their
+// active-call record references the hold), so money in use is never resolved.
+const escrowReconcileGrace = 10 * time.Minute
+
+// escrowReconcileEvery runs the reconciler once per this many sweeper ticks
+// (about once a minute at the 3s sweep interval).
+const escrowReconcileEvery = 20
+
+// heldEscrowScanner is implemented by *wallet.Repo. Kept optional so escrow
+// fakes need not implement it.
+type heldEscrowScanner interface {
+	HeldEscrows(ctx context.Context, olderThan time.Duration, limit int) ([]wallet.HeldEscrow, error)
+}
+
+// ReconcileEscrows is the backstop for any teardown whose money move failed or
+// never ran (crash or DB fault between steps). It finds fees still held past the
+// grace window and re-drives the decision the teardown would have made:
+//   - request-keyed holds: a funded session always re-keys its hold (Accept aborts
+//     if it can't), so a request hold past the grace window is an orphan and is
+//     refunded. A legacy strand whose request matched a session is resolved by
+//     that session's engaged rule instead, so its listener is still paid.
+//   - session/call-keyed holds: skipped while that call is live; otherwise settled
+//     to the listener if the session was engaged, else refunded to the seeker.
+//
+// Idempotent and safe alongside live traffic. Returns how many were resolved.
+func (s *Service) ReconcileEscrows(ctx context.Context) (int, error) {
+	if s.escrow == nil || s.fee <= 0 {
+		return 0, nil
+	}
+	sc, ok := s.escrow.(heldEscrowScanner)
+	if !ok {
+		return 0, nil
+	}
+	held, err := sc.HeldEscrows(ctx, escrowReconcileGrace, 200)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, e := range held {
+		switch e.RefType {
+		case "request":
+			req, gerr := s.reqs.get(ctx, e.RefID)
+			if gerr == nil && (req.Status == "searching" || req.Status == "offered") {
+				continue // still in flight (not expected past the grace window)
+			}
+			if gerr == nil && req.Status == "matched" && req.SessionID != "" {
+				if sid, perr := uuid.Parse(req.SessionID); perr == nil {
+					if sess, serr := s.repo.Get(ctx, sid); serr == nil {
+						s.resolveEscrow(ctx, e.RefType, e.RefID, sess.ListenerID, sess.EngagedAt != nil)
+						n++
+						continue
+					}
+				}
+			}
+			s.resolveEscrow(ctx, e.RefType, e.RefID, uuid.Nil, false)
+			n++
+		case "session", "call":
+			sidStr := e.RefID
+			if e.RefType == "call" {
+				if i := strings.IndexByte(sidStr, ':'); i > 0 {
+					sidStr = sidStr[:i]
+				}
+			}
+			sid, perr := uuid.Parse(sidStr)
+			if perr != nil {
+				continue
+			}
+			sess, serr := s.repo.Get(ctx, sid)
+			if errors.Is(serr, ErrSessionNotFound) {
+				s.resolveEscrow(ctx, e.RefType, e.RefID, uuid.Nil, false) // no session: refund
+				n++
+				continue
+			}
+			if serr != nil {
+				continue
+			}
+			if sess.Status == "active" {
+				if ac, live := s.reqs.getActiveCall(ctx, sid.String()); live && ac.RefType == e.RefType && ac.RefID == e.RefID {
+					continue // that call is still running
+				}
+			}
+			s.resolveEscrow(ctx, e.RefType, e.RefID, sess.ListenerID, sess.EngagedAt != nil)
+			n++
+		}
+	}
+	return n, nil
 }

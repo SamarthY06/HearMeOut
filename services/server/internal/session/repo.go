@@ -116,7 +116,7 @@ func (r *Repo) Get(ctx context.Context, id uuid.UUID) (Session, error) {
 
 // End marks a session ended and computes its duration. It is idempotent for
 // already-ended sessions (returns the stored row).
-func (r *Repo) End(ctx context.Context, id uuid.UUID) (Session, error) {
+func (r *Repo) End(ctx context.Context, id uuid.UUID) (Session, bool, error) {
 	var s Session
 	err := r.pool.QueryRow(ctx,
 		`UPDATE sessions
@@ -126,13 +126,24 @@ func (r *Repo) End(ctx context.Context, id uuid.UUID) (Session, error) {
 		  RETURNING id, seeker_id, listener_id, mode, status, intent, started_at, ended_at, duration_sec, engaged_at`, id).
 		Scan(&s.ID, &s.SeekerID, &s.ListenerID, &s.Mode, &s.Status, &s.Intent, &s.StartedAt, &s.EndedAt, &s.DurationSec, &s.EngagedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		// Either not found or already ended; fall back to a plain read.
-		return r.Get(ctx, id)
+		// Either not found or already ended by a concurrent caller; fall back to a
+		// plain read. flipped=false tells the caller it did NOT perform the
+		// transition, so it must skip one-shot side effects (reliability counters).
+		got, gerr := r.Get(ctx, id)
+		return got, false, gerr
 	}
 	if err != nil {
-		return Session{}, fmt.Errorf("repo: end session: %w", err)
+		return Session{}, false, fmt.Errorf("repo: end session: %w", err)
 	}
-	return s, nil
+	return s, true, nil
+}
+
+// Abort deletes a session that was created but never handed to either party
+// (an Accept that failed to fund or record its call). Nothing references the row
+// yet, so removing it leaves no phantom thread in either participant's history.
+func (r *Repo) Abort(ctx context.Context, id uuid.UUID) error {
+	_, err := r.pool.Exec(ctx, `DELETE FROM sessions WHERE id=$1 AND status='active'`, id)
+	return err
 }
 
 // GhostCandidates returns active sessions the listener never engaged in and that
@@ -414,7 +425,7 @@ func (r *Repo) ensureAIAccount(ctx context.Context) error {
 // EndAISession marks an AI session ended (simple lifecycle — no settlement,
 // which the metered Charge already handled).
 func (r *Repo) EndAISession(ctx context.Context, sessionID uuid.UUID) error {
-	_, err := r.End(ctx, sessionID)
+	_, _, err := r.End(ctx, sessionID)
 	return err
 }
 

@@ -51,42 +51,54 @@ func (r *Repo) SetCadence(ctx context.Context, accountID uuid.UUID, cadence stri
 	return err
 }
 
-// Withdraw moves the listener's spendable wallet balance into a pending payout:
-// it debits the wallet via a 'payout' ledger entry and records a
-// listener_payouts row that an operator settles manually (see payout_admin.go:
-// PendingPayouts / MarkPayoutPaid / RefundPayout). Atomic.
+// Withdraw moves the listener's withdrawable earnings into a pending payout
+// that an operator settles manually (see payout_admin.go: PendingPayouts /
+// MarkPayoutPaid / RefundPayout). It is ONE transaction: the wallet row is
+// locked, the withdrawable amount is recomputed under that lock, and the debit
+// plus the listener_payouts row commit together. So a crash or DB fault can
+// never debit the wallet without leaving a payout row to pay or refund, and two
+// concurrent withdrawals (or a withdrawal racing an admin PayEarnings) serialize
+// on the lock: the second sees nothing left and returns ErrNothingToPayout.
 // kind="instant" (on-demand, enforces the min) or "weekly" (batch, any balance).
 func (r *Repo) Withdraw(ctx context.Context, accountID uuid.UUID, kind string) (int64, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	net, err := withdrawableTx(ctx, tx, accountID)
+	if err != nil {
+		return 0, err
+	}
 	var upi *string
-	err := r.pool.QueryRow(ctx, `SELECT upi_id FROM listener_payout_methods WHERE account_id=$1`, accountID).Scan(&upi)
-	if errors.Is(err, pgx.ErrNoRows) || upi == nil || *upi == "" {
+	err = tx.QueryRow(ctx, `SELECT upi_id FROM listener_payout_methods WHERE account_id=$1`, accountID).Scan(&upi)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (upi == nil || *upi == "")) {
 		return 0, ErrNoPayoutMethod
 	}
 	if err != nil {
 		return 0, err
 	}
-	// Only EARNED funds are withdrawable, never seeker top-ups. A non-listener
-	// (or a listener with no settled earnings) gets 0 here and cannot cash out.
-	bal, err := r.WithdrawableBalance(ctx, accountID)
-	if err != nil {
-		return 0, err
-	}
-	if bal <= 0 {
+	if net <= 0 {
 		return 0, ErrNothingToPayout
 	}
-	if kind == "instant" && bal < minWithdrawPaise {
+	if kind == "instant" && net < minWithdrawPaise {
 		return 0, ErrBelowMinPayout
 	}
-	idem := "payout:" + accountID.String() + ":" + uuid.NewString()
-	if _, err := r.move(ctx, accountID, kindPayout, -bal, "payout", idem, idem, true); err != nil {
+	payoutID := uuid.New()
+	idem := "payout:" + payoutID.String()
+	if _, err := moveTx(ctx, tx, accountID, kindPayout, -net, "payout", payoutID.String(), idem); err != nil {
 		return 0, err
 	}
-	if _, err := r.pool.Exec(ctx,
-		`INSERT INTO listener_payouts (listener_id, amount_paise, status, upi_id, kind)
-		 VALUES ($1,$2,'pending',$3,$4)`, accountID, bal, *upi, kind); err != nil {
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO listener_payouts (id, listener_id, amount_paise, status, upi_id, kind)
+		 VALUES ($1,$2,$3,'pending',$4,$5)`, payoutID, accountID, net, *upi, kind); err != nil {
 		return 0, err
 	}
-	return bal, nil
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return net, nil
 }
 
 // PendingWeeklyPayouts queues a weekly batch: every listener with cadence='weekly'

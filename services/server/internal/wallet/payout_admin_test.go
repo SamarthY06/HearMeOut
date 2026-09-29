@@ -2,6 +2,7 @@ package wallet
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -239,5 +240,90 @@ func TestEarningsOwed_ExcludesPending(t *testing.T) {
 	owed, _ := r.EarningsOwed(ctx, 10)
 	if len(owed) != 0 {
 		t.Fatalf("owed after withdraw = %d, want 0 (now pending)", len(owed))
+	}
+}
+
+// TestMoneyOut_ConcurrentWithdrawAndPayPaysExactlyOnce races many listener
+// Withdraws against admin PayEarnings on ONE account's earnings. Exactly one must
+// win, the total paid out must equal the earnings (never double), the balance
+// must never go negative, and exactly one payout row must exist. Repeated rounds
+// make a missing row lock likely to surface.
+func TestMoneyOut_ConcurrentWithdrawAndPayPaysExactlyOnce(t *testing.T) {
+	pool := deps(t)
+	r := NewRepo(pool)
+	ctx := context.Background()
+
+	for round := 0; round < 5; round++ {
+		l := listenerWithEarnings(t, r, pool, "Racer", 20000, "racer@okbank")
+
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		wins, paid := 0, int64(0)
+		for i := 0; i < 12; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				var amt int64
+				var err error
+				if i%2 == 0 {
+					amt, err = r.Withdraw(ctx, l, "instant")
+				} else {
+					amt, err = r.PayEarnings(ctx, l, "")
+				}
+				if err == nil {
+					mu.Lock()
+					wins++
+					paid += amt
+					mu.Unlock()
+				} else if err != ErrNothingToPayout {
+					t.Errorf("round %d: unexpected error: %v", round, err)
+				}
+			}(i)
+		}
+		wg.Wait()
+
+		if wins != 1 || paid != 20000 {
+			t.Fatalf("round %d: wins=%d paid=%d, want exactly 1 win paying 20000", round, wins, paid)
+		}
+		if bal, _ := r.Balance(ctx, l); bal != 0 {
+			t.Fatalf("round %d: balance=%d, want 0", round, bal)
+		}
+		var rows int
+		_ = pool.QueryRow(ctx, `SELECT count(*) FROM listener_payouts WHERE listener_id=$1`, l).Scan(&rows)
+		if rows != 1 {
+			t.Fatalf("round %d: payout rows=%d, want 1", round, rows)
+		}
+	}
+}
+
+// TestWithdraw_DebitAndRowAreAtomic: a successful Withdraw always leaves the
+// debit and a matching pending payout row for the same amount, so the operator
+// can pay or refund it (the old two-transaction version could debit with no row).
+func TestWithdraw_DebitAndRowAreAtomic(t *testing.T) {
+	pool := deps(t)
+	r := NewRepo(pool)
+	ctx := context.Background()
+	l := listenerWithEarnings(t, r, pool, "Atomic", 15000, "atomic@okbank")
+
+	amt, err := r.Withdraw(ctx, l, "instant")
+	if err != nil || amt != 15000 {
+		t.Fatalf("withdraw = %d err=%v", amt, err)
+	}
+	var ledgerDebit, rowAmt int64
+	var refID, payoutID string
+	_ = pool.QueryRow(ctx, `SELECT -amount_paise, ref_id FROM wallet_ledger WHERE account_id=$1 AND kind='payout'`, l).Scan(&ledgerDebit, &refID)
+	_ = pool.QueryRow(ctx, `SELECT amount_paise, id::text FROM listener_payouts WHERE listener_id=$1 AND status='pending'`, l).Scan(&rowAmt, &payoutID)
+	if ledgerDebit != 15000 || rowAmt != 15000 {
+		t.Fatalf("ledger debit=%d payout row=%d, want both 15000", ledgerDebit, rowAmt)
+	}
+	if refID != payoutID {
+		t.Fatalf("ledger ref_id=%s != payout id=%s (debit must reference its payout row)", refID, payoutID)
+	}
+	// Refunding that row restores the earnings (proves the row is actionable).
+	if err := r.RefundPayout(ctx, uuid.MustParse(payoutID), "test"); err != nil {
+		t.Fatalf("refund: %v", err)
+	}
+	if bal, _ := r.Balance(ctx, l); bal != 15000 {
+		t.Fatalf("balance after refund = %d, want 15000", bal)
 	}
 }

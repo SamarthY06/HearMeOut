@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -312,10 +313,52 @@ func (r *Repo) ListenerEarnings(ctx context.Context, listenerID uuid.UUID) (Earn
 }
 
 func (r *Repo) Rekey(ctx context.Context, fromType, fromID, toType, toID string) error {
-	_, err := r.pool.Exec(ctx,
+	tag, err := r.pool.Exec(ctx,
 		`UPDATE escrows SET ref_type=$3, ref_id=$4, updated_at=now()
 		 WHERE ref_type=$1 AND ref_id=$2 AND state='held'`, fromType, fromID, toType, toID)
-	return err
+	if err != nil {
+		return err
+	}
+	// Nothing moved means there is no held fee under the source ref (it was
+	// released or never held). Callers funding a paid call must treat that as a
+	// failure rather than proceed unfunded.
+	if tag.RowsAffected() == 0 {
+		return ErrNoEscrow
+	}
+	return nil
+}
+
+// HeldEscrow is a fee still held: neither settled to a listener nor refunded.
+type HeldEscrow struct {
+	RefType   string
+	RefID     string
+	SeekerID  uuid.UUID
+	Amount    int64
+	CreatedAt time.Time
+}
+
+// HeldEscrows lists fees held longer than olderThan, oldest first, for the
+// session reconciler (backstop for teardowns whose money move failed).
+func (r *Repo) HeldEscrows(ctx context.Context, olderThan time.Duration, limit int) ([]HeldEscrow, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT ref_type, ref_id, seeker_id, amount_paise, created_at
+		   FROM escrows
+		  WHERE state='held' AND created_at < now() - make_interval(secs => $1)
+		  ORDER BY created_at
+		  LIMIT $2`, olderThan.Seconds(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []HeldEscrow
+	for rows.Next() {
+		var e HeldEscrow
+		if err := rows.Scan(&e.RefType, &e.RefID, &e.SeekerID, &e.Amount, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 func nullable(s string) any {

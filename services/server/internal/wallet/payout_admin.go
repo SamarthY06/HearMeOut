@@ -186,25 +186,9 @@ func (r *Repo) PayEarnings(ctx context.Context, listenerID uuid.UUID, reference 
 	}
 	defer tx.Rollback(ctx)
 
-	var bal, earned, paidOut int64
-	if err := tx.QueryRow(ctx, `SELECT balance_paise FROM wallets WHERE account_id=$1 FOR UPDATE`, listenerID).Scan(&bal); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return 0, ErrNothingToPayout
-		}
+	net, err := withdrawableTx(ctx, tx, listenerID)
+	if err != nil {
 		return 0, err
-	}
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(amount_paise),0) FROM wallet_ledger WHERE account_id=$1 AND kind='settle_in'`, listenerID).Scan(&earned); err != nil {
-		return 0, err
-	}
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(-SUM(amount_paise),0) FROM wallet_ledger WHERE account_id=$1 AND kind='payout'`, listenerID).Scan(&paidOut); err != nil {
-		return 0, err
-	}
-	net := earned - paidOut
-	if net < 0 {
-		net = 0
-	}
-	if net > bal {
-		net = bal
 	}
 	if net <= 0 {
 		return 0, ErrNothingToPayout
@@ -231,6 +215,41 @@ func (r *Repo) PayEarnings(ctx context.Context, listenerID uuid.UUID, reference 
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
+	}
+	return net, nil
+}
+
+// withdrawableTx locks the account's wallet row (FOR UPDATE) and returns its
+// withdrawable earnings computed under that lock: settle_in earnings net of all
+// payout debits (pending ones included), capped at the actual balance. Every
+// money-out path calls this first inside its transaction, so concurrent
+// withdraw / admin-pay / refund on one account serialize on the row lock and
+// can never pay the same earnings twice. No wallet row means nothing to pay.
+func withdrawableTx(ctx context.Context, tx pgx.Tx, accountID uuid.UUID) (int64, error) {
+	var bal, earned, paidOut int64
+	err := tx.QueryRow(ctx, `SELECT balance_paise FROM wallets WHERE account_id=$1 FOR UPDATE`, accountID).Scan(&bal)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(SUM(amount_paise),0) FROM wallet_ledger WHERE account_id=$1 AND kind='settle_in'`,
+		accountID).Scan(&earned); err != nil {
+		return 0, err
+	}
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(-SUM(amount_paise),0) FROM wallet_ledger WHERE account_id=$1 AND kind='payout'`,
+		accountID).Scan(&paidOut); err != nil {
+		return 0, err
+	}
+	net := earned - paidOut
+	if net < 0 {
+		net = 0
+	}
+	if net > bal {
+		net = bal
 	}
 	return net, nil
 }

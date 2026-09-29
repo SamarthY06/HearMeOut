@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/hearmeout/hearmeout/services/server/internal/auth"
@@ -113,8 +114,9 @@ func (h *Handler) webhook(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "lookup failed")
 		return
 	}
-	if !found || intent.Status != "created" {
-		// Unknown order or already processed — ack without crediting.
+	if !found || (intent.Status != "created" && intent.Status != "paid") {
+		// Unknown order, or an intent in a terminal non-paid state: ack without
+		// crediting so Razorpay stops retrying.
 		writeJSON(w, http.StatusOK, map[string]any{"status": "noop"})
 		return
 	}
@@ -126,22 +128,83 @@ func (h *Handler) webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ok, err := h.repo.MarkPaid(r.Context(), pay.OrderID, pay.ID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", "could not mark paid")
-		return
+	// The two writes below must not be abandoned halfway because Razorpay's HTTP
+	// client gave up on us: detach them from the request's cancellation (keeping
+	// a bound) so a slow DB can't turn "marked paid" into "never credited".
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
+	defer cancel()
+
+	if intent.Status == "created" {
+		ok, err := h.repo.MarkPaid(wctx, pay.OrderID, pay.ID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal", "could not mark paid")
+			return
+		}
+		if !ok {
+			// A concurrent webhook flipped it first. Re-read which payment it
+			// recorded and fall through to ensure that credit landed.
+			if intent, _, err = h.repo.ByOrder(wctx, pay.OrderID); err != nil {
+				writeErr(w, http.StatusInternalServerError, "internal", "lookup failed")
+				return
+			}
+		} else {
+			intent.PaymentID = pay.ID
+		}
 	}
-	if !ok {
-		// A concurrent webhook already claimed it.
+	// Status is paid here. Only the payment recorded on the intent may credit it:
+	// a different captured payment for the same order must never credit twice.
+	if intent.PaymentID != pay.ID {
+		slog.Warn("razorpay webhook for a payment the order did not record", "order", pay.OrderID, "recorded", intent.PaymentID, "got", pay.ID)
 		writeJSON(w, http.StatusOK, map[string]any{"status": "noop"})
 		return
 	}
-	if _, err := h.wallet.Topup(r.Context(), intent.AccountID, intent.Amount, pay.ID); err != nil {
+	// Ensure the credit. Topup is idempotent on topup:<payment_id>, so this is a
+	// no-op when an earlier delivery already credited and the real credit when
+	// an earlier delivery marked paid but failed (or crashed) before crediting.
+	// Returning noop here instead used to strand paid-but-uncredited money.
+	if _, err := h.wallet.Topup(wctx, intent.AccountID, intent.Amount, pay.ID); err != nil {
 		slog.Error("wallet topup from webhook", "err", err, "order", pay.OrderID)
 		writeErr(w, http.StatusInternalServerError, "internal", "credit failed")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "credited", "amount": intent.Amount})
+}
+
+// ReconcileOnce credits any intent that was marked paid but whose wallet credit
+// never landed (the webhook's second step failed and Razorpay's retries ran out).
+// Safe to run repeatedly and concurrently with webhooks: the credit is idempotent
+// on the payment id. Returns how many intents were credited.
+func (h *Handler) ReconcileOnce(ctx context.Context) (int, error) {
+	stale, err := h.repo.UncreditedPaid(ctx, 2*time.Minute, 100)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, it := range stale {
+		if _, err := h.wallet.Topup(ctx, it.AccountID, it.Amount, it.PaymentID); err != nil {
+			slog.Error("reconcile paid intent", "err", err, "payment", it.PaymentID)
+			continue
+		}
+		slog.Warn("reconciled paid-but-uncredited intent", "payment", it.PaymentID, "amount", it.Amount)
+		n++
+	}
+	return n, nil
+}
+
+// RunReconciler runs ReconcileOnce on a ticker until ctx is cancelled.
+func (h *Handler) RunReconciler(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if _, err := h.ReconcileOnce(ctx); err != nil {
+				slog.Warn("payment reconcile tick failed", "err", err)
+			}
+		}
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

@@ -217,3 +217,86 @@ func TestWebhook_RejectsAmountMismatch(t *testing.T) {
 		t.Errorf("balance after mismatch = %d, want 0 (not credited)", bal)
 	}
 }
+
+// TestWebhook_RetryAfterPaidButUncredited reproduces the under-credit bug: an
+// earlier delivery flipped the intent to paid but the wallet credit never landed
+// (DB fault / crash between the two steps). Razorpay retries; the retry must now
+// credit instead of short-circuiting on status=paid.
+func TestWebhook_RetryAfterPaidButUncredited(t *testing.T) {
+	h, w, pool, secret := payDeps(t)
+	ctx := context.Background()
+	acc := mkAccount(t, pool)
+	if err := h.repo.CreateIntent(ctx, acc, 100, "order_DESlLckIVRkHWj"); err != nil {
+		t.Fatalf("intent: %v", err)
+	}
+	// Simulate the first delivery dying after MarkPaid, before Topup.
+	if ok, err := h.repo.MarkPaid(ctx, "order_DESlLckIVRkHWj", "pay_DESlfW9H8K9uqM"); err != nil || !ok {
+		t.Fatalf("markpaid: ok=%v err=%v", ok, err)
+	}
+	if bal, _ := w.Balance(ctx, acc); bal != 0 {
+		t.Fatalf("precondition: balance = %d, want 0 (uncredited)", bal)
+	}
+	sig := sign([]byte(realCapturedPayload), secret)
+	if rec := postWebhook(h, realCapturedPayload, sig); rec.Code != http.StatusOK {
+		t.Fatalf("retry = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	if bal, _ := w.Balance(ctx, acc); bal != 100 {
+		t.Fatalf("balance after retry = %d, want 100 (retry must credit)", bal)
+	}
+	// A further replay stays idempotent.
+	postWebhook(h, realCapturedPayload, sig)
+	if bal, _ := w.Balance(ctx, acc); bal != 100 {
+		t.Fatalf("balance after 2nd replay = %d, want 100", bal)
+	}
+}
+
+// TestWebhook_OtherPaymentOnPaidOrderIgnored: once an order recorded payment A,
+// a webhook for a different payment B on the same order must not credit.
+func TestWebhook_OtherPaymentOnPaidOrderIgnored(t *testing.T) {
+	h, w, pool, secret := payDeps(t)
+	ctx := context.Background()
+	acc := mkAccount(t, pool)
+	_ = h.repo.CreateIntent(ctx, acc, 100, "order_DESlLckIVRkHWj")
+	if ok, _ := h.repo.MarkPaid(ctx, "order_DESlLckIVRkHWj", "pay_OTHER000000001"); !ok {
+		t.Fatal("markpaid failed")
+	}
+	sig := sign([]byte(realCapturedPayload), secret) // payload is pay_DESlfW9H8K9uqM
+	if rec := postWebhook(h, realCapturedPayload, sig); rec.Code != http.StatusOK {
+		t.Fatalf("webhook = %d, want 200", rec.Code)
+	}
+	if bal, _ := w.Balance(ctx, acc); bal != 0 {
+		t.Fatalf("balance = %d, want 0 (foreign payment must not credit)", bal)
+	}
+}
+
+// TestReconcile_CreditsStrandedPaidIntent: the reconciler credits a paid intent
+// with no credit once it is past the grace window, exactly once.
+func TestReconcile_CreditsStrandedPaidIntent(t *testing.T) {
+	h, w, pool, _ := payDeps(t)
+	ctx := context.Background()
+	acc := mkAccount(t, pool)
+	_ = h.repo.CreateIntent(ctx, acc, 250, "order_STRANDED00001")
+	if ok, _ := h.repo.MarkPaid(ctx, "order_STRANDED00001", "pay_STRANDED00001"); !ok {
+		t.Fatal("markpaid failed")
+	}
+	// Inside the grace window: untouched.
+	if n, err := h.ReconcileOnce(ctx); err != nil || n != 0 {
+		t.Fatalf("fresh reconcile = %d err=%v, want 0", n, err)
+	}
+	// Age it past the grace window.
+	if _, err := pool.Exec(ctx, `UPDATE payment_intents SET updated_at = now() - interval '10 minutes' WHERE razorpay_order_id='order_STRANDED00001'`); err != nil {
+		t.Fatalf("age: %v", err)
+	}
+	if n, err := h.ReconcileOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("reconcile = %d err=%v, want 1", n, err)
+	}
+	if bal, _ := w.Balance(ctx, acc); bal != 250 {
+		t.Fatalf("balance = %d, want 250", bal)
+	}
+	if n, _ := h.ReconcileOnce(ctx); n != 0 {
+		t.Fatalf("second reconcile = %d, want 0 (already credited)", n)
+	}
+	if bal, _ := w.Balance(ctx, acc); bal != 250 {
+		t.Fatalf("balance after 2nd reconcile = %d, want 250", bal)
+	}
+}

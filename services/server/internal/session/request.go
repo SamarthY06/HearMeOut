@@ -130,6 +130,13 @@ func (s *reqStore) claimForMatch(ctx context.Context, id string) (bool, error) {
 	return s.rdb.SetNX(ctx, reqWonPrefix+id, "1", reqKeyTTL).Result()
 }
 
+// releaseMatchClaim drops the single-winner claim so a request whose winning
+// Accept failed after claiming can still be matched, cancelled or failed by
+// someone else instead of wedging until its deadline.
+func (s *reqStore) releaseMatchClaim(ctx context.Context, id string) {
+	_ = s.rdb.Del(ctx, reqWonPrefix+id).Err()
+}
+
 func (s *reqStore) markActive(ctx context.Context, id string) {
 	_ = s.rdb.SAdd(ctx, activeReqsKey, id).Err()
 }
@@ -156,17 +163,35 @@ type activeCall struct {
 
 const activeCallPrefix = "active_call:"
 
-func (s *reqStore) setActiveCall(ctx context.Context, sessionID string, ac activeCall) {
+// setActiveCall records the in-progress call (its escrow ref) for EndCall. The
+// error matters: without this record EndCall cannot find the hold, so callers
+// that just placed a hold must undo it when this fails.
+func (s *reqStore) setActiveCall(ctx context.Context, sessionID string, ac activeCall) error {
 	raw, err := json.Marshal(ac)
 	if err != nil {
-		return
+		return err
 	}
 	// TTL well past any real call so a crashed EndCall can't strand the key.
-	_ = s.rdb.Set(ctx, activeCallPrefix+sessionID, raw, 6*time.Hour).Err()
+	return s.rdb.Set(ctx, activeCallPrefix+sessionID, raw, 6*time.Hour).Err()
 }
 
 func (s *reqStore) getActiveCall(ctx context.Context, sessionID string) (activeCall, bool) {
 	raw, err := s.rdb.Get(ctx, activeCallPrefix+sessionID).Bytes()
+	if err != nil {
+		return activeCall{}, false
+	}
+	var ac activeCall
+	if err := json.Unmarshal(raw, &ac); err != nil {
+		return activeCall{}, false
+	}
+	return ac, true
+}
+
+// takeActiveCall atomically reads AND removes the in-progress call record
+// (GETDEL), so when two callers tear the same call down at once exactly one
+// receives it and resolves the fee; the other gets ok=false.
+func (s *reqStore) takeActiveCall(ctx context.Context, sessionID string) (activeCall, bool) {
+	raw, err := s.rdb.GetDel(ctx, activeCallPrefix+sessionID).Bytes()
 	if err != nil {
 		return activeCall{}, false
 	}
