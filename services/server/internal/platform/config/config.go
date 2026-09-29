@@ -18,6 +18,18 @@ type Config struct {
 	DatabaseURL string
 	RedisAddr   string
 
+	// Postgres pool sizing (pgxpool). DBMaxConns is per server process: keep
+	// DBMaxConns x server replicas + other DB clients (notifier, migrate,
+	// analysis) under Postgres max_connections (100 by default).
+	DBMaxConns        int           // DB_MAX_CONNS, default 40
+	DBMinConns        int           // DB_MIN_CONNS, default 2 (warm connections)
+	DBMaxConnLifetime time.Duration // DB_MAX_CONN_LIFETIME, default 30m (recycle)
+	DBMaxConnIdle     time.Duration // DB_MAX_CONN_IDLE, default 5m
+
+	// PushMaxInFlight bounds concurrent push fan-outs (FCM/APNs HTTP work) in
+	// the Pusher; excess pushes are shed (best-effort). PUSH_MAX_IN_FLIGHT, default 64.
+	PushMaxInFlight int
+
 	// Secrets (never logged).
 	JWTSigningKey   string
 	PhoneHMACSecret string
@@ -41,7 +53,16 @@ type Config struct {
 	MatchTemperature   float64
 	// MaxConcurrentChats caps how many active CHAT threads a listener can hold
 	// while staying matchable (they can be on only one call at a time).
-	MaxConcurrentChats  int
+	MaxConcurrentChats int
+	// ModerationWorkers is the worker count for EACH async moderation pool (chat
+	// and transcript). Each worker scans one message at a time, so a pool
+	// sustains about ModerationWorkers / scan_latency scans per second. Size it as
+	// workers >= peak_msgs_per_sec x p95_scan_latency_sec, with headroom:
+	// e.g. 4 msgs/s peak x ~1.5s LLM scan = 6, so the default is 8 (about 5 scans/s
+	// at 1.5s). Workers are cheap goroutines blocked on I/O; the real limit is
+	// the moderation provider's rate/concurrency, so raise via MODERATION_WORKERS
+	// only as far as the provider allows. A self-hosted CPU LLM (tens of seconds
+	// per scan) needs a proportionally larger value or a faster provider.
 	ModerationWorkers   int
 	RateLimitPerMin     int
 	RateLimitAuthPerMin int
@@ -150,7 +171,12 @@ func Load() (*Config, error) {
 		MatchWaveWindowSec:  getInt("MATCH_WAVE_WINDOW_SEC", 3),
 		MatchTemperature:    getFloat("MATCH_TEMPERATURE", 0.15),
 		MaxConcurrentChats:  getInt("MAX_CONCURRENT_CHATS", 3),
-		ModerationWorkers:   getInt("MODERATION_WORKERS", 4),
+		ModerationWorkers:   getInt("MODERATION_WORKERS", 8),
+		DBMaxConns:          getInt("DB_MAX_CONNS", 40),
+		DBMinConns:          getInt("DB_MIN_CONNS", 2),
+		DBMaxConnLifetime:   getDuration("DB_MAX_CONN_LIFETIME", 30*time.Minute),
+		DBMaxConnIdle:       getDuration("DB_MAX_CONN_IDLE", 5*time.Minute),
+		PushMaxInFlight:     getInt("PUSH_MAX_IN_FLIGHT", 64),
 		RateLimitPerMin:     getInt("RATE_LIMIT_PER_MIN", 120),
 		RateLimitAuthPerMin: getInt("RATE_LIMIT_AUTH_PER_MIN", 20),
 		TrustProxy:          getEnv("TRUST_PROXY", "false") == "true",
