@@ -3,7 +3,7 @@
 #
 #   docker compose -f docker-compose.yml -f docker-compose.lan.yml up -d --build
 #
-# Update the 192.168.1.149 IP here and in infra/coturn/turnserver.lan.conf and
+# Update the 192.168.1.216 IP here and in infra/coturn/turnserver.lan.conf and
 # apps/mobile/eas.json if your laptop's WiFi address changes.
 services:
   coturn:
@@ -16,12 +16,13 @@ services:
 
   server:
     environment:
-      LIVEKIT_URL: ws://192.168.1.149:7880
+      LIVEKIT_URL: ws://192.168.1.216:7880
       LIVEKIT_API_KEY: devkey
       LIVEKIT_API_SECRET: devsecret0000000000000000000000000000
       TURN_SHARED_SECRET: devturnsecret
-      TURN_HOST: 192.168.1.149
+      TURN_HOST: 192.168.1.216
       SMS_PROVIDER: mock
+      MATCH_WAVE_WINDOW_SEC: "30"
       PUSH_PROVIDER: fcm
       FCM_PROJECT_ID: hear-me-out-80d46
       FCM_CREDENTIALS_FILE: /run/secrets/fcm-service-account.json
