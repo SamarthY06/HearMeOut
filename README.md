@@ -1,8 +1,34 @@
 # Hear Me Out
 
-Anonymous, India-first emotional support: people who need to talk (Seekers) reach verified Listeners over encrypted, anonymous chat and WebRTC voice calls.
+![HearMeOut: You deserve to be heard. Anonymous emotional support in Hindi, English and Hinglish.](./website/assets/og.png)
 
-Full documentation lives in [`docs/`](./docs/README.md) - product, architecture (HLD/LLD), technical reference, design, operations, and the M0-M10 roadmap.
+**Anonymous emotional support for India.** Someone who needs to talk (a Seeker) is matched in seconds with a verified human Listener, over anonymous chat and voice calls. When no human is free, an AI voice companion steps in, always disclosed as AI. No real names, no phone numbers exchanged, in English, Hindi and Hinglish.
+
+Website: [hearmeout.me](https://hearmeout.me) · Status: in internal testing on Android and iOS.
+
+## What it does
+
+- **Anonymous by design.** People pick a name and an avatar. Voice calls are relayed, so the two sides never learn each other's IP address or number.
+- **Automatic matching.** A request goes out, listeners get a live offer, the first accept wins. No browsing a marketplace of strangers. You can reconnect only with people you have already talked to.
+- **Chat first, then voice.** Conversations start as free chat. The listener can move it to a voice call.
+- **AI companion when nobody is free.** A realtime voice conversation with memory of earlier talks, metered per minute and paid from a prepaid wallet.
+- **Safety built in.** Reporting from any chat or call, automated moderation, masking of personal details, and crisis messages routed to real helplines, never to the AI.
+- **Verified listeners.** Listeners pass a liveness check and a review before they can go online, and earn from calls through an escrowed wallet.
+
+## How it is built
+
+| Part | Tech |
+| --- | --- |
+| Backend | Go modular monolith, Postgres, Redis |
+| Realtime chat and presence | Centrifugo |
+| Voice | WebRTC over LiveKit, coturn relay-only ICE |
+| Mobile app | Expo (React Native), Android and iOS |
+| Admin console | React |
+| AI and moderation | Python analysis workers, speech to text, LLM safety checks |
+| Payments | Razorpay, wallet with an atomic escrow ledger |
+| Ops | Docker Compose, Prometheus, Grafana, GitHub Actions |
+
+Full documentation lives in [`docs/`](./docs/README.md): product, architecture (HLD/LLD), technical reference, design, operations, and the roadmap.
 
 ## Repo layout
 - `services/server/` - Go modular-monolith backend (control plane).
