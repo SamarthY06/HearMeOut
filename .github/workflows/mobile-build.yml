@@ -1,0 +1,52 @@
+name: Mobile build (EAS)
+
+# Builds the Android release bundle (.aab) for Google Play.
+# Trigger manually from the Actions tab, or automatically on a version tag (v*).
+# Requires repo secret: EXPO_TOKEN (create at https://expo.dev/settings/access-tokens).
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to build
+        type: choice
+        default: android
+        options: [android, ios, all]
+      profile:
+        description: EAS build profile
+        type: choice
+        default: production
+        options: [production, preview]
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    name: EAS build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install EAS CLI
+        run: npm i -g eas-cli
+      - name: Install dependencies
+        run: npm ci
+      - name: Verify EXPO_TOKEN is set
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: test -n "$EXPO_TOKEN" || (echo "::error::EXPO_TOKEN secret is missing" && exit 1)
+      - name: Build (non-interactive, no wait)
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          eas build \
+            --platform ${{ github.event.inputs.platform || 'android' }} \
+            --profile ${{ github.event.inputs.profile || 'production' }} \
+            --non-interactive --no-wait
+      # The build runs on Expo's cloud; watch it at https://expo.dev → your project → Builds.
+      # To auto-submit to Google Play later, add `eas submit -p android` with a Play service account.

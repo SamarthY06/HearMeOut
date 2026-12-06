@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Backend (Go)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: hmo
+          POSTGRES_PASSWORD: hmo
+          POSTGRES_DB: hearmeout
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U hmo" --health-interval 5s
+          --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7.4
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s
+          --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgres://hmo:hmo@localhost:5432/hearmeout?sslmode=disable
+      MIGRATIONS_DIR: db/migrations
+      HMO_TEST_DATABASE_URL: postgres://hmo:hmo@localhost:5432/hearmeout?sslmode=disable
+      HMO_TEST_REDIS_ADDR: localhost:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - name: Apply migrations (runner — always current)
+        run: go run ./services/server/cmd/migrate
+      - name: Vet
+        run: go vet ./...
+      - name: Test (race, serial for shared DB)
+        run: go test ./... -race -count=1 -p 1
+
+  mobile:
+    name: Mobile (Expo / RN)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint --if-present
+
+  admin:
+    name: Admin console (React)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/admin/package-lock.json
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Build
+        run: npm run build
+
+  analysis:
+    name: Analysis + Agent (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Syntax check (compile all modules)
+        run: |
+          python -m compileall -q services/analysis/app services/agent
+      - name: Lint (ruff, non-blocking)
+        run: |
+          pip install ruff
+          ruff check services/analysis services/agent || true

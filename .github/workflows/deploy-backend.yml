@@ -1,0 +1,38 @@
+name: Deploy backend
+
+# Deploys the backend to the production droplet: pulls latest, rebuilds, runs migrations.
+# Manual by default (safest). Flip the `push` trigger on once you trust it.
+# Requires repo secrets:
+#   DEPLOY_HOST        = 64.227.190.4
+#   DEPLOY_SSH_KEY     = a private SSH key whose public half is in the droplet's authorized_keys
+#                        (generate a dedicated CI key; do NOT reuse your personal key)
+
+on:
+  workflow_dispatch:
+  # Uncomment to auto-deploy on every push to main that touches the backend:
+  # push:
+  #   branches: [main]
+  #   paths: ["services/**", "db/**", "deploy/**"]
+
+jobs:
+  deploy:
+    name: Pull + rebuild on droplet
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: root
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          script_stop: true
+          script: |
+            set -e
+            cd /root/HearMeOut
+            git pull --ff-only
+            cd deploy
+            docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+            docker compose --env-file .env.production -f docker-compose.prod.yml run --rm migrate
+            docker compose --env-file .env.production -f docker-compose.prod.yml ps
+            # smoke test
+            curl -fsS http://127.0.0.1:8080/healthz && echo " OK"
